@@ -267,6 +267,33 @@ def draw_target_ping(img, center, color):
     cv2.circle(img, (int(center[0]), int(center[1])), r2, color, 1, cv2.LINE_AA)
 
 
+def draw_proximity_halo(img, center, cursor, color, reach=240):
+    """Distance-driven halo on a candidate cluster -- intensifies as the
+    cursor approaches. Pairs with draw_target_ping (constant-amplitude
+    ambient pulse) to add a magnetic targeting feel. Mirrors web Iter 32."""
+    if cursor is None:
+        return
+    cx, cy = int(center[0]), int(center[1])
+    d = math.hypot(cursor[0] - cx, cursor[1] - cy)
+    if d >= reach:
+        return
+    lin = 1.0 - d / reach
+    f = lin * lin                # eased: gentle far, snaps near
+    r = int(26 + 22 * f)
+    alpha = 0.20 + 0.65 * f
+    width = max(1, int(1 + 1.6 * f))
+    overlay = img.copy()
+    cv2.circle(overlay, (cx, cy), r, color, width, cv2.LINE_AA)
+    if f > 0.45:
+        inner_a = (f - 0.45) * 0.9
+        # Inner faint ring for depth, blended at lower alpha by drawing on
+        # the same overlay with a thinner line (the global blend below
+        # carries both).
+        cv2.circle(overlay, (cx, cy), int(r * 0.66), color, 1, cv2.LINE_AA)
+        alpha = max(alpha, inner_a)
+    cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0, img)
+
+
 # --- Text rendering: PIL Segoe UI with a per-label bitmap LRU cache ---------
 # Naive PIL per frame is ~30 ms (BGR<->RGB roundtrip + truetype raster).
 # Most labels are static, so we cache rendered RGBA bitmaps per
@@ -1587,9 +1614,10 @@ class FilesMode:
             if self.grabbed_from not in (None, "source"):
                 sx1, sy1, sx2, sy2 = self.SOURCE_RECT
                 candidates.append(((sx1 + sx2) // 2, (sy1 + sy2) // 2, C["accent"]))
-            # Background pings on every target
+            # Background pings on every target + proximity halo
             for cx, cy, col in candidates:
                 draw_target_ping(img, (cx, cy), col)
+                draw_proximity_halo(img, (cx, cy), self.drag_pos, col)
             # Foreground aim beam to the nearest
             best = None
             best_d = float("inf")
@@ -2991,6 +3019,7 @@ class OrbitMode:
                 candidates.append((p[0], p[1], n["color"]))
             for cx, cy, col in candidates:
                 draw_target_ping(img, (cx, cy), col)
+                draw_proximity_halo(img, (cx, cy), self.drag_file_pos, col)
             best = None
             best_d = float("inf")
             for cx, cy, col in candidates:
