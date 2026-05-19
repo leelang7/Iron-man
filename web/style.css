@@ -92,6 +92,17 @@ html, body {
 #hud-bottom .sep { margin: 0 14px; color: var(--rule); }
 #hud-bottom .kbd { margin-left: 4px; margin-right: 4px; }
 
+#hud-bottom .undo-count {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  color: var(--green);
+  font-size: 10px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+#hud-bottom .undo-count:empty { display: none; }
+
 #loading {
   position: fixed;
   inset: 0;

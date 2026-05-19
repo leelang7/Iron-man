@@ -3800,6 +3800,7 @@ class App:
         ]),
         ("KEYS", [
             ("Z", "undo last move"),
+            ("Shift+Z", "undo every op on the stack"),
             ("I", "iron-man helmet overlay"),
             ("P", "privacy mosaic"),
             ("S", "style overlay"),
@@ -4057,10 +4058,22 @@ class App:
                     self.iron_man = False
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style
-            elif k in (ord('z'), ord('Z')):
+            elif k == ord('z'):
                 status = undo_last_move()
                 _set_undo_toast(status)
                 # Refresh whichever mode is showing files so cards repopulate.
+                if hasattr(mode, "refresh"):
+                    try: mode.refresh()
+                    except Exception: pass
+            elif k == ord('Z'):
+                # Shift+Z = drain the entire undo stack.
+                depth = len(_UNDO_STACK)
+                if depth == 0:
+                    _set_undo_toast("nothing to undo")
+                else:
+                    while _UNDO_STACK:
+                        undo_last_move()
+                    _set_undo_toast(f"undid {depth} ops")
                 if hasattr(mode, "refresh"):
                     try: mode.refresh()
                     except Exception: pass

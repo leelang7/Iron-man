@@ -15,6 +15,7 @@ const canvas   = document.getElementById("stage");
 const ctx      = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const fpsEl    = document.getElementById("fps");
+const undoCountEl = document.getElementById("undo-count");
 const loading  = document.getElementById("loading");
 
 let W = innerWidth, H = innerHeight;
@@ -3844,6 +3845,7 @@ const Help = {
       items: [
         ["O", "open a real workspace folder (Chrome / Edge)"],
         ["Z", "undo last move (also restores from trash)"],
+        ["Shift+Z", "undo every op on the stack"],
         ["I", "iron-man helmet overlay"],
         ["P", "privacy mosaic over your face"],
         ["S", "style overlay (scanlines + vignette)"],
@@ -3950,7 +3952,22 @@ addEventListener("keydown", async (e) => {
     // Open a real workspace folder (Chrome/Edge File System Access).
     await pickWorkspace();
   }
-  else if (k === "z") { await undoLast(); }
+  else if (k === "z") {
+    if (e.shiftKey) {
+      // Shift+Z = drain the whole undo stack in one pass.
+      let n = UndoStack.size();
+      if (n === 0) {
+        Toasts.push("nothing to undo", "#888", 1200);
+        SFX.click();
+      } else {
+        while (UndoStack.size()) await undoLast();
+        Toasts.push("undid " + n + " op" + (n === 1 ? "" : "s"),
+                    "#a0ff7c", 1500);
+      }
+    } else {
+      await undoLast();
+    }
+  }
   else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; SFX.modeSwitch(); ModeWipe.fire(); }
   else if (k === "1") { if (modeIdx !== 0) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 0; }
   else if (k === "2") { if (modeIdx !== 1) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 1; }
@@ -4267,6 +4284,11 @@ async function loop() {
   fps = fps * 0.9 + (1000 / Math.max(1, dt)) * 0.1;
   fpsEl.textContent = fps.toFixed(0) + " fps";
   FpsChart.push(fps);
+  // Mirror the undo-stack depth into the bottom HUD hint.
+  {
+    const n = UndoStack.size();
+    undoCountEl.textContent = n > 0 ? ("[" + n + "]") : "";
+  }
 
   let hands = { L: null, R: null };
   if (video.readyState >= 2 && handLm) {
