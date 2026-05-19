@@ -1,0 +1,2436 @@
+// air-control / web -- visual demo with mode parity to air_control.py.
+// MediaPipe Tasks (browser GPU) for hands + lazy face mesh.
+// Three modes (FILES, ORBIT, PAINT), top tabs switched by index-dwell.
+// File moves here are VISUAL only -- no disk side effects (browser sandbox).
+
+import {
+  HandLandmarker,
+  FaceLandmarker,
+  FilesetResolver,
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.9";
+
+// ============================================================ DOM / canvas
+const video    = document.getElementById("cam");
+const canvas   = document.getElementById("stage");
+const ctx      = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+const fpsEl    = document.getElementById("fps");
+const loading  = document.getElementById("loading");
+
+let W = innerWidth, H = innerHeight;
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const dpr = devicePixelRatio || 1;
+  canvas.width  = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width  = W + "px";
+  canvas.style.height = H + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+resize();
+addEventListener("resize", () => { resize(); Topo.layoutClusters(true); Orbit.layout(true); });
+
+// ============================================================ shared data
+const CLUSTER_DEFS = [
+  { name: "source",  color: "#7cd6ff", kind: "move",
+    files: ["code.py", "design.pdf", "notes.md", "photo.jpg", "report.txt"] },
+  { name: "archive", color: "#a0ff7c", kind: "move", files: [] },
+  { name: "keep",    color: "#ffd07c", kind: "move", files: [] },
+  { name: "trash",   color: "#ff7c8a", kind: "trash", files: [] },
+];
+
+// ============================================================ hand helpers
+// CSS uses `object-fit: cover` which scales the video to fill the viewport
+// and crops the excess. Landmarks are normalized to the RAW video frame.
+// We have to remap them into the visible (cover-scaled) rect or the overlay
+// drifts off the actual face.
+function videoRect() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return { ox: 0, oy: 0, w: W, h: H };
+  const s = Math.max(W / vw, H / vh);
+  const dw = vw * s, dh = vh * s;
+  return { ox: (W - dw) / 2, oy: (H - dh) / 2, w: dw, h: dh };
+}
+function lmToScreen(lms, i) {
+  const r = videoRect();
+  // Mirror x (video element has CSS scaleX(-1) selfie flip).
+  return { x: r.ox + (1 - lms[i].x) * r.w, y: r.oy + lms[i].y * r.h };
+}
+function pinchRatio(lms) {
+  const tip   = lmToScreen(lms, 8);
+  const thumb = lmToScreen(lms, 4);
+  const wrist = lmToScreen(lms, 0);
+  const mcp   = lmToScreen(lms, 9);
+  const span  = Math.hypot(wrist.x - mcp.x, wrist.y - mcp.y) || 1;
+  const d     = Math.hypot(tip.x - thumb.x, tip.y - thumb.y);
+  return d / span;
+}
+function pinchPoint(lms) {
+  const t = lmToScreen(lms, 8), th = lmToScreen(lms, 4);
+  return { x: (t.x + th.x) * 0.5, y: (t.y + th.y) * 0.5 };
+}
+// Finger-extended booleans (very loose). y-up since smaller y = higher.
+function fingerStates(lms) {
+  const up = [];
+  // Thumb: x test depends on which side of the screen the hand is on.
+  const handCenter = lmToScreen(lms, 0).x;
+  const thumbTip   = lmToScreen(lms, 4);
+  const thumbIp    = lmToScreen(lms, 3);
+  up.push(handCenter < W / 2
+          ? (thumbTip.x > thumbIp.x + 6)
+          : (thumbTip.x < thumbIp.x - 6));
+  // Other fingers: tip.y < pip.y means extended
+  for (const [t, p] of [[8, 6], [12, 10], [16, 14], [20, 18]]) {
+    const tip = lmToScreen(lms, t), pip = lmToScreen(lms, p);
+    up.push(tip.y < pip.y - 10);
+  }
+  return up;
+}
+function isPoint(lms) {
+  const f = fingerStates(lms);
+  return f[1] && !f[2] && !f[3] && !f[4];
+}
+function isPalm(lms) {
+  const f = fingerStates(lms);
+  return f[1] && f[2] && f[3] && f[4];
+}
+function isFist(lms) {
+  const f = fingerStates(lms);
+  return !f[1] && !f[2] && !f[3] && !f[4];
+}
+
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[0,17],[17,18],[18,19],[19,20],
+];
+
+// ============================================================ canvas chrome
+function roundRectPath(c, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y);
+  c.quadraticCurveTo(x + w, y, x + w, y + r);
+  c.lineTo(x + w, y + h - r);
+  c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  c.lineTo(x + r, y + h);
+  c.quadraticCurveTo(x, y + h, x, y + h - r);
+  c.lineTo(x, y + r);
+  c.quadraticCurveTo(x, y, x + r, y);
+  c.closePath();
+}
+function fillRound(x, y, w, h, r) {
+  roundRectPath(ctx, x, y, w, h, r); ctx.fill();
+}
+function strokeRound(x, y, w, h, r) {
+  roundRectPath(ctx, x, y, w, h, r); ctx.stroke();
+}
+function panelWithShadow(x, y, w, h, r, fill, stroke) {
+  // Soft drop shadow under the panel for that floating-card feel.
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = fill;
+  fillRound(x, y, w, h, r);
+  ctx.restore();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    strokeRound(x, y, w, h, r);
+  }
+}
+
+// ============================================================ particles + toasts
+// Lightweight particle burst on every successful move/trash so the user gets
+// immediate visual feedback. Also a flash flag on the destination cluster.
+const Particles = {
+  items: [],
+  burst(x, y, color, n = 28) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2 + Math.random() * 5;
+      this.items.push({
+        x, y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 1,
+        age: 0, life: 0.55 + Math.random() * 0.5,
+        color,
+        r: 2 + Math.random() * 2.5,
+      });
+    }
+  },
+  update(dtMs) {
+    const dt = dtMs / 1000;
+    this.items = this.items.filter(p => p.age < p.life);
+    for (const p of this.items) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.94;
+      p.vy = p.vy * 0.94 + 0.35;   // gravity
+      p.age += dt;
+    }
+  },
+  render() {
+    for (const p of this.items) {
+      const a = Math.max(0, 1 - p.age / p.life);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * (0.4 + a * 0.6), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  },
+};
+
+// Stack of transient text toasts shown center-top of the canvas. Used for
+// "moved -> archive", "disk: ok", "trash failed: ..." etc.
+const Toasts = {
+  items: [],
+  push(text, color = "#a0ff7c", life = 1700) {
+    this.items.push({ text, color, startT: performance.now(), life });
+  },
+  render() {
+    const now = performance.now();
+    this.items = this.items.filter(t => now - t.startT < t.life);
+    for (let i = 0; i < this.items.length; i++) {
+      const t = this.items[i];
+      const age = (now - t.startT) / t.life;
+      const a = 1 - age * age;
+      const tw = ctx.measureText ? 220 : 220;
+      const x = W / 2 - tw / 2;
+      const y = 100 + i * 36;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = "rgba(8,10,16,0.92)";
+      fillRound(x, y, tw, 30, 8);
+      ctx.strokeStyle = t.color;
+      ctx.lineWidth = 1;
+      strokeRound(x + 0.5, y + 0.5, tw - 1, 29, 8);
+      ctx.fillStyle = t.color;
+      ctx.font = "600 12px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(t.text, W / 2, y + 20);
+      ctx.textAlign = "left";
+      ctx.globalAlpha = 1;
+    }
+  },
+};
+
+// Cluster flash registry — set when something just landed there.
+const ClusterFlash = new Map();   // cluster -> expire-at ms
+function flashCluster(c, ms = 700) { ClusterFlash.set(c, performance.now() + ms); }
+function flashFrac(c) {
+  const t = ClusterFlash.get(c);
+  if (!t) return 0;
+  const left = t - performance.now();
+  if (left <= 0) { ClusterFlash.delete(c); return 0; }
+  return left / 700;
+}
+
+// ============================================================ pinch state
+const Pinch = {
+  on: { L: false, R: false },
+  update(label, lms) {
+    if (!lms) { this.on[label] = false; return false; }
+    const r = pinchRatio(lms);
+    if (this.on[label]) {
+      if (r > 0.62) this.on[label] = false;
+    } else {
+      if (r < 0.48) this.on[label] = true;
+    }
+    return this.on[label];
+  },
+};
+
+// ============================================================ face toggles
+// Three independent face overlays toggled by keys (matches air_control.py):
+//   I  -> iron-man helmet drawn from face_mesh landmarks
+//   P  -> privacy mosaic over the face bbox
+//   S  -> style mode: neon face mesh + hand bloom + vignette + scanline
+// Iron-man and privacy are mutually exclusive (both cover the face).
+const Face = { iron: false, privacy: false, style: false };
+
+// ============================================================ hand classify
+function classifyHands(lmsArr) {
+  const out = { L: null, R: null };
+  if (!lmsArr || !lmsArr.length) return out;
+  // Higher mirrored-x = farther right on screen = user's right hand.
+  const arr = lmsArr.map(l => ({ l, mx: 1 - l[0].x })).sort((a, b) => a.mx - b.mx);
+  if (arr.length === 1) {
+    out[arr[0].mx < 0.5 ? "L" : "R"] = arr[0].l;
+  } else {
+    out.L = arr[0].l;
+    out.R = arr[1].l;
+  }
+  return out;
+}
+
+// ============================================================ dwell util
+class Dwell {
+  constructor(ms = 600, radius = 36) { this.ms = ms; this.r = radius;
+    this.target = null; this.startT = 0; this.center = null; }
+  update(pos, id) {
+    const now = performance.now();
+    if (id == null || pos == null) {
+      this.target = null; this.center = null;
+      return { prog: 0, fired: false };
+    }
+    if (this.target !== id) {
+      this.target = id; this.center = pos; this.startT = now;
+      return { prog: 0, fired: false };
+    }
+    if (Math.hypot(pos.x - this.center.x, pos.y - this.center.y) > this.r) {
+      this.center = pos; this.startT = now;
+      return { prog: 0, fired: false };
+    }
+    const prog = Math.min(1, (now - this.startT) / this.ms);
+    if (prog >= 1) {
+      this.target = null;       // arm for next target
+      return { prog: 1, fired: true };
+    }
+    return { prog, fired: false };
+  }
+}
+
+// ============================================================ top tabs
+const MODES = ["FILES", "ORBIT", "TOPO", "PAINT"];
+let modeIdx = 1;   // start in ORBIT (true 3D, cv2 parity)
+const tabDwell = new Dwell(600, 28);
+let tabDwellProg = 0;
+let tabDwellTarget = null;
+
+function tabRects() {
+  const w = 110, h = 36, gap = 10;
+  const total = MODES.length * w + (MODES.length - 1) * gap;
+  const x0 = W / 2 - total / 2;
+  const y0 = 28;
+  return MODES.map((n, i) => ({
+    name: n,
+    x1: x0 + i * (w + gap), y1: y0,
+    x2: x0 + i * (w + gap) + w, y2: y0 + h,
+    cx: x0 + i * (w + gap) + w / 2, cy: y0 + h / 2,
+  }));
+}
+function updateTabs(hands) {
+  // Use pointing index of whichever hand is pointing.
+  let pt = null;
+  for (const lab of ["R", "L"]) {
+    const lms = hands[lab];
+    if (lms && isPoint(lms) && !Pinch.on[lab]) {
+      pt = lmToScreen(lms, 8);
+      break;
+    }
+  }
+  let target = null;
+  if (pt) {
+    for (let i = 0; i < MODES.length; i++) {
+      const t = tabRects()[i];
+      if (pt.x >= t.x1 && pt.x <= t.x2 && pt.y >= t.y1 && pt.y <= t.y2) {
+        target = i; break;
+      }
+    }
+  }
+  const { prog, fired } = tabDwell.update(pt, target);
+  tabDwellProg = prog;
+  tabDwellTarget = target;
+  if (fired && target != null) modeIdx = target;
+}
+
+// ============================================================ workspace / FSA
+// Real file ops via the File System Access API (Chrome/Edge). Press 'O' to
+// pick a workspace directory; we ensure source/archive/keep/trash subdirs
+// exist, list them, and replace the demo file list. All subsequent
+// move/trash gestures hit the actual disk.
+const WS = { handle: null, subs: { source: null, archive: null, keep: null, trash: null } };
+let opQueue = Promise.resolve();
+function enqueueOp(label, fn) {
+  opQueue = opQueue.then(async () => {
+    try {
+      await fn();
+      Toasts.push("disk: " + label + " ok", "#a0ff7c", 1200);
+    } catch (err) {
+      console.error("[" + label + "]", err);
+      const msg = String(err && err.message || err).slice(0, 60);
+      Toasts.push("disk " + label + " FAILED: " + msg, "#ff7c8a", 3500);
+      statusEl.textContent = label + " failed: " + msg;
+    }
+  });
+  return opQueue;
+}
+
+async function pickWorkspace() {
+  if (!("showDirectoryPicker" in window)) {
+    statusEl.textContent = "browser lacks File System Access (use Chrome/Edge)";
+    return;
+  }
+  try {
+    WS.handle = await window.showDirectoryPicker({ mode: "readwrite" });
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    throw e;
+  }
+  for (const name of ["source", "archive", "keep", "trash"]) {
+    WS.subs[name] = await WS.handle.getDirectoryHandle(name, { create: true });
+  }
+  // If source is empty, seed a few demo files so the user sees something.
+  let count = 0;
+  for await (const _e of WS.subs.source.values()) { count++; break; }
+  if (!count) {
+    for (const [n, body] of [
+      ["report.txt",  "Quarterly report - web demo"],
+      ["notes.md",    "# notes\n\npinch to move, drop to apply"],
+      ["photo.jpg",   "(jpg placeholder)"],
+      ["code.js",     "console.log('hello from gesture-moved file')"],
+      ["design.pdf",  "(pdf placeholder)"]
+    ]) {
+      const fh = await WS.subs.source.getFileHandle(n, { create: true });
+      const w = await fh.createWritable();
+      await w.write(body);
+      await w.close();
+    }
+  }
+  await refreshClustersFromDisk();
+  statusEl.textContent = "ws: " + (WS.handle.name || "/");
+}
+
+async function listDir(dir) {
+  const out = [];
+  for await (const e of dir.values()) {
+    if (e.kind === "file") out.push(e.name);
+  }
+  out.sort();
+  return out;
+}
+
+async function refreshClustersFromDisk() {
+  if (!WS.handle) return;
+  for (const c of CLUSTER_DEFS) {
+    const h = WS.subs[c.name];
+    if (h) c.files = await listDir(h);
+  }
+  if (Orbit.initialized) Orbit.rebuildNodes();
+  if (Topo.initialized)  Topo.rebuildNodes();
+}
+
+async function moveFileFS(srcDir, dstDir, fileName) {
+  // No widely-shipped move(); copy bytes then remove the source entry.
+  const src = await srcDir.getFileHandle(fileName);
+  const file = await src.getFile();
+  const dst = await dstDir.getFileHandle(fileName, { create: true });
+  const w = await dst.createWritable();
+  await w.write(await file.arrayBuffer());
+  await w.close();
+  await srcDir.removeEntry(fileName);
+}
+
+async function realMove(fromName, toName, fileName) {
+  if (!WS.handle) return;
+  const src = WS.subs[fromName], dst = WS.subs[toName];
+  if (!src || !dst) return;
+  await moveFileFS(src, dst, fileName);
+}
+
+async function realTrash(fromName, fileName) {
+  // Move into workspace/trash/ (the browser has no OS recycle bin we can reach).
+  if (!WS.handle) return;
+  const src = WS.subs[fromName], dst = WS.subs.trash;
+  if (!src || !dst) return;
+  await moveFileFS(src, dst, fileName);
+}
+
+// ============================================================ trash confirm
+const TRASH_CONFIRM_MS = 3000;
+const pendingTrash = { active: false, files: [], target: null,
+  startT: 0, confirmHand: "L" };
+
+function armTrash(files, target, confirmHand) {
+  pendingTrash.active = true;
+  pendingTrash.files = files.slice();
+  pendingTrash.target = target;
+  pendingTrash.startT = performance.now();
+  pendingTrash.confirmHand = confirmHand;
+}
+function updateTrash(hands) {
+  if (!pendingTrash.active) return;
+  const elapsed = performance.now() - pendingTrash.startT;
+  const ch = hands[pendingTrash.confirmHand];
+  if (ch && isFist(ch)) {
+    // Confirm: visually remove from source cluster AND move on disk.
+    const fromCluster = pendingTrash.target.from;
+    const dst = pendingTrash.target.to;
+    const files = pendingTrash.files.slice();
+    for (const f of files) {
+      fromCluster.files = fromCluster.files.filter(x => x !== f);
+    }
+    Particles.burst(W / 2, H / 2, dst.color, 40);
+    flashCluster(dst);
+    Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
+                dst.color);
+    if (WS.handle) {
+      enqueueOp("trash", async () => {
+        for (const f of files) await realTrash(fromCluster.name, f);
+      });
+    } else {
+      Toasts.push("(visual only - press O)", "#888", 2200);
+    }
+    pendingTrash.active = false;
+  } else if (ch && isPalm(ch)) {
+    pendingTrash.active = false;
+  } else if (elapsed > TRASH_CONFIRM_MS) {
+    pendingTrash.active = false;
+  }
+}
+function drawTrashModal() {
+  if (!pendingTrash.active) return;
+  const elapsed = performance.now() - pendingTrash.startT;
+  const frac = Math.max(0, 1 - elapsed / TRASH_CONFIRM_MS);
+  const cyc = H / 2;
+  // Backdrop
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, 0, W, H);
+  // Modal
+  const mw = 520, mh = 150;
+  const mx = W / 2 - mw / 2, my = cyc - mh / 2;
+  ctx.fillStyle = "rgba(20,8,12,0.94)";
+  ctx.fillRect(mx, my, mw, mh);
+  ctx.strokeStyle = "#ff7c8a";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(mx, my, mw, mh);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ff7c8a";
+  ctx.font = "600 22px 'JetBrains Mono', monospace";
+  ctx.fillText(`TRASH ${pendingTrash.files.length} FILE${pendingTrash.files.length > 1 ? "S" : ""}`,
+               W / 2, my + 50);
+  ctx.fillStyle = "#bbb";
+  ctx.font = "12px 'JetBrains Mono', monospace";
+  ctx.fillText(`${pendingTrash.confirmHand === "L" ? "LEFT" : "RIGHT"} FIST = CONFIRM   ·   PALM / WAIT = CANCEL`,
+               W / 2, my + 78);
+  ctx.fillStyle = "#888";
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  ctx.fillText(pendingTrash.files.join("  ·  "), W / 2, my + 102);
+  // Countdown bar
+  ctx.fillStyle = "rgba(255,124,138,0.35)";
+  ctx.fillRect(mx + 20, my + mh - 18, mw - 40, 4);
+  ctx.fillStyle = "#ff7c8a";
+  ctx.fillRect(mx + 20, my + mh - 18, (mw - 40) * frac, 4);
+  ctx.textAlign = "left";
+}
+
+// ============================================================ FILES mode
+const Files = {
+  grab: null,    // { file, fromCluster, byHand, x, y }
+  sourceRect: () => ({ x1: 30, y1: 90, x2: 300, y2: H - 40 }),
+  zoneRects() {
+    const x1 = W - 320, x2 = W - 30;
+    const y0 = 100, row = 160, gap = 20;
+    const targets = CLUSTER_DEFS.filter(c => c.name !== "source");
+    return targets.map((c, i) => ({
+      cluster: c,
+      x1, y1: y0 + i * (row + gap),
+      x2, y2: y0 + i * (row + gap) + row,
+    }));
+  },
+  hitTest(pos) {
+    // source list
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    const r = this.sourceRect();
+    const rowH = 28, gap = 6, padTop = 40;
+    if (pos.x >= r.x1 && pos.x <= r.x2) {
+      for (let i = 0; i < src.files.length; i++) {
+        const y1 = r.y1 + padTop + i * (rowH + gap);
+        const y2 = y1 + rowH;
+        if (pos.y >= y1 && pos.y <= y2) return { file: src.files[i], from: src };
+      }
+    }
+    // chips inside target zones
+    for (const z of this.zoneRects()) {
+      if (z.cluster.kind === "trash") continue;
+      if (pos.x < z.x1 || pos.x > z.x2) continue;
+      const padTop2 = 70;
+      for (let i = 0; i < z.cluster.files.length && i < 4; i++) {
+        const y1 = z.y1 + padTop2 + i * (rowH + gap);
+        const y2 = y1 + rowH;
+        if (pos.y >= y1 && pos.y <= y2) return { file: z.cluster.files[i], from: z.cluster };
+      }
+    }
+    return null;
+  },
+  dropTarget(pos) {
+    for (const z of this.zoneRects()) {
+      if (pos.x >= z.x1 && pos.x <= z.x2 && pos.y >= z.y1 && pos.y <= z.y2) {
+        return z.cluster;
+      }
+    }
+    const sr = this.sourceRect();
+    if (pos.x >= sr.x1 && pos.x <= sr.x2 && pos.y >= sr.y1 && pos.y <= sr.y2) {
+      return CLUSTER_DEFS.find(c => c.name === "source");
+    }
+    return null;
+  },
+  lostFrames: 0,
+
+  update(hands) {
+    if (pendingTrash.active) return;
+
+    // Always advance pinch state for both labels (hysteresis lives there).
+    const prevP = { L: Pinch.on.L, R: Pinch.on.R };
+    Pinch.update("L", hands.L);
+    Pinch.update("R", hands.R);
+    const isP = { L: Pinch.on.L, R: Pinch.on.R };
+
+    // ---- Active grab: identity-track by proximity to last drag pos.
+    // The screen-X label classifier flips when a hand crosses the midline;
+    // following the label would drop the grab. Following the closest visible
+    // hand to the anchor survives the flip.
+    if (this.grab) {
+      const cands = [];
+      if (hands.L) cands.push({ lab: "L", lms: hands.L, pos: pinchPoint(hands.L) });
+      if (hands.R) cands.push({ lab: "R", lms: hands.R, pos: pinchPoint(hands.R) });
+
+      if (!cands.length) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      const anchor = { x: this.grab.x, y: this.grab.y };
+      let best = cands[0];
+      let bestD = Math.hypot(best.pos.x - anchor.x, best.pos.y - anchor.y);
+      for (let i = 1; i < cands.length; i++) {
+        const d = Math.hypot(cands[i].pos.x - anchor.x, cands[i].pos.y - anchor.y);
+        if (d < bestD) { best = cands[i]; bestD = d; }
+      }
+      // A 350+ px jump is almost certainly a different physical hand.
+      if (bestD > 350) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      this.lostFrames = 0;
+      this.grab.byHand = best.lab;  // for visual debug only
+
+      const stillPinching = pinchRatio(best.lms) < 0.62;
+      if (stillPinching) {
+        this.grab.x = best.pos.x;
+        this.grab.y = best.pos.y;
+      } else {
+        const dst = this.dropTarget({ x: this.grab.x, y: this.grab.y });
+        if (dst && dst !== this.grab.from) {
+          if (dst.kind === "trash") {
+            armTrash([this.grab.file], { from: this.grab.from, to: dst },
+                     best.lab === "L" ? "R" : "L");
+          } else {
+            const from = this.grab.from, fname = this.grab.file;
+            from.files = from.files.filter(f => f !== fname);
+            dst.files.push(fname);
+            Particles.burst(this.grab.x, this.grab.y, dst.color);
+            flashCluster(dst);
+            Toasts.push(fname + "  ->  " + dst.name, dst.color);
+            if (WS.handle) enqueueOp("move", () => realMove(from.name, dst.name, fname));
+            else Toasts.push("(visual only - press O to open a workspace)", "#888", 2200);
+          }
+        }
+        this.grab = null;
+      }
+      return;
+    }
+
+    // ---- No grab: rising pinch edge on either hand tries to start one.
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      if (!lms) continue;
+      if (isP[lab] && !prevP[lab]) {
+        const pos = pinchPoint(lms);
+        const hit = this.hitTest(pos);
+        if (hit) {
+          this.grab = { ...hit, byHand: lab, x: pos.x, y: pos.y };
+          this.lostFrames = 0;
+          break;
+        }
+      }
+    }
+  },
+  render() {
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    const r = this.sourceRect();
+    // Source panel: thin frame
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    ctx.fillStyle = "#7cd6ff";
+    ctx.font = "600 12px 'JetBrains Mono', monospace";
+    ctx.fillText("source", r.x1 + 14, r.y1 + 24);
+    ctx.fillStyle = "#666";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.fillText(`${src.files.length} files`, r.x1 + 14, r.y1 + 38);
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    const rowH = 28, gap = 6, padTop = 40;
+    for (let i = 0; i < src.files.length; i++) {
+      const y1 = r.y1 + padTop + i * (rowH + gap);
+      const isDrag = this.grab && this.grab.file === src.files[i] && this.grab.from === src;
+      ctx.fillStyle = isDrag ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
+      ctx.fillRect(r.x1 + 10, y1, r.x2 - r.x1 - 20, rowH);
+      ctx.fillStyle = "#7cd6ff";
+      ctx.fillRect(r.x1 + 16, y1 + 8, 8, 12);
+      ctx.fillStyle = isDrag ? "#fff" : "#ddd";
+      ctx.fillText(src.files[i], r.x1 + 32, y1 + 18);
+    }
+    // Source drop hint when carrying from a target
+    if (this.grab && this.grab.from !== src) {
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(r.x1 + 1, r.y1 + 1, r.x2 - r.x1 - 2, r.y2 - r.y1 - 2);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#7cd6ff";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText("drop to return", r.x1 + 14, r.y2 - 12);
+    }
+    // Target zones
+    for (const z of this.zoneRects()) {
+      const c = z.cluster;
+      const hover = this.grab &&
+        this.grab.x >= z.x1 && this.grab.x <= z.x2 &&
+        this.grab.y >= z.y1 && this.grab.y <= z.y2;
+      ctx.strokeStyle = hover ? c.color : "rgba(255,255,255,0.12)";
+      ctx.lineWidth = hover ? 2 : 1;
+      ctx.strokeRect(z.x1, z.y1, z.x2 - z.x1, z.y2 - z.y1);
+      ctx.fillStyle = c.color;
+      ctx.font = "600 13px 'JetBrains Mono', monospace";
+      ctx.fillText(c.name + (c.kind === "trash" ? "  (!)" : ""), z.x1 + 14, z.y1 + 26);
+      ctx.fillStyle = "#666";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText(c.kind === "trash" ? "recycle bin" : `${c.files.length} files`,
+                   z.x1 + 14, z.y1 + 44);
+      // Big X for trash
+      if (c.kind === "trash") {
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 2;
+        const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2 + 14;
+        ctx.beginPath();
+        ctx.moveTo(cx - 28, cy - 28); ctx.lineTo(cx + 28, cy + 28);
+        ctx.moveTo(cx + 28, cy - 28); ctx.lineTo(cx - 28, cy + 28);
+        ctx.stroke();
+      } else {
+        // Chips
+        ctx.font = "11px 'JetBrains Mono', monospace";
+        const padTop2 = 70;
+        for (let i = 0; i < c.files.length && i < 4; i++) {
+          const y1 = z.y1 + padTop2 + i * (rowH + gap);
+          ctx.fillStyle = "rgba(255,255,255,0.04)";
+          ctx.fillRect(z.x1 + 10, y1, z.x2 - z.x1 - 20, rowH);
+          ctx.fillStyle = c.color;
+          ctx.fillRect(z.x1 + 16, y1 + 8, 8, 12);
+          ctx.fillStyle = "#ddd";
+          ctx.fillText(c.files[i], z.x1 + 32, y1 + 18);
+        }
+        if (c.files.length > 4) {
+          ctx.fillStyle = "#666";
+          ctx.font = "10px 'JetBrains Mono', monospace";
+          ctx.fillText(`+ ${c.files.length - 4} more`, z.x1 + 14, z.y2 - 10);
+        }
+      }
+    }
+    // Drag bubble
+    if (this.grab) {
+      const x = this.grab.x, y = this.grab.y;
+      ctx.fillStyle = "rgba(0,0,0,0.85)";
+      ctx.fillRect(x - 80, y - 16, 160, 32);
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - 80, y - 16, 160, 32);
+      ctx.fillStyle = "#fff";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(this.grab.file, x, y + 4);
+      ctx.textAlign = "left";
+    }
+  },
+};
+
+// ============================================================ ORBIT mode (3D)
+// True 3D folder view ported from air_control.py. Palms rotate / zoom the
+// scene, fist (held 0.7s) resets the view, pinch a folder to relocate it in
+// 3D, point + dwell to drill in. Drop a carried file on TRASH for 2-hand
+// confirm. Identity-tracked grab (label flips don't drop the file).
+const Orbit = {
+  yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
+  prevPalm: null, prevPalmHand: null, prevTwoDist: null,
+  fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
+
+  grab: null,          // {file, fromCluster, x, y, z, byHand}
+  lostFrames: 0,
+  drillIndex: null,
+  drillSelected: new Set(),
+  drillDwell: new Dwell(700, 50),
+  rowDwell: new Dwell(500, 40),
+  rowDwellPt: null,
+  rowDwellProg: 0,
+  initialized: false,
+
+  // 3D positions per cluster name. Chosen so no two share a coordinate -
+  // any yaw/pitch rotation keeps them separated.
+  DEFAULT_POS: {
+    source:  [-280, -40,  60],
+    archive: [ 280,  40, -60],
+    keep:    [-100,  80, 180],
+    trash:   [ 120, -100, 240],
+  },
+  nodes: [],   // file nodes in 3D, around their cluster
+
+  layout(reseed = false) {
+    for (const c of CLUSTER_DEFS) {
+      if (!c.pos3) c.pos3 = this.DEFAULT_POS[c.name].slice();
+    }
+    if (reseed || !this.initialized) {
+      this.rebuildNodes();
+      this.initialized = true;
+    }
+  },
+
+  rebuildNodes() {
+    this.nodes = [];
+    for (const c of CLUSTER_DEFS) {
+      if (c.kind === "trash") continue;
+      for (const f of c.files) {
+        const a = Math.random() * Math.PI * 2;
+        const b = Math.acos(2 * Math.random() - 1);
+        const r = 60 + Math.random() * 25;
+        this.nodes.push({
+          label: f, cluster: c,
+          pos: [c.pos3[0] + r * Math.sin(b) * Math.cos(a),
+                c.pos3[1] + r * Math.cos(b),
+                c.pos3[2] + r * Math.sin(b) * Math.sin(a)],
+        });
+      }
+    }
+  },
+
+  resetView() { this.yaw = 0; this.pitch = 0; this.zoom = 1.0; },
+
+  project(p) {
+    const [x, y, z] = p;
+    const cy = Math.cos(this.yaw),   sy = Math.sin(this.yaw);
+    const x1 =  x * cy + z * sy;
+    const z1 = -x * sy + z * cy;
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const y2 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    const D = this.focal * 1.8;
+    const denom = Math.max(60, z2 + D);
+    const s = this.focal / denom * this.zoom;
+    return { x: W / 2 + x1 * s, y: H / 2 + y2 * s, z: z2, s };
+  },
+
+  _folderRadius(s) { return Math.max(40, Math.floor(90 * s)); },
+
+  _hitCluster(screen) {
+    if (!screen) return -1;
+    let best = -1, bestD = 1e9;
+    const proj = CLUSTER_DEFS.map(c => this.project(c.pos3));
+    const order = CLUSTER_DEFS.map((_, i) => i).sort((a, b) => proj[a].z - proj[b].z);
+    for (const i of order) {
+      const p = proj[i];
+      const r = this._folderRadius(p.s);
+      const d = Math.hypot(p.x - screen.x, p.y - screen.y);
+      if (d < r && d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  },
+
+  _hitNode(screen) {
+    if (!screen) return null;
+    let best = null, bestD = 30;
+    for (const n of this.nodes) {
+      const p = this.project(n.pos);
+      const d = Math.hypot(p.x - screen.x, p.y - screen.y);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    return best;
+  },
+
+  drillRows() {
+    if (this.drillIndex == null) return [];
+    const c = CLUSTER_DEFS[this.drillIndex];
+    const mw = 700, mh = H - 220;
+    const mx = W / 2 - mw / 2, my = 110;
+    const rowH = 32, gap = 4, padTop = 90;
+    const max = Math.max(1, Math.floor((mh - padTop - 20) / (rowH + gap)));
+    const rects = [];
+    for (let i = 0; i < c.files.length && i < max; i++) {
+      const y1 = my + padTop + i * (rowH + gap);
+      rects.push({ file: c.files[i], cluster: c,
+                   x1: mx + 24, y1, x2: mx + mw - 24, y2: y1 + rowH });
+    }
+    return rects;
+  },
+  drillModalRect() {
+    const mw = 700, mh = H - 220;
+    return { x1: W / 2 - mw / 2, y1: 110, x2: W / 2 + mw / 2, y2: 110 + mh };
+  },
+
+  update(hands, dt) {
+    this.layout(false);
+    if (pendingTrash.active) return;
+
+    const prevP = { L: Pinch.on.L, R: Pinch.on.R };
+    Pinch.update("L", hands.L); Pinch.update("R", hands.R);
+    const isP = { L: Pinch.on.L, R: Pinch.on.R };
+
+    // ---------- DRILL MODE ----------
+    if (this.drillIndex != null) {
+      // Pinch on row -> grab (closes modal, carry as floating overlay)
+      let started = false;
+      for (const lab of ["R", "L"]) {
+        const lms = hands[lab];
+        if (!lms || !isP[lab] || prevP[lab]) continue;
+        const pos = pinchPoint(lms);
+        for (const row of this.drillRows()) {
+          if (pos.x >= row.x1 && pos.x <= row.x2 && pos.y >= row.y1 && pos.y <= row.y2) {
+            const filesToCarry = this.drillSelected.has(row.file)
+              ? Array.from(this.drillSelected) : [row.file];
+            this.grab = { files: filesToCarry, fromCluster: row.cluster,
+                          x: pos.x, y: pos.y, byHand: lab, _drill: true };
+            this.drillIndex = null;
+            this.drillSelected.clear();
+            this.rowDwellPt = null;
+            started = true;
+            break;
+          }
+        }
+        if (started) break;
+      }
+      if (!started) {
+        // Point + dwell on row to toggle selection
+        let pt = null;
+        for (const lab of ["R", "L"]) {
+          const lms = hands[lab];
+          if (lms && isPoint(lms) && !isP[lab]) { pt = lmToScreen(lms, 8); break; }
+        }
+        let id = null;
+        if (pt) {
+          for (const row of this.drillRows()) {
+            if (pt.x >= row.x1 && pt.x <= row.x2 && pt.y >= row.y1 && pt.y <= row.y2) {
+              id = "row:" + row.file; break;
+            }
+          }
+        }
+        const { prog, fired } = this.rowDwell.update(pt, id);
+        this.rowDwellPt = pt; this.rowDwellProg = id ? prog : 0;
+        if (fired && id) {
+          const f = id.slice(4);
+          if (this.drillSelected.has(f)) this.drillSelected.delete(f);
+          else this.drillSelected.add(f);
+        }
+        for (const lab of ["L", "R"]) {
+          const lms = hands[lab];
+          if (lms && isPalm(lms)) {
+            this.drillIndex = null; this.drillSelected.clear();
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    // ---------- CARRYING (from drill, identity-tracked) ----------
+    if (this.grab && this.grab._drill) {
+      const cands = [];
+      if (hands.L) cands.push({ lab: "L", lms: hands.L, pos: pinchPoint(hands.L) });
+      if (hands.R) cands.push({ lab: "R", lms: hands.R, pos: pinchPoint(hands.R) });
+      if (!cands.length) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      const anchor = { x: this.grab.x, y: this.grab.y };
+      let best = cands[0];
+      let bestD = Math.hypot(best.pos.x - anchor.x, best.pos.y - anchor.y);
+      for (let i = 1; i < cands.length; i++) {
+        const d = Math.hypot(cands[i].pos.x - anchor.x, cands[i].pos.y - anchor.y);
+        if (d < bestD) { best = cands[i]; bestD = d; }
+      }
+      if (bestD > 350) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      this.lostFrames = 0;
+      this.grab.byHand = best.lab;
+      if (pinchRatio(best.lms) < 0.62) {
+        this.grab.x = best.pos.x; this.grab.y = best.pos.y;
+      } else {
+        // Release -> drop on nearest cluster
+        const idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        if (idx >= 0 && CLUSTER_DEFS[idx] !== this.grab.fromCluster) {
+          const dst = CLUSTER_DEFS[idx];
+          if (dst.kind === "trash") {
+            armTrash(this.grab.files, { from: this.grab.fromCluster, to: dst },
+                     best.lab === "L" ? "R" : "L");
+          } else {
+            const from = this.grab.fromCluster;
+            const files = this.grab.files.slice();
+            for (const f of files) {
+              from.files = from.files.filter(x => x !== f);
+              if (!dst.files.includes(f)) dst.files.push(f);
+            }
+            this.rebuildNodes();
+            Particles.burst(this.grab.x, this.grab.y, dst.color, 16 + 6 * files.length);
+            flashCluster(dst);
+            Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
+            if (WS.handle) enqueueOp("move", async () => {
+              for (const f of files) await realMove(from.name, dst.name, f);
+            });
+            else Toasts.push("(visual only - press O)", "#888", 2200);
+          }
+        }
+        this.grab = null;
+      }
+      return;
+    }
+
+    // ---------- PINCH-DRAG a 3D node in the open scene ----------
+    if (this.grab) {
+      // identity-track
+      const cands = [];
+      if (hands.L) cands.push({ lab: "L", lms: hands.L, pos: pinchPoint(hands.L) });
+      if (hands.R) cands.push({ lab: "R", lms: hands.R, pos: pinchPoint(hands.R) });
+      if (!cands.length) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      const anchor = { x: this.grab.x, y: this.grab.y };
+      let best = cands[0];
+      let bestD = Math.hypot(best.pos.x - anchor.x, best.pos.y - anchor.y);
+      for (let i = 1; i < cands.length; i++) {
+        const d = Math.hypot(cands[i].pos.x - anchor.x, cands[i].pos.y - anchor.y);
+        if (d < bestD) { best = cands[i]; bestD = d; }
+      }
+      if (bestD > 350) {
+        this.lostFrames++;
+        if (this.lostFrames > 15) { this.grab = null; this.lostFrames = 0; }
+        return;
+      }
+      this.lostFrames = 0;
+      this.grab.byHand = best.lab;
+      if (pinchRatio(best.lms) < 0.62) {
+        this.grab.x = best.pos.x; this.grab.y = best.pos.y;
+        // also drag the node in 3D screen-aligned plane
+        if (this.grab.node) {
+          const p0 = this.project(this.grab.startWorld);
+          const dxs = (best.pos.x - this.grab.startScreen.x) / Math.max(0.05, p0.s);
+          const dys = (best.pos.y - this.grab.startScreen.y) / Math.max(0.05, p0.s);
+          const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+          const cp = Math.cos(this.pitch);
+          this.grab.node.pos[0] = this.grab.startWorld[0] + cy * dxs;
+          this.grab.node.pos[1] = this.grab.startWorld[1] + dys / Math.max(0.25, cp);
+          this.grab.node.pos[2] = this.grab.startWorld[2] + sy * dxs;
+        }
+      } else {
+        // Release -> drop on cluster
+        const idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        if (idx >= 0 && this.grab.node && CLUSTER_DEFS[idx] !== this.grab.node.cluster) {
+          const dst = CLUSTER_DEFS[idx];
+          const from = this.grab.node.cluster;
+          const fname = this.grab.node.label;
+          if (dst.kind === "trash") {
+            armTrash([fname], { from, to: dst },
+                     best.lab === "L" ? "R" : "L");
+          } else {
+            from.files = from.files.filter(f => f !== fname);
+            if (!dst.files.includes(fname)) dst.files.push(fname);
+            this.rebuildNodes();
+            Particles.burst(this.grab.x, this.grab.y, dst.color);
+            flashCluster(dst);
+            Toasts.push(fname + "  ->  " + dst.name, dst.color);
+            if (WS.handle)
+              enqueueOp("move", () => realMove(from.name, dst.name, fname));
+            else
+              Toasts.push("(visual only - press O)", "#888", 2200);
+          }
+        }
+        this.grab = null;
+      }
+      return;
+    }
+
+    // ---------- Try start a pinch-drag on a file node ----------
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      if (!lms || !isP[lab] || prevP[lab]) continue;
+      const pos = pinchPoint(lms);
+      const n = this._hitNode(pos);
+      if (n) {
+        this.grab = {
+          node: n, byHand: lab, x: pos.x, y: pos.y,
+          startWorld: n.pos.slice(),
+          startScreen: { x: pos.x, y: pos.y },
+        };
+        return;
+      }
+    }
+
+    // ---------- Camera controls: palm pan / both-palm zoom / fist reset ----------
+    const rh = hands.R, lh = hands.L;
+    const bothPalm = rh && lh && isPalm(rh) && isPalm(lh);
+    if (bothPalm) {
+      const rp = lmToScreen(rh, 0), lp = lmToScreen(lh, 0);
+      const d = Math.hypot(rp.x - lp.x, rp.y - lp.y);
+      if (this.prevTwoDist && this.prevTwoDist > 30) {
+        this.zoom = Math.max(0.3, Math.min(4.0, this.zoom * (d / this.prevTwoDist)));
+      }
+      this.prevTwoDist = d;
+      this.prevPalm = null; this.prevPalmHand = null;
+    } else {
+      this.prevTwoDist = null;
+      let panHand = null;
+      for (const lab of ["R", "L"]) {
+        if (hands[lab] && isPalm(hands[lab])) { panHand = lab; break; }
+      }
+      if (panHand) {
+        const palm = lmToScreen(hands[panHand], 0);
+        if (this.prevPalmHand === panHand && this.prevPalm) {
+          const dx = palm.x - this.prevPalm.x;
+          const dy = palm.y - this.prevPalm.y;
+          this.yaw  += dx * 0.008;
+          this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch + dy * 0.005));
+        }
+        this.prevPalm = palm; this.prevPalmHand = panHand;
+      } else {
+        this.prevPalm = null; this.prevPalmHand = null;
+      }
+    }
+
+    // Fist held 0.7 s -> reset view
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      const f = lms && isFist(lms);
+      if (f) {
+        if (!this.fistSince[lab]) this.fistSince[lab] = performance.now();
+        else if (!this.fistFired[lab] &&
+                 performance.now() - this.fistSince[lab] > 700) {
+          this.resetView();
+          this.fistFired[lab] = true;
+        }
+      } else {
+        this.fistSince[lab] = 0;
+        this.fistFired[lab] = false;
+      }
+    }
+
+    // Point + dwell on a folder => drill in
+    let pt = null;
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      if (lms && isPoint(lms) && !isP[lab]) { pt = lmToScreen(lms, 8); break; }
+    }
+    let id = null;
+    if (pt) {
+      const idx = this._hitCluster(pt);
+      if (idx >= 0 && CLUSTER_DEFS[idx].kind !== "trash") id = "c:" + idx;
+    }
+    const { prog, fired } = this.drillDwell.update(pt, id);
+    this.rowDwellPt = pt; this.rowDwellProg = id ? prog : 0;
+    if (fired && id) this.drillIndex = parseInt(id.slice(2));
+  },
+
+  // ---- render ----
+  render() {
+    // Sort clusters back-to-front
+    const proj = CLUSTER_DEFS.map(c => ({ c, p: this.project(c.pos3) }));
+    proj.sort((a, b) => b.p.z - a.p.z);
+
+    // Folders — rounded tab + body, vertical gradient, small "paper" lines
+    // inside hinting at documents, hover-glow when this is the drop target.
+    const dropIdx = (this.grab && this.grab.x != null) ? this._hitCluster({ x: this.grab.x, y: this.grab.y }) : -1;
+    for (const { c, p } of proj) {
+      const r = this._folderRadius(p.s);
+      const bodyH = Math.floor(r * 1.4);
+      const bodyW = r * 2;
+      const tabW = Math.floor(r * 0.55);
+      const tabH = Math.floor(r * 0.30);
+      const bx = p.x - r, by = p.y - bodyH / 2;
+      const tx = bx + Math.floor(r * 0.15), ty = by - tabH + 6;
+      const isDropTarget = (dropIdx >= 0 && CLUSTER_DEFS[dropIdx] === c
+                            && this.grab && this.grab.fromCluster !== c);
+      const isFlashing = flashFrac(c) > 0;
+      const rim = (this.grab && this.grab.fromCluster === c) ? 3
+                : isDropTarget ? 3 : 1.5;
+      const radius = Math.max(6, Math.floor(r * 0.18));
+
+      // Drop shadow + body fill via gradient (top deeper, bottom slightly lifted)
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.6)";
+      ctx.shadowBlur = isDropTarget ? 26 : 16;
+      ctx.shadowOffsetY = 8;
+      const g = ctx.createLinearGradient(0, by, 0, by + bodyH);
+      g.addColorStop(0, "rgba(20, 22, 32, 0.95)");
+      g.addColorStop(1, "rgba(8, 10, 16, 0.95)");
+      ctx.fillStyle = g;
+      fillRound(bx, by, bodyW, bodyH, radius);
+      ctx.restore();
+
+      // Tab (color tinted)
+      ctx.fillStyle = c.color + "66";
+      fillRound(tx, ty, tabW, tabH + 6, Math.floor(radius * 0.7));
+      ctx.strokeStyle = c.color;
+      ctx.lineWidth = 1.2;
+      strokeRound(tx + 0.5, ty + 0.5, tabW - 1, tabH + 5, Math.floor(radius * 0.7));
+
+      // Glow ring when this is the drop target
+      if (isDropTarget || isFlashing) {
+        const intensity = isFlashing ? flashFrac(c) : 0.7;
+        ctx.save();
+        ctx.shadowColor = c.color;
+        ctx.shadowBlur = 18 * intensity + 8;
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 2.5;
+        strokeRound(bx + 0.5, by + 0.5, bodyW - 1, bodyH - 1, radius);
+        ctx.restore();
+      }
+
+      // Body rim
+      ctx.strokeStyle = c.color;
+      ctx.lineWidth = rim;
+      strokeRound(bx + 0.5, by + 0.5, bodyW - 1, bodyH - 1, radius);
+
+      // Inner highlight (1px lighter line just inside)
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1;
+      strokeRound(bx + 2.5, by + 2.5, bodyW - 5, bodyH - 5, Math.max(2, radius - 2));
+
+      if (c.kind === "trash") {
+        const inset = Math.floor(r * 0.36);
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(bx + inset, by + inset);
+        ctx.lineTo(bx + bodyW - inset, by + bodyH - inset);
+        ctx.moveTo(bx + bodyW - inset, by + inset);
+        ctx.lineTo(bx + inset, by + bodyH - inset);
+        ctx.stroke();
+      } else if (c.files.length > 0) {
+        // Tiny "paper" hint lines inside — 3 horizontal dashes suggesting docs
+        const pStart = bx + Math.floor(bodyW * 0.18);
+        const pEnd   = bx + bodyW - Math.floor(bodyW * 0.18);
+        const baseY  = by + Math.floor(bodyH * 0.55);
+        ctx.strokeStyle = "rgba(255,255,255,0.10)";
+        ctx.lineWidth = 1;
+        for (let li = 0; li < 3; li++) {
+          const y = baseY + li * Math.max(4, Math.floor(bodyH * 0.07));
+          ctx.beginPath();
+          ctx.moveTo(pStart, y);
+          ctx.lineTo(pEnd - li * Math.floor(bodyW * 0.08), y);
+          ctx.stroke();
+        }
+      }
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = c.color;
+      ctx.font = "600 " + Math.max(11, Math.floor(13 * p.s)) + "px 'JetBrains Mono', monospace";
+      ctx.fillText(c.name, p.x, p.y - 4);
+      ctx.fillStyle = "#888";
+      ctx.font = Math.max(9, Math.floor(11 * p.s)) + "px 'JetBrains Mono', monospace";
+      const sub = c.kind === "trash" ? "drop to delete" : c.files.length + " files";
+      ctx.fillText(sub, p.x, p.y + Math.floor(bodyH * 0.32));
+      ctx.textAlign = "left";
+    }
+
+    // File nodes (depth-sort relative to viewer)
+    const nodeOrder = this.nodes.map((n, i) => ({ n, p: this.project(n.pos), i }))
+                                 .sort((a, b) => b.p.z - a.p.z);
+    for (const { n, p } of nodeOrder) {
+      const isDrag = this.grab && this.grab.node === n;
+      const r = isDrag ? 6 : Math.max(2, 3 * p.s);
+      ctx.fillStyle = n.cluster.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+      if (isDrag) {
+        ctx.strokeStyle = "rgba(255,255,255,0.7)";
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 12, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Status row
+    ctx.fillStyle = "#666";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.fillText(
+      `yaw ${(this.yaw * 180 / Math.PI | 0)}°  pitch ${(this.pitch * 180 / Math.PI | 0)}°  zoom ${this.zoom.toFixed(2)}x`,
+      W / 2 - 140, H - 60);
+
+    // Legend (left)
+    ctx.fillStyle = "rgba(0,0,0,0.5)";
+    ctx.fillRect(20, 100, 260, 130);
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.strokeRect(20, 100, 260, 130);
+    ctx.fillStyle = "#888";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    const lines = [
+      "palm (any)       pan",
+      "both palms       zoom",
+      "fist 0.7s        reset",
+      "point + dwell    drill",
+      "pinch folder     drag 3D",
+    ];
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 124 + i * 18);
+
+    // Carried-files drag bubble
+    if (this.grab && this.grab.files) {
+      const x = this.grab.x, y = this.grab.y;
+      ctx.fillStyle = "rgba(0,0,0,0.85)";
+      ctx.fillRect(x - 90, y - 18, 180, 36);
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.strokeRect(x - 90, y - 18, 180, 36);
+      ctx.fillStyle = "#fff";
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      const title = this.grab.files.length > 1
+        ? `${this.grab.files.length} files` : this.grab.files[0];
+      ctx.fillText(title, x, y - 2);
+      ctx.fillStyle = "#888";
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.fillText("from " + this.grab.fromCluster.name + "  ->  drop", x, y + 12);
+      ctx.textAlign = "left";
+    }
+
+    // Drill modal
+    if (this.drillIndex != null) this._renderDrill();
+
+    // Dwell ring on fingertip (drill-in target)
+    if (this.rowDwellPt && this.rowDwellProg > 0.01 && this.drillIndex == null) {
+      const p = this.rowDwellPt;
+      ctx.strokeStyle = "#a0ff7c";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.rowDwellProg);
+      ctx.stroke();
+    }
+  },
+
+  _renderDrill() {
+    const c = CLUSTER_DEFS[this.drillIndex];
+    const m = this.drillModalRect();
+    ctx.fillStyle = "rgba(0,0,0,0.70)";
+    ctx.fillRect(0, 80, W, H - 100);
+    ctx.fillStyle = "rgba(8,10,16,0.95)";
+    ctx.fillRect(m.x1, m.y1, m.x2 - m.x1, m.y2 - m.y1);
+    ctx.strokeStyle = c.color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(m.x1, m.y1, m.x2 - m.x1, m.y2 - m.y1);
+    ctx.fillStyle = c.color;
+    ctx.font = "600 20px 'JetBrains Mono', monospace";
+    ctx.fillText(c.name, m.x1 + 24, m.y1 + 42);
+    ctx.fillStyle = "#888";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    const hint = this.drillSelected.size
+      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
+      : `point + dwell to select   ·   pinch to drag   ·   palm to close`;
+    ctx.fillText(hint, m.x1 + 24, m.y1 + 64);
+    for (const row of this.drillRows()) {
+      const sel = this.drillSelected.has(row.file);
+      ctx.fillStyle = sel ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
+      ctx.fillRect(row.x1, row.y1, row.x2 - row.x1, row.y2 - row.y1);
+      if (sel) {
+        ctx.strokeStyle = "#7cd6ff";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(row.x1, row.y1, row.x2 - row.x1, row.y2 - row.y1);
+      }
+      const bx = row.x1 + 14, by = row.y1 + 10;
+      ctx.fillStyle = sel ? "#7cd6ff" : "#444";
+      ctx.fillRect(bx, by, 12, 12);
+      if (sel) {
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + 2, by + 6); ctx.lineTo(bx + 5, by + 9); ctx.lineTo(bx + 10, by + 3);
+        ctx.stroke();
+      }
+      ctx.fillStyle = c.color;
+      ctx.fillRect(row.x1 + 36, row.y1 + 12, 8, 8);
+      ctx.fillStyle = "#ddd";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText(row.file, row.x1 + 52, row.y1 + 21);
+    }
+    if (this.rowDwellPt && this.rowDwellProg > 0.01) {
+      const p = this.rowDwellPt;
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.rowDwellProg);
+      ctx.stroke();
+    }
+  },
+};
+
+// ============================================================ TOPO mode (3D)
+// 3D force-directed network. Same camera math as Orbit but with spring +
+// repulsion physics in true 3D space. Each frame we run the physics in 3D,
+// project every cluster + node to screen, and write the result into _x/_y so
+// the existing 2D hit tests + render code keep working unchanged.
+const Topo = {
+  // 3D camera state
+  yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
+  prevPalm: null, prevPalmHand: null, prevTwoDist: null,
+  fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
+
+  nodes: [],
+  grab: null,
+  drillIndex: null,
+  drillSelected: new Set(),
+  drillDwell: new Dwell(700, 50),
+  rowDwell: new Dwell(500, 40),
+  rowDwellPt: null,
+  rowDwellProg: 0,
+  initialized: false,
+
+  // Distinct organic layout (different from Orbit's hierarchical placement)
+  DEFAULT_POS: {
+    source:  [   0,    0,    0],
+    archive: [ 260, -110,   60],
+    keep:    [-260,  -80, -100],
+    trash:   [  40,  180,  200],
+  },
+
+  resetView() { this.yaw = 0; this.pitch = 0; this.zoom = 1.0; },
+
+  project(p) {
+    const [x, y, z] = p;
+    const cy = Math.cos(this.yaw),   sy = Math.sin(this.yaw);
+    const x1 =  x * cy + z * sy;
+    const z1 = -x * sy + z * cy;
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const y2 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    const D = this.focal * 1.8;
+    const denom = Math.max(60, z2 + D);
+    const s = this.focal / denom * this.zoom;
+    return { x: W / 2 + x1 * s, y: H / 2 + y2 * s, z: z2, s };
+  },
+
+  layoutClusters(reseed = false) {
+    for (const c of CLUSTER_DEFS) {
+      if (!c._topo3) c._topo3 = this.DEFAULT_POS[c.name].slice();
+      const p = this.project(c._topo3);
+      c._x = p.x; c._y = p.y; c._z = p.z; c._scale = p.s;
+    }
+    if (reseed || !this.initialized) {
+      this.rebuildNodes();
+      this.initialized = true;
+    }
+  },
+
+  rebuildNodes() {
+    this.nodes = [];
+    for (const c of CLUSTER_DEFS) {
+      if (c.kind === "trash") continue;
+      for (const f of c.files) {
+        const a = Math.random() * Math.PI * 2;
+        const b = Math.acos(2 * Math.random() - 1);
+        const r = 60 + Math.random() * 35;
+        const ox = r * Math.sin(b) * Math.cos(a);
+        const oy = r * Math.cos(b);
+        const oz = r * Math.sin(b) * Math.sin(a);
+        this.nodes.push({
+          label: f, cluster: c,
+          pos: [c._topo3[0] + ox, c._topo3[1] + oy, c._topo3[2] + oz],
+          vel: [0, 0, 0],
+          x: 0, y: 0, z: 0, s: 1,   // filled by projection each frame
+        });
+      }
+    }
+  },
+
+  physics(dt) {
+    // 3D spring toward cluster center
+    for (const n of this.nodes) {
+      if (this.grab && this.grab.node === n) continue;
+      const cp = n.cluster._topo3;
+      const dx = cp[0] - n.pos[0];
+      const dy = cp[1] - n.pos[1];
+      const dz = cp[2] - n.pos[2];
+      const d = Math.hypot(dx, dy, dz) || 0.01;
+      const f = (d - 80) * 0.0010;
+      n.vel[0] += (dx / d) * f * dt;
+      n.vel[1] += (dy / d) * f * dt;
+      n.vel[2] += (dz / d) * f * dt;
+    }
+    // 3D repulsion between nodes
+    for (let i = 0; i < this.nodes.length; i++) {
+      for (let j = i + 1; j < this.nodes.length; j++) {
+        const a = this.nodes[i], b = this.nodes[j];
+        const dx = b.pos[0] - a.pos[0];
+        const dy = b.pos[1] - a.pos[1];
+        const dz = b.pos[2] - a.pos[2];
+        const d = Math.hypot(dx, dy, dz) || 0.01;
+        if (d < 70) {
+          const f = (70 - d) * 0.003;
+          const fx = (dx / d) * f, fy = (dy / d) * f, fz = (dz / d) * f;
+          if (!(this.grab && this.grab.node === a)) {
+            a.vel[0] -= fx * dt; a.vel[1] -= fy * dt; a.vel[2] -= fz * dt;
+          }
+          if (!(this.grab && this.grab.node === b)) {
+            b.vel[0] += fx * dt; b.vel[1] += fy * dt; b.vel[2] += fz * dt;
+          }
+        }
+      }
+    }
+    // Apply velocities with damping
+    for (const n of this.nodes) {
+      if (this.grab && this.grab.node === n) continue;
+      n.vel[0] *= 0.92; n.vel[1] *= 0.92; n.vel[2] *= 0.92;
+      n.pos[0] += n.vel[0] * dt;
+      n.pos[1] += n.vel[1] * dt;
+      n.pos[2] += n.vel[2] * dt;
+    }
+    // Project everything to screen for hit-tests + render
+    for (const c of CLUSTER_DEFS) {
+      const p = this.project(c._topo3);
+      c._x = p.x; c._y = p.y; c._z = p.z; c._scale = p.s;
+    }
+    for (const n of this.nodes) {
+      const p = this.project(n.pos);
+      n.x = p.x; n.y = p.y; n.z = p.z; n.s = p.s;
+    }
+  },
+
+  updateCamera(hands, isP) {
+    if (this.grab) {
+      this.prevTwoDist = null; this.prevPalm = null; this.prevPalmHand = null;
+      return;
+    }
+    const rh = hands.R, lh = hands.L;
+    const bothPalm = rh && lh && isPalm(rh) && isPalm(lh);
+    if (bothPalm) {
+      const rp = lmToScreen(rh, 0), lp = lmToScreen(lh, 0);
+      const d = Math.hypot(rp.x - lp.x, rp.y - lp.y);
+      if (this.prevTwoDist && this.prevTwoDist > 30) {
+        this.zoom = Math.max(0.3, Math.min(4.0, this.zoom * (d / this.prevTwoDist)));
+      }
+      this.prevTwoDist = d;
+      this.prevPalm = null; this.prevPalmHand = null;
+    } else {
+      this.prevTwoDist = null;
+      let panHand = null;
+      for (const lab of ["R", "L"]) {
+        if (hands[lab] && isPalm(hands[lab]) && !isP[lab]) { panHand = lab; break; }
+      }
+      if (panHand) {
+        const palm = lmToScreen(hands[panHand], 0);
+        if (this.prevPalmHand === panHand && this.prevPalm) {
+          const dx = palm.x - this.prevPalm.x;
+          const dy = palm.y - this.prevPalm.y;
+          this.yaw  += dx * 0.008;
+          this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch + dy * 0.005));
+        }
+        this.prevPalm = palm; this.prevPalmHand = panHand;
+      } else {
+        this.prevPalm = null; this.prevPalmHand = null;
+      }
+    }
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      const f = lms && isFist(lms);
+      if (f) {
+        if (!this.fistSince[lab]) this.fistSince[lab] = performance.now();
+        else if (!this.fistFired[lab] &&
+                 performance.now() - this.fistSince[lab] > 700) {
+          this.resetView();
+          this.fistFired[lab] = true;
+        }
+      } else {
+        this.fistSince[lab] = 0;
+        this.fistFired[lab] = false;
+      }
+    }
+  },
+
+  drillRows() {
+    if (this.drillIndex == null) return [];
+    const c = CLUSTER_DEFS[this.drillIndex];
+    const mw = 700, mh = H - 220;
+    const mx = W / 2 - mw / 2, my = 110;
+    const rowH = 32, gap = 4, padTop = 90;
+    const max = Math.max(1, Math.floor((mh - padTop - 20) / (rowH + gap)));
+    const rects = [];
+    for (let i = 0; i < c.files.length && i < max; i++) {
+      const y1 = my + padTop + i * (rowH + gap);
+      rects.push({ file: c.files[i], cluster: c,
+                   x1: mx + 24, y1, x2: mx + mw - 24, y2: y1 + rowH });
+    }
+    return rects;
+  },
+
+  drillModalRect() {
+    const mw = 700, mh = H - 220;
+    return { x1: W / 2 - mw / 2, y1: 110, x2: W / 2 + mw / 2, y2: 110 + mh };
+  },
+
+  update(hands, dt) {
+    this.layoutClusters(false);
+    if (pendingTrash.active) { this.physics(dt); return; }
+
+    // Update pinch state for both hands (other modes do it inline; here we
+    // also need it for drag persistence).
+    const pinch = { L: Pinch.update("L", hands.L), R: Pinch.update("R", hands.R) };
+
+    // -------------------- DRILL MODE --------------------
+    if (this.drillIndex != null) {
+      // Pinch on a row -> grab (close modal)
+      let started = false;
+      for (const lab of ["R", "L"]) {
+        const lms = hands[lab];
+        if (!lms || !pinch[lab]) continue;
+        const pos = pinchPoint(lms);
+        for (const row of this.drillRows()) {
+          if (pos.x >= row.x1 && pos.x <= row.x2 && pos.y >= row.y1 && pos.y <= row.y2) {
+            const filesToCarry = this.drillSelected.has(row.file)
+              ? Array.from(this.drillSelected) : [row.file];
+            // Create temporary visual node(s) at the pinch position
+            for (const f of filesToCarry) {
+              this.nodes.push({
+                label: f, cluster: row.cluster, x: pos.x, y: pos.y, vx: 0, vy: 0,
+                _carried: true,
+              });
+            }
+            // Mark just the first as grabbed for visual feedback
+            const node = this.nodes[this.nodes.length - 1];
+            this.grab = { node, byHand: lab, files: filesToCarry, fromCluster: row.cluster };
+            this.drillIndex = null;
+            this.drillSelected.clear();
+            this.rowDwellPt = null;
+            started = true;
+            break;
+          }
+        }
+        if (started) break;
+      }
+      if (!started) {
+        // Point + dwell on a row to toggle selection
+        let pt = null;
+        for (const lab of ["R", "L"]) {
+          const lms = hands[lab];
+          if (lms && isPoint(lms) && !pinch[lab]) { pt = lmToScreen(lms, 8); break; }
+        }
+        let id = null;
+        if (pt) {
+          for (const row of this.drillRows()) {
+            if (pt.x >= row.x1 && pt.x <= row.x2 && pt.y >= row.y1 && pt.y <= row.y2) {
+              id = "row:" + row.file; break;
+            }
+          }
+        }
+        const { prog, fired } = this.rowDwell.update(pt, id);
+        this.rowDwellPt = pt; this.rowDwellProg = id ? prog : 0;
+        if (fired && id) {
+          const f = id.slice(4);
+          if (this.drillSelected.has(f)) this.drillSelected.delete(f);
+          else this.drillSelected.add(f);
+        }
+        // Open palm closes drill
+        for (const lab of ["L", "R"]) {
+          const lms = hands[lab];
+          if (lms && isPalm(lms)) {
+            this.drillIndex = null; this.drillSelected.clear();
+            break;
+          }
+        }
+      }
+      this.physics(dt);
+      return;
+    }
+
+    // -------------------- NORMAL MODE --------------------
+    // Pinch + drag a file node
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      const isP = pinch[lab];
+      if (!lms) {
+        if (this.grab && this.grab.byHand === lab) {
+          // Hand lost while dragging -> cancel
+          if (this.grab.node._carried) this.nodes = this.nodes.filter(n => n !== this.grab.node);
+          this.grab = null;
+        }
+        continue;
+      }
+      const pos = pinchPoint(lms);
+      if (isP && !this.grab) {
+        // Find nearest node
+        let best = null, bestD = 60;
+        for (const n of this.nodes) {
+          const d = Math.hypot(n.x - pos.x, n.y - pos.y);
+          if (d < bestD) { bestD = d; best = n; }
+        }
+        if (best) this.grab = { node: best, byHand: lab,
+                                files: [best.label], fromCluster: best.cluster,
+                                dragZ2: best.z };  // freeze depth during drag
+      } else if (isP && this.grab && this.grab.byHand === lab) {
+        // Drag in the screen-plane at the node's original depth, then back-
+        // project to 3D so physics resumes from a sensible place on release.
+        const z2 = this.grab.dragZ2;
+        const cy = Math.cos(this.yaw),   sy_ = Math.sin(this.yaw);
+        const cp = Math.cos(this.pitch), sp_ = Math.sin(this.pitch);
+        const D = this.focal * 1.8;
+        const s = this.focal / Math.max(60, z2 + D) * this.zoom;
+        const x1 = (pos.x - W / 2) / s;
+        const y2 = (pos.y - H / 2) / s;
+        const y = y2 * cp + z2 * sp_;
+        const z1 = -y2 * sp_ + z2 * cp;
+        const x = x1 * cy - z1 * sy_;
+        const z = x1 * sy_ + z1 * cy;
+        this.grab.node.pos[0] = x; this.grab.node.pos[1] = y; this.grab.node.pos[2] = z;
+        this.grab.node.x = pos.x; this.grab.node.y = pos.y;
+      } else if (!isP && this.grab && this.grab.byHand === lab) {
+        // Drop: find nearest cluster
+        let best = null, bestD = Infinity;
+        for (const c of CLUSTER_DEFS) {
+          const d = Math.hypot(c._x - this.grab.node.x, c._y - this.grab.node.y);
+          if (d < bestD) { bestD = d; best = c; }
+        }
+        if (best && best !== this.grab.fromCluster) {
+          if (best.kind === "trash") {
+            armTrash(this.grab.files,
+                     { from: this.grab.fromCluster, to: best },
+                     lab === "L" ? "R" : "L");
+            // Roll back visual: remove from current cluster only on confirm
+            this.nodes = this.nodes.filter(n => n !== this.grab.node ||
+                                                !this.grab.node._carried);
+          } else {
+            const from = this.grab.fromCluster;
+            const files = this.grab.files.slice();
+            for (const f of files) {
+              from.files = from.files.filter(x => x !== f);
+              if (!best.files.includes(f)) best.files.push(f);
+            }
+            this.rebuildNodes();
+            Particles.burst(this.grab.node.x, this.grab.node.y, best.color,
+                            16 + 6 * files.length);
+            flashCluster(best);
+            Toasts.push((files.length > 1 ? files.length + " files" : files[0]) +
+                        "  ->  " + best.name, best.color);
+            if (WS.handle) enqueueOp("move", async () => {
+              for (const f of files) await realMove(from.name, best.name, f);
+            });
+            else Toasts.push("(visual only - press O)", "#888", 2200);
+          }
+        } else {
+          // Cancel: drop carried temp node
+          if (this.grab.node._carried)
+            this.nodes = this.nodes.filter(n => n !== this.grab.node);
+        }
+        this.grab = null;
+      }
+    }
+
+    // Hover dwell to drill in
+    let pt = null;
+    for (const lab of ["R", "L"]) {
+      const lms = hands[lab];
+      if (lms && isPoint(lms) && !pinch[lab]) { pt = lmToScreen(lms, 8); break; }
+    }
+    let id = null;
+    if (pt && !this.grab) {
+      for (let i = 0; i < CLUSTER_DEFS.length; i++) {
+        const c = CLUSTER_DEFS[i];
+        if (c.kind === "trash") continue;
+        const d = Math.hypot(c._x - pt.x, c._y - pt.y);
+        if (d < 30) { id = "cluster:" + i; break; }
+      }
+    }
+    const { prog, fired } = this.drillDwell.update(pt, id);
+    this.rowDwellProg = id ? prog : 0;
+    this.rowDwellPt = pt;
+    if (fired && id) this.drillIndex = parseInt(id.split(":")[1]);
+
+    // 3D camera: palm pan / both-palm zoom / fist 0.7s reset.
+    this.updateCamera(hands, pinch);
+
+    this.physics(dt);
+  },
+
+  render() {
+    // Cluster spokes
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    for (const n of this.nodes) {
+      ctx.moveTo(n.x, n.y);
+      ctx.lineTo(n.cluster._x, n.cluster._y);
+    }
+    ctx.stroke();
+    // Clusters
+    ctx.textAlign = "center";
+    for (const c of CLUSTER_DEFS) {
+      ctx.fillStyle = c.color + "22";
+      ctx.beginPath(); ctx.arc(c._x, c._y, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = c.color + "AA";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(c._x, c._y, 14, 0, Math.PI * 2); ctx.stroke();
+      if (c.kind === "trash") {
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c._x - 7, c._y - 7); ctx.lineTo(c._x + 7, c._y + 7);
+        ctx.moveTo(c._x + 7, c._y - 7); ctx.lineTo(c._x - 7, c._y + 7);
+        ctx.stroke();
+      }
+      ctx.fillStyle = c.color;
+      ctx.font = "600 13px 'JetBrains Mono', monospace";
+      ctx.fillText(c.name, c._x, c._y - 24);
+      ctx.fillStyle = "#888";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      const sub = c.kind === "trash" ? "drop to delete" : c.files.length + " files";
+      ctx.fillText(sub, c._x, c._y + 32);
+    }
+    ctx.textAlign = "left";
+    // File nodes
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    for (const n of this.nodes) {
+      const grabbed = this.grab && this.grab.node === n;
+      ctx.fillStyle = n.cluster.color;
+      ctx.beginPath(); ctx.arc(n.x, n.y, grabbed ? 6 : 3, 0, Math.PI * 2); ctx.fill();
+      if (grabbed) {
+        ctx.strokeStyle = "rgba(255,255,255,0.7)";
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(n.x, n.y, 12, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = grabbed ? "#fff" : "rgba(220,220,220,0.85)";
+      ctx.fillText(n.label, n.x + 9, n.y + 4);
+    }
+    // Carried multi indicator
+    if (this.grab && this.grab.files && this.grab.files.length > 1) {
+      ctx.fillStyle = "#fff";
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      ctx.fillText(`+ ${this.grab.files.length - 1} more`,
+                   this.grab.node.x + 9, this.grab.node.y + 18);
+    }
+    // Drill-in dwell ring on fingertip
+    if (this.drillIndex == null && this.rowDwellPt && this.rowDwellProg > 0.01) {
+      const p = this.rowDwellPt;
+      ctx.strokeStyle = "#a0ff7c";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.rowDwellProg);
+      ctx.stroke();
+    }
+    // Drill modal
+    if (this.drillIndex != null) this._renderDrill();
+  },
+
+  _renderDrill() {
+    const c = CLUSTER_DEFS[this.drillIndex];
+    const m = this.drillModalRect();
+    // Dim background
+    ctx.fillStyle = "rgba(0,0,0,0.70)";
+    ctx.fillRect(0, 80, W, H - 100);
+    // Modal
+    ctx.fillStyle = "rgba(8,10,16,0.95)";
+    ctx.fillRect(m.x1, m.y1, m.x2 - m.x1, m.y2 - m.y1);
+    ctx.strokeStyle = c.color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(m.x1, m.y1, m.x2 - m.x1, m.y2 - m.y1);
+    // Header
+    ctx.fillStyle = c.color;
+    ctx.font = "600 20px 'JetBrains Mono', monospace";
+    ctx.fillText(c.name, m.x1 + 24, m.y1 + 42);
+    ctx.fillStyle = "#888";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    const hint = this.drillSelected.size
+      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
+      : `point + dwell to select   ·   pinch a row to drag   ·   palm to close`;
+    ctx.fillText(hint, m.x1 + 24, m.y1 + 64);
+    // Rows
+    for (const row of this.drillRows()) {
+      const sel = this.drillSelected.has(row.file);
+      ctx.fillStyle = sel ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
+      ctx.fillRect(row.x1, row.y1, row.x2 - row.x1, row.y2 - row.y1);
+      if (sel) {
+        ctx.strokeStyle = "#7cd6ff";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(row.x1, row.y1, row.x2 - row.x1, row.y2 - row.y1);
+      }
+      // Checkbox
+      const bx = row.x1 + 14, by = row.y1 + 10;
+      ctx.fillStyle = sel ? "#7cd6ff" : "#444";
+      ctx.fillRect(bx, by, 12, 12);
+      if (sel) {
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + 2, by + 6); ctx.lineTo(bx + 5, by + 9); ctx.lineTo(bx + 10, by + 3);
+        ctx.stroke();
+      }
+      // File type dot
+      ctx.fillStyle = c.color;
+      ctx.fillRect(row.x1 + 36, row.y1 + 12, 8, 8);
+      // Name
+      ctx.fillStyle = "#ddd";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText(row.file, row.x1 + 52, row.y1 + 21);
+    }
+    // Dwell ring on fingertip
+    if (this.rowDwellPt && this.rowDwellProg > 0.01) {
+      const p = this.rowDwellPt;
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.rowDwellProg);
+      ctx.stroke();
+    }
+  },
+};
+
+// ============================================================ PAINT mode
+const Paint = {
+  strokes: [[]],
+  cursor: null,
+  COLORS: ["#7cd6ff", "#a0ff7c", "#ffd07c", "#ff7c8a", "#ff7cd6", "#ffffff"],
+  colorIdx: 0,
+  lastIsFist: false,
+
+  update(hands) {
+    Pinch.update("L", hands.L); Pinch.update("R", hands.R);
+    // Pick whichever hand is active (right priority)
+    let lms = hands.R || hands.L;
+    this.cursor = null;
+    if (!lms) return;
+    const tip = lmToScreen(lms, 8);
+    this.cursor = tip;
+    const f = fingerStates(lms);
+    const onlyIndex = f[1] && !f[2] && !f[3] && !f[4];
+    const twoFingers = f[1] && f[2] && !f[3] && !f[4];
+    const palm = isPalm(lms);
+    const fist = isFist(lms);
+
+    // Color picker: tip in top palette area
+    const PALETTE_Y = 80, SIZE = 28, GAP = 6;
+    const PALETTE_X0 = W / 2 - (this.COLORS.length * (SIZE + GAP) - GAP) / 2;
+    for (let i = 0; i < this.COLORS.length; i++) {
+      const x = PALETTE_X0 + i * (SIZE + GAP);
+      if (tip.x >= x && tip.x <= x + SIZE && tip.y >= PALETTE_Y && tip.y <= PALETTE_Y + SIZE) {
+        this.colorIdx = i;
+      }
+    }
+
+    if (palm) {
+      this.strokes = [[]]; return;
+    }
+    if (fist) {
+      if (!this.lastIsFist && this.strokes.length > 1) {
+        this.strokes.pop(); this.strokes.push([]);
+      }
+      this.lastIsFist = true; return;
+    }
+    this.lastIsFist = false;
+    if (onlyIndex) {
+      const cur = this.strokes[this.strokes.length - 1];
+      cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx] });
+    } else if (twoFingers) {
+      // pause -> start new stroke segment
+      if (this.strokes[this.strokes.length - 1].length) this.strokes.push([]);
+    }
+  },
+
+  render() {
+    // Palette
+    const SIZE = 28, GAP = 6;
+    const PALETTE_X0 = W / 2 - (this.COLORS.length * (SIZE + GAP) - GAP) / 2;
+    const PALETTE_Y = 80;
+    for (let i = 0; i < this.COLORS.length; i++) {
+      const x = PALETTE_X0 + i * (SIZE + GAP);
+      ctx.fillStyle = this.COLORS[i];
+      ctx.fillRect(x, PALETTE_Y, SIZE, SIZE);
+      if (i === this.colorIdx) {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+        ctx.strokeRect(x - 1, PALETTE_Y - 1, SIZE + 2, SIZE + 2);
+      }
+    }
+    // Strokes
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const s of this.strokes) {
+      if (s.length < 2) continue;
+      ctx.strokeStyle = s[0].c;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(s[0].x, s[0].y);
+      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+      ctx.stroke();
+    }
+    // Cursor
+    if (this.cursor) {
+      ctx.strokeStyle = this.COLORS[this.colorIdx];
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(this.cursor.x, this.cursor.y, 8, 0, Math.PI * 2); ctx.stroke();
+    }
+  },
+};
+
+// ============================================================ tabs draw
+function drawTabs() {
+  // Bar background
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, 0, W, 80);
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, 80); ctx.lineTo(W, 80); ctx.stroke();
+  // Tabs
+  ctx.textAlign = "center";
+  const rects = tabRects();
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    const sel = (i === modeIdx);
+    ctx.fillStyle = sel ? "#7cd6ff" : "rgba(255,255,255,0.04)";
+    ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    ctx.strokeStyle = sel ? "#7cd6ff" : "rgba(255,255,255,0.20)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    ctx.fillStyle = sel ? "#000" : "#ddd";
+    ctx.font = "600 12px 'JetBrains Mono', monospace";
+    ctx.fillText(r.name, r.cx, r.cy + 4);
+    // Dwell progress under the tab
+    if (tabDwellTarget === i && tabDwellProg > 0) {
+      ctx.fillStyle = "#7cd6ff";
+      ctx.fillRect(r.x1, r.y2 - 2, (r.x2 - r.x1) * tabDwellProg, 2);
+    }
+  }
+  ctx.textAlign = "left";
+}
+
+// ============================================================ hand draw
+function drawHand(lms, label) {
+  if (!lms) return;
+  ctx.strokeStyle = "rgba(124, 214, 255, 0.55)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const [a, b] of HAND_CONNECTIONS) {
+    const pa = lmToScreen(lms, a), pb = lmToScreen(lms, b);
+    ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+  }
+  ctx.stroke();
+  for (let i = 0; i < 21; i++) {
+    const p = lmToScreen(lms, i);
+    const big = (i === 4 || i === 8);
+    const r = Pinch.on[label] && big ? 7 : (big ? 5 : 2.5);
+    ctx.fillStyle = Pinch.on[label] && big ? "#fff" : "#7cd6ff";
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  const t = lmToScreen(lms, 4), ix = lmToScreen(lms, 8);
+  ctx.strokeStyle = Pinch.on[label] ? "rgba(255,255,255,0.9)" : "rgba(124,214,255,0.35)";
+  ctx.lineWidth = Pinch.on[label] ? 2 : 1;
+  ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(ix.x, ix.y); ctx.stroke();
+}
+
+// ============================================================ MediaPipe
+let handLm = null, faceLm = null, visionRoot = null;
+let showMesh = false, showMask = false;
+
+async function initVision() {
+  statusEl.textContent = "loading mediapipe…";
+  visionRoot = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.9/wasm"
+  );
+  handLm = await HandLandmarker.createFromOptions(visionRoot, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate: "GPU",
+    },
+    runningMode: "VIDEO",
+    numHands: 2,
+    minHandDetectionConfidence: 0.55,
+    minTrackingConfidence: 0.45,
+  });
+  statusEl.textContent = "ready";
+}
+async function ensureFaceLm() {
+  if (faceLm) return;
+  faceLm = await FaceLandmarker.createFromOptions(visionRoot, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate: "GPU",
+    },
+    runningMode: "VIDEO",
+    numFaces: 1,
+  });
+}
+
+async function startCam() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: 1280, height: 720, facingMode: "user" },
+    audio: false,
+  });
+  video.srcObject = stream;
+  await new Promise(r => video.onloadedmetadata = r);
+  await video.play();
+}
+
+// ============================================================ keys
+addEventListener("keydown", async (e) => {
+  const k = e.key.toLowerCase();
+  if      (k === "m") { showMesh = !showMesh; if (showMesh) await ensureFaceLm(); }
+  else if (k === "f" || k === "p") {
+    // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
+    Face.privacy = !Face.privacy;
+    if (Face.privacy) { Face.iron = false; await ensureFaceLm(); }
+  }
+  else if (k === "i") {
+    Face.iron = !Face.iron;
+    if (Face.iron) { Face.privacy = false; await ensureFaceLm(); }
+  }
+  else if (k === "s") {
+    Face.style = !Face.style;
+    if (Face.style) await ensureFaceLm();
+  }
+  else if (k === "r") {
+    Topo.layoutClusters(true); Orbit.layout(true); Paint.strokes = [[]];
+  }
+  else if (k === "o") {
+    // Open a real workspace folder (Chrome/Edge File System Access).
+    await pickWorkspace();
+  }
+  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; }
+  else if (k === "1") modeIdx = 0;
+  else if (k === "2") modeIdx = 1;
+  else if (k === "3") modeIdx = 2;
+  else if (k === "4") modeIdx = 3;
+});
+
+// ============================================================ face overlay
+function drawFaceMesh(lms) {
+  const r = videoRect();
+  const tess = FaceLandmarker.FACE_LANDMARKS_TESSELATION;
+  ctx.strokeStyle = "rgba(124, 214, 255, 0.45)";
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (const e of tess) {
+    const a = lms[e.start], b = lms[e.end];
+    ctx.moveTo(r.ox + (1 - a.x) * r.w, r.oy + a.y * r.h);
+    ctx.lineTo(r.ox + (1 - b.x) * r.w, r.oy + b.y * r.h);
+  }
+  ctx.stroke();
+}
+
+function drawFaceMask(lms) {
+  let minX = 1, maxX = 0, minY = 1, maxY = 0;
+  for (const p of lms) {
+    const mx = 1 - p.x;
+    if (mx < minX) minX = mx; if (mx > maxX) maxX = mx;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+  }
+  const pad = 0.06;
+  minX = Math.max(0, minX - pad); maxX = Math.min(1, maxX + pad);
+  minY = Math.max(0, minY - pad); maxY = Math.min(1, maxY + pad);
+  const r = videoRect();
+  const x = r.ox + minX * r.w;
+  const y = r.oy + minY * r.h;
+  const w = (maxX - minX) * r.w;
+  const h = (maxY - minY) * r.h;
+  if (w <= 4 || h <= 4) return;
+  const blocks = 10;
+  const bh = Math.max(2, Math.round(blocks * h / w));
+  const tmp = document.createElement("canvas");
+  tmp.width = blocks; tmp.height = bh;
+  const tctx = tmp.getContext("2d");
+  // Sample from the raw video (un-mirrored). We have to take (1-maxX)..(1-minX)
+  // since landmark x is in raw video space.
+  tctx.save();
+  tctx.translate(blocks, 0); tctx.scale(-1, 1);
+  const vw = video.videoWidth, vh = video.videoHeight;
+  tctx.drawImage(video,
+    (1 - maxX) * vw, minY * vh, (maxX - minX) * vw, (maxY - minY) * vh,
+    0, 0, blocks, bh);
+  tctx.restore();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, x, y, w, h);
+  ctx.imageSmoothingEnabled = true;
+}
+
+// Face-mesh landmark indices that trace the outer face oval (ordered).
+const FACE_OVAL = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+  397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+  172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
+
+function fxy(lms, i) {
+  const r = videoRect();
+  return [r.ox + (1 - lms[i].x) * r.w, r.oy + lms[i].y * r.h];
+}
+
+function drawIronMan(lms) {
+  // Face oval, slightly expanded outward.
+  const oval = FACE_OVAL.map(i => fxy(lms, i));
+  let cx = 0, cy = 0;
+  for (const [x, y] of oval) { cx += x; cy += y; }
+  cx /= oval.length; cy /= oval.length;
+  const grown = oval.map(([x, y]) => [cx + (x - cx) * 1.12, cy + (y - cy) * 1.12]);
+
+  // Red helmet body
+  ctx.fillStyle = "rgb(200, 30, 30)";
+  ctx.beginPath();
+  ctx.moveTo(grown[0][0], grown[0][1]);
+  for (let i = 1; i < grown.length; i++) ctx.lineTo(grown[i][0], grown[i][1]);
+  ctx.closePath();
+  ctx.fill();
+  // Rim
+  ctx.strokeStyle = "rgb(110, 16, 16)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Gold T-plate from forehead to upper lip
+  const forehead  = fxy(lms, 10);
+  const noseTip   = fxy(lms, 1);
+  const upperLip  = fxy(lms, 0);
+  const eyeL      = fxy(lms, 33);
+  const eyeR      = fxy(lms, 263);
+  const halfW = Math.max(8, Math.abs(eyeL[0] - eyeR[0]) * 0.22);
+  ctx.fillStyle = "rgb(240, 200, 50)";
+  ctx.beginPath();
+  ctx.moveTo(noseTip[0] - halfW * 2, forehead[1] + 4);
+  ctx.lineTo(noseTip[0] + halfW * 2, forehead[1] + 4);
+  ctx.lineTo(noseTip[0] + halfW,     upperLip[1] - 4);
+  ctx.lineTo(noseTip[0] - halfW,     upperLip[1] - 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "rgb(180, 130, 20)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Eye slits with halo
+  for (const [innerI, outerI] of [[133, 33], [362, 263]]) {
+    const [ix, iy] = fxy(lms, innerI);
+    const [ox, oy] = fxy(lms, outerI);
+    const dx = ox - ix, dy = oy - iy;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / len, ny = dx / len;
+    const thick = Math.max(4, len * 0.18);
+    ctx.fillStyle = "rgb(220, 240, 255)";
+    ctx.beginPath();
+    ctx.moveTo(ix + nx * thick * 0.4, iy + ny * thick * 0.4);
+    ctx.lineTo(ix - nx * thick * 0.4, iy - ny * thick * 0.4);
+    ctx.lineTo(ox - nx * thick,       oy - ny * thick);
+    ctx.lineTo(ox + nx * thick,       oy + ny * thick);
+    ctx.closePath();
+    ctx.fill();
+    // Halo around outer corner
+    const halo = ctx.createRadialGradient(ox, oy, 0, ox, oy, len * 0.45);
+    halo.addColorStop(0,   "rgba(170, 220, 255, 0.45)");
+    halo.addColorStop(1,   "rgba(170, 220, 255, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(ox, oy, len * 0.45, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// Style mode: cinematic overlay on top of the scene.
+function drawHandBloom(lms) {
+  if (!lms) return;
+  ctx.strokeStyle = "rgba(255, 165, 80, 0.45)";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (const [a, b] of HAND_CONNECTIONS) {
+    const pa = lmToScreen(lms, a), pb = lmToScreen(lms, b);
+    ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+  }
+  ctx.stroke();
+  // Bright fingertip halo
+  for (const i of [4, 8]) {
+    const p = lmToScreen(lms, i);
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 18);
+    g.addColorStop(0, "rgba(255, 220, 200, 0.7)");
+    g.addColorStop(1, "rgba(255, 220, 200, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 18, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawVignette() {
+  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3,
+                                     W / 2, H / 2, Math.max(W, H) * 0.75);
+  g.addColorStop(0, "rgba(0,0,0,0)");
+  g.addColorStop(1, "rgba(0,0,0,0.55)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawScanline(t) {
+  const y = ((t * 0.16) % 1) * H;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+  ctx.fillRect(0, y, W, 3);
+}
+
+// Bottom strip showing each hand's detection + pinch state. Mirrors the
+// air_control.py debug panel so you can see at a glance whether MediaPipe
+// is picking up both hands and whether your pinch_ratio crossed 0.48.
+function drawHandDebug(hands) {
+  const PW = 560, PH = 26;
+  const px = W / 2 - PW / 2;
+  // Sit above the HTML footer hint (HTML occupies roughly H-44..H-18).
+  const py = H - 100;
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  fillRound(px, py, PW, PH, 6);
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  strokeRound(px + 0.5, py + 0.5, PW - 1, PH - 1, 6);
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  let x = px + 16;
+  for (const lab of ["L", "R"]) {
+    const lms = hands[lab];
+    if (!lms) {
+      ctx.fillStyle = "#666";
+      ctx.fillText(`${lab}  (no hand)`, x, py + 17);
+    } else {
+      const r = pinchRatio(lms);
+      const state = Pinch.on[lab]   ? "PINCH" :
+                    isPalm(lms)     ? "PALM"  :
+                    isFist(lms)     ? "FIST"  :
+                    isPoint(lms)    ? "POINT" : "—";
+      const col = Pinch.on[lab] ? "#a0ff7c" : "#7cd6ff";
+      ctx.fillStyle = col;
+      ctx.fillText(`${lab}  ratio ${r.toFixed(2)}   ${state}`, x, py + 17);
+    }
+    x += PW / 2;
+  }
+}
+
+// Slim banner under the top tabs telling you whether real disk ops are armed.
+// Without an open workspace, FILES/ORBIT/TOPO moves only update the visual
+// model -- nothing on disk changes. This makes that state unmistakable.
+function drawWorkspaceBanner() {
+  const px = W / 2 - 220, py = 78, pw = 440, ph = 24;
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  ctx.textAlign = "center";
+  if (WS.handle) {
+    let total = 0;
+    for (const c of CLUSTER_DEFS) total += c.files.length;
+    ctx.fillStyle = "rgba(160, 255, 124, 0.10)";
+    fillRound(px, py, pw, ph, 6);
+    ctx.strokeStyle = "rgba(160, 255, 124, 0.30)";
+    ctx.lineWidth = 1;
+    strokeRound(px + 0.5, py + 0.5, pw - 1, ph - 1, 6);
+    ctx.fillStyle = "#a0ff7c";
+    ctx.fillText(`workspace: ${WS.handle.name} · ${total} files · moves hit disk`,
+                 W / 2, py + 16);
+  } else {
+    ctx.fillStyle = "rgba(255, 200, 80, 0.10)";
+    fillRound(px, py, pw, ph, 6);
+    ctx.strokeStyle = "rgba(255, 200, 80, 0.35)";
+    ctx.lineWidth = 1;
+    strokeRound(px + 0.5, py + 0.5, pw - 1, ph - 1, 6);
+    ctx.fillStyle = "#ffd07c";
+    ctx.fillText("no workspace · press  O  to pick a folder for real moves",
+                 W / 2, py + 16);
+  }
+  ctx.textAlign = "left";
+}
+
+// Top-right mode badges (matches air_control.py HUD): IRON / PRIVACY / STYLE.
+function drawModeBadges() {
+  const badges = [];
+  if (Face.iron)    badges.push({ label: "IRON  I",    bg: "#c8323c" });
+  if (Face.privacy) badges.push({ label: "PRIVACY  P", bg: "#5a5a78" });
+  if (Face.style)   badges.push({ label: "STYLE  S",   bg: "#a050d8" });
+  let x = W - 28;
+  const y = 28, h = 36;
+  ctx.font = "600 11px 'JetBrains Mono', monospace";
+  ctx.textAlign = "center";
+  for (const b of badges) {
+    const w = 100;
+    x -= w;
+    ctx.fillStyle = b.bg;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(b.label, x + w / 2, y + 22);
+    x -= 8;
+  }
+  ctx.textAlign = "left";
+}
+
+// ============================================================ main loop
+let lastT = performance.now();
+let fps = 0;
+
+async function loop() {
+  const now = performance.now();
+  const dt = Math.min(50, now - lastT);
+  lastT = now;
+  fps = fps * 0.9 + (1000 / Math.max(1, dt)) * 0.1;
+  fpsEl.textContent = fps.toFixed(0) + " fps";
+
+  let hands = { L: null, R: null };
+  if (video.readyState >= 2 && handLm) {
+    const res = handLm.detectForVideo(video, now);
+    hands = classifyHands(res.landmarks);
+  }
+  // Face mesh runs whenever ANY face overlay needs it.
+  const wantFace = showMesh || showMask || Face.iron || Face.privacy || Face.style;
+  let faceRes = null;
+  if (wantFace && faceLm && video.readyState >= 2) {
+    faceRes = faceLm.detectForVideo(video, now);
+  }
+
+  updateTabs(hands);
+  updateTrash(hands);
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Face overlays — iron / privacy are mutually exclusive (both cover the face);
+  // style mesh + legacy 'M' / 'F' debug overlays layer on top freely.
+  if (faceRes && faceRes.faceLandmarks && faceRes.faceLandmarks.length) {
+    const lms = faceRes.faceLandmarks[0];
+    if (Face.iron)            drawIronMan(lms);
+    else if (Face.privacy || showMask) drawFaceMask(lms);
+    if (Face.style || showMesh) drawFaceMesh(lms);
+  }
+
+  const mode = MODES[modeIdx];
+  if (!pendingTrash.active) {
+    if (mode === "FILES")      Files.update(hands);
+    else if (mode === "ORBIT") Orbit.update(hands, dt);
+    else if (mode === "TOPO")  Topo.update(hands, dt);
+    else if (mode === "PAINT") Paint.update(hands);
+  }
+
+  if (mode === "FILES")      Files.render();
+  else if (mode === "ORBIT") Orbit.render();
+  else if (mode === "TOPO")  Topo.render();
+  else if (mode === "PAINT") Paint.render();
+
+  // Hand bloom pass FIRST when style is on, so the crisp skeleton sits on top.
+  if (Face.style) { drawHandBloom(hands.L); drawHandBloom(hands.R); }
+  drawHand(hands.L, "L");
+  drawHand(hands.R, "R");
+
+  // Cinematic style overlays at the very end (over everything below the HUD).
+  if (Face.style) { drawVignette(); drawScanline(now); }
+
+  // Particles render (and they were updated below... do it here)
+  Particles.update(dt);
+  Particles.render();
+
+  drawTabs();
+  drawModeBadges();
+  drawWorkspaceBanner();
+  drawHandDebug(hands);
+  Toasts.render();
+  drawTrashModal();
+
+  requestAnimationFrame(loop);
+}
+
+// ============================================================ boot
+(async () => {
+  try {
+    await startCam();
+    await initVision();
+    Topo.layoutClusters(true);
+    Orbit.layout(true);
+    loading.classList.add("hidden");
+    requestAnimationFrame(loop);
+  } catch (e) {
+    loading.textContent = "boot failed: " + (e.message || e);
+    console.error(e);
+  }
+})();

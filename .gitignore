@@ -6,6 +6,7 @@ __pycache__/
 
 # Air Control runtime workspace (sample files + user-copied artifacts)
 air_workspace/
+test_workspace/
 
 # Claude / IDE session logs
 *.jsonl
@@ -15,3 +16,4 @@ air_workspace/
 # OS noise
 Thumbs.db
 .DS_Store
+iron_man.png

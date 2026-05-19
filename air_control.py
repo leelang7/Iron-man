@@ -31,8 +31,10 @@ import time
 import shutil
 import random
 import heapq
-from collections import deque
+import send2trash
+from collections import deque, OrderedDict
 from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 # ============================================================
 # Config
@@ -46,6 +48,19 @@ TARGETS_DEF = [
     ("archive", (102, 220, 130)),
     ("trash",   (110, 90, 240)),
 ]
+
+# Real-control workspace (FilesMode). Separate from air_workspace so ORBIT
+# still has its sandbox to visualize. Each target carries a `kind`:
+#   "move"  -> shutil.move  (source file disappears)
+#   "trash" -> send2trash   (goes to Windows Recycle Bin)
+FILES_WORKSPACE = Path(__file__).resolve().parent / "test_workspace"
+FILES_SOURCE = FILES_WORKSPACE / "source"
+FILES_TARGETS_DEF = [
+    ("archive", (102, 220, 130), "move"),
+    ("keep",    (88, 168, 255),  "move"),
+    ("trash",   (90, 90, 240),   "trash"),
+]
+TRASH_CONFIRM_SEC = 3.0  # window for left-hand fist after dropping on trash
 
 C = {
     "bg":       (24, 22, 30),
@@ -92,6 +107,26 @@ def ensure_workspace():
             p.write_text(body, encoding="utf-8")
 
 
+def ensure_files_workspace():
+    FILES_SOURCE.mkdir(parents=True, exist_ok=True)
+    for name, _, _ in FILES_TARGETS_DEF:
+        if name != "trash":  # trash is the OS recycle bin, not a folder we own
+            (FILES_WORKSPACE / name).mkdir(parents=True, exist_ok=True)
+    # Seed a handful of dummy files only if the source is empty, so users
+    # have something to play with on first run. Real files dropped into
+    # test_workspace/source/ are kept.
+    if not any(FILES_SOURCE.iterdir()):
+        samples = {
+            "report.txt":  "Quarterly report Q1 2026 - real-control demo.\n",
+            "photo.jpg":   "(image placeholder)\n",
+            "design.pdf":  "(pdf placeholder)\n",
+            "code.py":     "print('hello from gesture-moved file')\n",
+            "notes.md":    "# Notes\n\n- Pinch to grab.\n- Drop on archive/keep to MOVE.\n- Drop on trash, then left fist to CONFIRM.\n",
+        }
+        for n, body in samples.items():
+            (FILES_SOURCE / n).write_text(body, encoding="utf-8")
+
+
 # ============================================================
 # Drawing / math helpers
 # ============================================================
@@ -99,18 +134,57 @@ def clamp(x, lo, hi): return max(lo, min(hi, x))
 def dist(a, b): return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+# --- Smoothed rounded-rect/panel chrome (cv2 has integer-precise corners
+#     so its fills look pixelated). We render fills with PIL once per unique
+#     (w, h, color, radius) and blit. Outlines stay in cv2 (already AA).
+_RECT_CACHE = OrderedDict()
+_RECT_CACHE_CAP = 200
+
+
+def _render_pill_fill(w, h, color, radius):
+    """Solid PIL rounded rectangle with smooth AA corners."""
+    pil = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(pil).rounded_rectangle(
+        (0, 0, w - 1, h - 1), radius=radius,
+        fill=(int(color[2]), int(color[1]), int(color[0]), 255))
+    # Stored in BGRA so _blit_rgba (which already swaps to BGR) keeps colors.
+    arr = np.array(pil)
+    return arr
+
+
+def _render_panel_shadow(w, h, radius):
+    """Soft drop-shadow under a panel of size (w,h). Margin around the
+    panel rect so we can blit at (x1 - margin, y1 - margin)."""
+    M = 18
+    pil = Image.new("RGBA", (w + 2 * M, h + 2 * M), (0, 0, 0, 0))
+    ImageDraw.Draw(pil).rounded_rectangle(
+        (M, M + 6, M + w, M + h + 6), radius=radius,
+        fill=(0, 0, 0, 140))
+    pil = pil.filter(ImageFilter.GaussianBlur(10))
+    return np.array(pil)
+
+
 def rounded_rect(img, p1, p2, color, radius=14, thickness=-1):
     x1, y1 = int(p1[0]), int(p1[1])
     x2, y2 = int(p2[0]), int(p2[1])
-    if x2 <= x1 or y2 <= y1: return
-    radius = max(1, min(radius, (x2 - x1) // 2, (y2 - y1) // 2))
+    if x2 <= x1 or y2 <= y1:
+        return
+    w, h = x2 - x1, y2 - y1
+    radius = max(1, min(radius, w // 2, h // 2))
     if thickness < 0:
-        cv2.rectangle(img, (x1 + radius, y1), (x2 - radius, y2), color, -1)
-        cv2.rectangle(img, (x1, y1 + radius), (x2, y2 - radius), color, -1)
-        for cx, cy in ((x1 + radius, y1 + radius), (x2 - radius, y1 + radius),
-                       (x1 + radius, y2 - radius), (x2 - radius, y2 - radius)):
-            cv2.circle(img, (cx, cy), radius, color, -1, cv2.LINE_AA)
+        # Smooth-AA PIL fill, cached per shape signature.
+        key = ("fill", w, h, tuple(int(c) for c in color), radius)
+        cached = _RECT_CACHE.get(key)
+        if cached is None:
+            cached = _render_pill_fill(w, h, color, radius)
+            _RECT_CACHE[key] = cached
+            if len(_RECT_CACHE) > _RECT_CACHE_CAP:
+                _RECT_CACHE.popitem(last=False)
+        else:
+            _RECT_CACHE.move_to_end(key)
+        _blit_rgba(img, cached, x1, y1)
     else:
+        # Outline: cv2 lines + ellipse arcs are already anti-aliased.
         cv2.line(img, (x1 + radius, y1), (x2 - radius, y1), color, thickness, cv2.LINE_AA)
         cv2.line(img, (x1 + radius, y2), (x2 - radius, y2), color, thickness, cv2.LINE_AA)
         cv2.line(img, (x1, y1 + radius), (x1, y2 - radius), color, thickness, cv2.LINE_AA)
@@ -122,23 +196,136 @@ def rounded_rect(img, p1, p2, color, radius=14, thickness=-1):
 
 
 def panel(img, p1, p2, alpha=0.78, color=None, radius=14):
+    """Glass-style panel: drop shadow first, then translucent fill, then a
+    1px highlight rim. The drop shadow gives the card a real 'floating' feel."""
     color = color or C["panel"]
+    x1, y1 = int(p1[0]), int(p1[1])
+    x2, y2 = int(p2[0]), int(p2[1])
+    w, h = x2 - x1, y2 - y1
+    if w <= 0 or h <= 0:
+        return
+    radius = max(1, min(radius, w // 2, h // 2))
+
+    # Drop shadow (cached per shape)
+    shadow_key = ("shadow", w, h, radius)
+    shadow = _RECT_CACHE.get(shadow_key)
+    if shadow is None:
+        shadow = _render_panel_shadow(w, h, radius)
+        _RECT_CACHE[shadow_key] = shadow
+        if len(_RECT_CACHE) > _RECT_CACHE_CAP:
+            _RECT_CACHE.popitem(last=False)
+    else:
+        _RECT_CACHE.move_to_end(shadow_key)
+    _blit_rgba(img, shadow, x1 - 18, y1 - 18)
+
+    # Translucent body: alpha blend the panel fill with the background.
     overlay = img.copy()
     rounded_rect(overlay, p1, p2, color, radius=radius, thickness=-1)
     cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0, img)
+    # Highlight rim (cv2 outline, already AA)
     rounded_rect(img, p1, p2, C["panelHi"], radius=radius, thickness=1)
+
+
+# --- Text rendering: PIL Segoe UI with a per-label bitmap LRU cache ---------
+# Naive PIL per frame is ~30 ms (BGR<->RGB roundtrip + truetype raster).
+# Most labels are static, so we cache rendered RGBA bitmaps per
+# (text, size, color, bold, shadow) and just alpha-blit each frame.
+# Cache hit cost: a small alpha composite on ~100x20 pixels (~50 us).
+_FONT_CACHE = {}
+_FONT_PATHS_REG = ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"]
+_FONT_PATHS_BOLD = ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/seguibd.ttf",
+                    "C:/Windows/Fonts/arialbd.ttf"]
+
+
+def _pil_font(size, bold=False):
+    key = (size, bold)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    for p in (_FONT_PATHS_BOLD if bold else []) + _FONT_PATHS_REG:
+        if Path(p).exists():
+            try:
+                f = ImageFont.truetype(p, size)
+                _FONT_CACHE[key] = f
+                return f
+            except OSError:
+                continue
+    f = ImageFont.load_default()
+    _FONT_CACHE[key] = f
+    return f
+
+
+_BITMAP_CACHE = OrderedDict()
+_BITMAP_CACHE_CAP = 800
+
+
+def _render_label_rgba(s, font, color_bgr, shadow):
+    """Rasterize one label as an RGBA np.ndarray + the ascent in px."""
+    drw_meas = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    bb = drw_meas.textbbox((0, 0), s, font=font)
+    asc, dsc = font.getmetrics()
+    pad = 2 + (2 if shadow else 0)
+    w = max(1, bb[2] - bb[0] + pad)
+    h = max(1, asc + dsc + pad)
+    pad_x = -bb[0] + 1
+    pil = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    drw = ImageDraw.Draw(pil)
+    rgb = (int(color_bgr[2]), int(color_bgr[1]), int(color_bgr[0]))
+    if shadow:
+        drw.text((pad_x + 1, 2), s, font=font, fill=(0, 0, 0, 255))
+    drw.text((pad_x, 1), s, font=font, fill=rgb + (255,))
+    return np.array(pil), asc
+
+
+def _blit_rgba(img, bmp, x, y):
+    H, W = img.shape[:2]
+    bh, bw = bmp.shape[:2]
+    if x >= W or y >= H or x + bw <= 0 or y + bh <= 0:
+        return
+    x1, y1 = max(0, x), max(0, y)
+    x2, y2 = min(W, x + bw), min(H, y + bh)
+    sx1, sy1 = x1 - x, y1 - y
+    sx2, sy2 = sx1 + (x2 - x1), sy1 + (y2 - y1)
+    dst = img[y1:y2, x1:x2]
+    src = bmp[sy1:sy2, sx1:sx2]
+    alpha = src[:, :, 3:4].astype(np.float32) * (1.0 / 255.0)
+    rgb = src[:, :, [2, 1, 0]]   # RGBA -> BGR
+    dst[:] = (rgb * alpha + dst * (1.0 - alpha)).astype(np.uint8)
+
+
+def _label(s, scale, color, bold, shadow):
+    """Cached bitmap getter."""
+    size = max(10, int(scale * 28))
+    key = (s, size, tuple(color), bool(bold), bool(shadow))
+    cached = _BITMAP_CACHE.get(key)
+    if cached is not None:
+        _BITMAP_CACHE.move_to_end(key)
+        return cached
+    font = _pil_font(size, bold=bold)
+    bmp, asc = _render_label_rgba(s, font, color, shadow)
+    _BITMAP_CACHE[key] = (bmp, asc)
+    if len(_BITMAP_CACHE) > _BITMAP_CACHE_CAP:
+        _BITMAP_CACHE.popitem(last=False)
+    return bmp, asc
 
 
 def text(img, s, pos, scale=0.55, color=None, thick=1, shadow=True):
     color = color or C["fg"]
-    if shadow:
-        cv2.putText(img, s, (pos[0] + 1, pos[1] + 2), FONT, scale, (0, 0, 0), thick + 2, cv2.LINE_AA)
-    cv2.putText(img, s, pos, FONT, scale, color, thick, cv2.LINE_AA)
+    bmp, asc = _label(s, scale, color, thick >= 2, shadow)
+    _blit_rgba(img, bmp, int(pos[0]), int(pos[1]) - asc)
 
 
 def text_center(img, s, center, scale=0.55, color=None, thick=1, shadow=True):
-    (tw, th), _ = cv2.getTextSize(s, FONT, scale, thick)
-    text(img, s, (int(center[0] - tw / 2), int(center[1] + th / 2)), scale, color, thick, shadow)
+    color = color or C["fg"]
+    bmp, asc = _label(s, scale, color, thick >= 2, shadow)
+    bh, bw = bmp.shape[:2]
+    _blit_rgba(img, bmp,
+               int(center[0] - bw / 2),
+               int(center[1] - bh / 2))
+
+
+def flush_text(img):
+    """No-op; text() draws directly. Kept for backward-compat."""
+    return
 
 
 def glow_circle(img, c, r, color, glow=2):
@@ -153,6 +340,303 @@ def glow_circle(img, c, r, color, glow=2):
 # Hand tracking with EMA smoothing
 # ============================================================
 mp_hands = mp.solutions.hands
+mp_face_det = mp.solutions.face_detection
+mp_face_mesh = mp.solutions.face_mesh
+
+
+# FACE_OVAL: ordered ring of face_mesh landmark indices that traces the
+# outline of the face from forehead, clockwise back around through the chin.
+FACE_OVAL = [
+    10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+    397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+    172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+]
+
+
+class FaceTracker:
+    """Lazy wrapper around MediaPipe face_detection (bbox, cheap) and
+    face_mesh (468 landmarks, used only when Iron Man mode is on)."""
+    def __init__(self):
+        self._det = None
+        self._mesh = None
+
+    def _detector(self):
+        if self._det is None:
+            self._det = mp_face_det.FaceDetection(
+                model_selection=0, min_detection_confidence=0.5)
+        return self._det
+
+    def _mesher(self):
+        if self._mesh is None:
+            self._mesh = mp_face_mesh.FaceMesh(
+                max_num_faces=1, refine_landmarks=False,
+                min_detection_confidence=0.5, min_tracking_confidence=0.5)
+        return self._mesh
+
+    def bbox(self, bgr):
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        res = self._detector().process(rgb)
+        if not res.detections:
+            return None
+        d = res.detections[0].location_data.relative_bounding_box
+        h, w = bgr.shape[:2]
+        x1 = max(0, int(d.xmin * w))
+        y1 = max(0, int(d.ymin * h))
+        x2 = min(w, int((d.xmin + d.width) * w))
+        y2 = min(h, int((d.ymin + d.height) * h))
+        return (x1, y1, x2, y2)
+
+    def landmarks(self, bgr):
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        res = self._mesher().process(rgb)
+        if not res.multi_face_landmarks:
+            return None
+        h, w = bgr.shape[:2]
+        return [(int(p.x * w), int(p.y * h))
+                for p in res.multi_face_landmarks[0].landmark]
+
+
+def apply_privacy_blur(img, bbox):
+    """Pure mosaic over the face region. Downscale to a tiny grid (10 blocks
+    across) and upscale with NEAREST -- chunky, unambiguous censorship that
+    can't be reconstructed by any deblur. No gaussian on top, because that
+    smooths the blocks back into a recoverable smear."""
+    if bbox is None:
+        return
+    x1, y1, x2, y2 = bbox
+    pad = int(0.25 * max(x2 - x1, y2 - y1))     # cover hair, ears, jaw
+    x1 = max(0, x1 - pad); y1 = max(0, y1 - pad)
+    x2 = min(img.shape[1], x2 + pad); y2 = min(img.shape[0], y2 + pad)
+    region = img[y1:y2, x1:x2]
+    if region.size == 0:
+        return
+    rh, rw = region.shape[:2]
+    blocks_x = 10                                # 10 blocks across the face
+    sw = max(2, blocks_x)
+    sh = max(2, int(rh * blocks_x / rw))
+    small = cv2.resize(region, (sw, sh), interpolation=cv2.INTER_AREA)
+    img[y1:y2, x1:x2] = cv2.resize(small, (rw, rh),
+                                   interpolation=cv2.INTER_NEAREST)
+
+
+_HELMET_TEMPLATE = None     # (rgba_array, helmet_height_in_template_pixels)
+
+
+def _load_helmet_asset():
+    """If the user dropped an Iron Man PNG into ./assets/iron_man.png (or just
+    ./iron_man.png), use that as the template. Returns (rgba_array, helmet_h)
+    or None. Helmet height is auto-detected from the non-transparent rows."""
+    root = Path(__file__).resolve().parent
+    for p in (root / "assets" / "iron_man.png", root / "iron_man.png"):
+        if not p.exists():
+            continue
+        try:
+            pil = Image.open(str(p)).convert("RGBA")
+            # Downsize huge images so warpAffine doesn't blow the frame time
+            mx = max(pil.size)
+            if mx > 512:
+                f = 512 / mx
+                pil = pil.resize((int(pil.size[0] * f), int(pil.size[1] * f)),
+                                 Image.LANCZOS)
+            arr = np.array(pil)
+            alpha = arr[:, :, 3]
+            if alpha.any():
+                rows = np.where(alpha.any(axis=1))[0]
+                helmet_h = int(rows[-1] - rows[0] + 1)
+            else:
+                helmet_h = arr.shape[0]
+            print(f"[iron-man] using asset: {p}  ({arr.shape[1]}x{arr.shape[0]})",
+                  file=sys.stderr)
+            return arr, helmet_h
+        except Exception as e:
+            print(f"[iron-man] failed to load {p}: {e}", file=sys.stderr)
+    return None
+
+
+def _get_helmet_template():
+    """Returns (rgba_array, helmet_h) from assets/iron_man.png if present, or
+    None to mean 'fall back to drawing from face landmarks directly'."""
+    global _HELMET_TEMPLATE
+    if _HELMET_TEMPLATE is None:
+        loaded = _load_helmet_asset()
+        # Sentinel "tried but missing" so we don't probe disk every frame.
+        _HELMET_TEMPLATE = loaded if loaded is not None else ("none", 0)
+    if isinstance(_HELMET_TEMPLATE, tuple) and _HELMET_TEMPLATE[0] == "none":
+        return None
+    return _HELMET_TEMPLATE
+
+
+def _draw_iron_man_from_template(img, lms, tpl, helmet_h):
+    """Asset path: warp a pre-baked PNG onto the face via face_mesh anchors."""
+    th, tw = tpl.shape[:2]
+    forehead = lms[10]
+    chin = lms[152]
+    le_outer = lms[33]
+    re_outer = lms[263]
+    fx = (forehead[0] + chin[0]) * 0.5
+    fy = (forehead[1] + chin[1]) * 0.5
+    face_h = math.hypot(chin[0] - forehead[0], chin[1] - forehead[1])
+    angle_deg = math.degrees(math.atan2(re_outer[1] - le_outer[1],
+                                        re_outer[0] - le_outer[0]))
+    scale = (face_h * 1.18) / max(1, helmet_h)
+    M = cv2.getRotationMatrix2D((tw / 2, th / 2), angle_deg, scale)
+    M[0, 2] += fx - tw / 2
+    M[1, 2] += fy - th / 2
+    warped = cv2.warpAffine(tpl, M, (img.shape[1], img.shape[0]),
+                            flags=cv2.INTER_LINEAR,
+                            borderMode=cv2.BORDER_CONSTANT,
+                            borderValue=(0, 0, 0, 0))
+    alpha = warped[:, :, 3:4].astype(np.float32) * (1.0 / 255.0)
+    bgr = warped[:, :, [2, 1, 0]]
+    img[:] = (bgr * alpha + img * (1 - alpha)).astype(np.uint8)
+
+
+def _draw_iron_man_procedural(img, lms):
+    """Procedural fallback. Draws straight onto the face via face_mesh
+    landmarks -- adapts to face shape and head tilt automatically.
+
+    Stylized: red body + gold T-plate + cyan eye slits with halo."""
+    oval = np.array([lms[i] for i in FACE_OVAL], dtype=np.int32)
+    cx, cy = int(np.mean(oval[:, 0])), int(np.mean(oval[:, 1]))
+    grown = []
+    for px, py in oval:
+        dx = px - cx
+        dy = py - cy
+        grown.append((int(cx + dx * 1.12), int(cy + dy * 1.12)))
+    grown_arr = np.array(grown, dtype=np.int32)
+
+    # Red helmet body
+    cv2.fillPoly(img, [grown_arr], (38, 38, 200))      # BGR red
+    cv2.polylines(img, [grown_arr], True, (16, 16, 110), 3, cv2.LINE_AA)
+    # Top highlight stripe
+    top_strip = grown_arr[grown_arr[:, 1].argsort()][:6]
+    if len(top_strip) >= 3:
+        cv2.polylines(img, [top_strip[np.argsort(top_strip[:, 0])]], False,
+                      (80, 80, 230), 2, cv2.LINE_AA)
+
+    # Gold T-plate from forehead to upper lip
+    forehead = lms[10]
+    nose_tip = lms[1]
+    upper_lip = lms[0]
+    eye_l = lms[33]
+    eye_r = lms[263]
+    half_w = max(8, int(abs(eye_l[0] - eye_r[0]) * 0.22))
+    plate = np.array([
+        (nose_tip[0] - half_w * 2, forehead[1] + 4),
+        (nose_tip[0] + half_w * 2, forehead[1] + 4),
+        (nose_tip[0] + half_w,     upper_lip[1] - 4),
+        (nose_tip[0] - half_w,     upper_lip[1] - 4),
+    ], dtype=np.int32)
+    cv2.fillPoly(img, [plate], (50, 200, 240))           # BGR gold-ish
+    cv2.polylines(img, [plate], True, (20, 130, 180), 2, cv2.LINE_AA)
+
+    # Eye slits at real eye-corner positions, with halo
+    le_in = lms[133]; le_out = lms[33]
+    re_in = lms[362]; re_out = lms[263]
+    for inner, outer in ((le_in, le_out), (re_in, re_out)):
+        dx = outer[0] - inner[0]
+        dy = outer[1] - inner[1]
+        length = max(1.0, math.hypot(dx, dy))
+        nx, ny = -dy / length, dx / length
+        thick = max(4.0, length * 0.18)
+        quad = np.array([
+            (inner[0] + int(nx * thick * 0.4),
+             inner[1] + int(ny * thick * 0.4)),
+            (inner[0] - int(nx * thick * 0.4),
+             inner[1] - int(ny * thick * 0.4)),
+            (outer[0] - int(nx * thick),
+             outer[1] - int(ny * thick)),
+            (outer[0] + int(nx * thick),
+             outer[1] + int(ny * thick)),
+        ], dtype=np.int32)
+        cv2.fillPoly(img, [quad], (250, 240, 200))
+        overlay = img.copy()
+        cv2.circle(overlay, outer, int(length * 0.35),
+                   (250, 230, 160), -1, cv2.LINE_AA)
+        cv2.addWeighted(overlay, 0.30, img, 0.70, 0, img)
+
+
+def draw_iron_man(img, lms):
+    """Dispatch: real PNG asset wins, else procedural from face landmarks."""
+    tpl = _get_helmet_template()
+    if tpl is not None:
+        _draw_iron_man_from_template(img, lms, tpl[0], tpl[1])
+    else:
+        _draw_iron_man_procedural(img, lms)
+
+
+# --- Stylish overlay set: neon face mesh + bloom + vignette + scanline ------
+
+# MediaPipe's tesselation edges -- ~900 (a,b) pairs.
+_FACEMESH_TESS_EDGES = list(mp_face_mesh.FACEMESH_TESSELATION)
+
+
+def draw_face_mesh_neon(img, lms):
+    """Cyan->magenta gradient wireframe over the face mesh tesselation, with a
+    cheap halo pass first to give edges a glowing rim."""
+    H_img = img.shape[0]
+    # Halo pass: thicker, cooler line. Two passes is cheaper than a real
+    # gaussian blur and still reads as a glow.
+    for a, b in _FACEMESH_TESS_EDGES:
+        if a < len(lms) and b < len(lms):
+            cv2.line(img, lms[a], lms[b], (140, 70, 30), 3, cv2.LINE_AA)
+    # Crisp line on top, color gradient based on vertical position.
+    for a, b in _FACEMESH_TESS_EDGES:
+        if a < len(lms) and b < len(lms):
+            pa = lms[a]; pb = lms[b]
+            t = max(0.0, min(1.0, ((pa[1] + pb[1]) * 0.5) / H_img))
+            col = (int(255 - 55 * t), int(200 - 140 * t), int(80 + 150 * t))
+            cv2.line(img, pa, pb, col, 1, cv2.LINE_AA)
+    # Vertex dots
+    for x, y in lms:
+        cv2.circle(img, (x, y), 1, (220, 230, 255), -1, cv2.LINE_AA)
+
+
+_VIGNETTE_MASK = None
+
+
+def _get_vignette_mask():
+    """Pre-compute a 3-channel mask that darkens corners. Cached."""
+    global _VIGNETTE_MASK
+    if _VIGNETTE_MASK is None:
+        h, w = H, W
+        Y, X = np.ogrid[:h, :w]
+        cx, cy = w * 0.5, h * 0.5
+        d = np.sqrt(((X - cx) / cx) ** 2 + ((Y - cy) / cy) ** 2)
+        v = np.clip(d, 0.0, 1.4) / 1.4
+        m = 1.0 - (v ** 2) * 0.55             # 0.45 at corners, 1.0 at center
+        _VIGNETTE_MASK = np.dstack([m, m, m]).astype(np.float32)
+    return _VIGNETTE_MASK
+
+
+def apply_style_overlay(img, t):
+    """Vignette + cool color tint + slow horizontal scanline."""
+    # Vignette
+    img[:] = (img.astype(np.float32) * _get_vignette_mask()).astype(np.uint8)
+    # Cool tint: push blue/cyan slightly, suppress red highlights.
+    # Cheap channel-wise nudge.
+    img[:, :, 0] = cv2.add(img[:, :, 0], 8)   # B up
+    img[:, :, 2] = cv2.subtract(img[:, :, 2], 4)  # R down
+    # Scanline band that drifts top to bottom (~6 sec period)
+    y = int(((t * 0.16) % 1.0) * H)
+    band_h = 3
+    if 0 <= y < H - band_h:
+        img[y:y + band_h] = cv2.add(img[y:y + band_h],
+                                    np.array([60, 60, 60], dtype=np.uint8))
+
+
+def draw_hand_bloom_pass(img, hand):
+    """Extra glow pass on the hand connections so the existing wire skeleton
+    reads as 'tech HUD'. Cheap: thicker warm-colored line under the real one."""
+    if hand is None:
+        return
+    lm = hand.landmarks
+    for a, b in mp_hands.HAND_CONNECTIONS:
+        cv2.line(img, lm[a], lm[b], (160, 100, 30), 5, cv2.LINE_AA)
+    for x, y in lm:
+        cv2.circle(img, (x, y), 8, (160, 100, 30), -1, cv2.LINE_AA)
+    # Big glowing fingertip
+    cv2.circle(img, hand.tip, 14, (220, 220, 255), -1, cv2.LINE_AA)
 
 
 class Smoother:
@@ -175,7 +659,8 @@ class Smoother:
 
 
 class HandInfo:
-    __slots__ = ("label", "landmarks", "tip", "thumb", "middle", "palm", "pinch_d", "fingers")
+    __slots__ = ("label", "landmarks", "tip", "thumb", "middle", "palm",
+                 "pinch_d", "span", "pinch_ratio", "fingers")
 
     def __init__(self, lms, label, w, h, smoother):
         self.label = label
@@ -186,7 +671,12 @@ class HandInfo:
         self.thumb = self.landmarks[4]
         self.middle = self.landmarks[12]
         self.palm = self.landmarks[0]
+        # Hand "size" reference: wrist -> middle-finger MCP. Lets us interpret
+        # finger distances independent of how big the hand is on screen
+        # (camera distance + hand size both affect raw pixel distances).
+        self.span = max(20.0, dist(self.landmarks[0], self.landmarks[9]))
         self.pinch_d = dist(self.thumb, self.tip)
+        self.pinch_ratio = self.pinch_d / self.span
         self.fingers = self._fingers_up()
 
     def _fingers_up(self):
@@ -214,12 +704,15 @@ class HandInfo:
 
 
 class Tracker:
-    def __init__(self):
+    def __init__(self, complexity=1):
+        # Looser-than-default thresholds so the SECOND hand isn't dropped
+        # early. Default 0.7/0.55 lost the non-dominant hand often. Going too
+        # low (0.45/0.35) introduced jitter and broke pinch-drag stability.
         self.hands = mp_hands.Hands(
-            model_complexity=1,
+            model_complexity=complexity,
             max_num_hands=2,
-            min_detection_confidence=0.7,
-            min_tracking_confidence=0.55,
+            min_detection_confidence=0.55,
+            min_tracking_confidence=0.45,
         )
         self.smoother = Smoother(alpha=0.55)
 
@@ -230,13 +723,27 @@ class Tracker:
         h, wd = bgr.shape[:2]
         infos = {"Left": None, "Right": None}
         seen = set()
-        if res.multi_hand_landmarks and res.multi_handedness:
-            for hand_lms, handed in zip(res.multi_hand_landmarks, res.multi_handedness):
-                lab = handed.classification[0].label
-                # Frame is mirrored, so flip MediaPipe's label.
-                lab = "Left" if lab == "Right" else "Right"
-                infos[lab] = HandInfo(hand_lms.landmark, lab, wd, h, self.smoother)
+        if res.multi_hand_landmarks:
+            # Screen-X based labeling. MediaPipe's handedness classifier is
+            # unreliable when only one hand is in view and sometimes flips on
+            # certain poses. In a mirrored selfie frame the metaphor is direct:
+            # the hand on the LEFT side of the screen IS the user's left hand,
+            # and the hand on the RIGHT side is the user's right hand. So we
+            # just sort detected wrists by x and assign labels.
+            detected = []
+            for hand_lms in res.multi_hand_landmarks:
+                wrist_x = hand_lms.landmark[0].x  # normalized
+                detected.append((wrist_x, hand_lms))
+            detected.sort(key=lambda d: d[0])
+            if len(detected) == 1:
+                # single hand: choose label by which half it's in
+                lab = "Left" if detected[0][0] < 0.5 else "Right"
+                infos[lab] = HandInfo(detected[0][1].landmark, lab, wd, h, self.smoother)
                 seen.add(lab)
+            else:
+                infos["Left"] = HandInfo(detected[0][1].landmark, "Left", wd, h, self.smoother)
+                infos["Right"] = HandInfo(detected[1][1].landmark, "Right", wd, h, self.smoother)
+                seen.update(("Left", "Right"))
         for lab in ("Left", "Right"):
             if lab not in seen:
                 self.smoother.forget(lab)
@@ -247,19 +754,33 @@ class Tracker:
 # Pinch state with hysteresis
 # ============================================================
 class PinchState:
-    def __init__(self, on=38, off=58):
+    """Hysteresis on pinch_ratio (thumb-tip / hand-span). Ratio thresholds are
+    invariant to how big the hand appears in frame, unlike absolute pixels.
+
+    release_dwell: ratio must stay above OFF for this many consecutive frames
+    before pinch is considered released. Filters out 1-2 frame jitter spikes
+    so a held pinch doesn't randomly drop the file mid-drag."""
+    def __init__(self, on=0.50, off=0.68, release_dwell=3):
         self.on, self.off = on, off
+        self.release_dwell = release_dwell
         self.active = {"Left": False, "Right": False}
+        self.above_off = {"Left": 0, "Right": 0}
 
     def update(self, hand):
         if hand is None:
             return False
-        was = self.active[hand.label]
-        if was and hand.pinch_d > self.off:
-            self.active[hand.label] = False
-        elif not was and hand.pinch_d < self.on:
-            self.active[hand.label] = True
-        return self.active[hand.label]
+        lab = hand.label
+        was = self.active[lab]
+        r = hand.pinch_ratio
+        if r > self.off:
+            self.above_off[lab] += 1
+            if was and self.above_off[lab] >= self.release_dwell:
+                self.active[lab] = False
+        else:
+            self.above_off[lab] = 0
+            if not was and r < self.on:
+                self.active[lab] = True
+        return self.active[lab]
 
 
 # ============================================================
@@ -360,106 +881,345 @@ def file_size_str(p):
 
 
 class FilesMode:
+    """
+    Real bi-directional file control.
+
+      - Pinch (either hand) on a source card OR on a chip inside a target
+        zone to grab the file.
+      - Drop on archive/keep zone -> shutil.move to that folder.
+      - Drop on the SOURCE panel  -> shutil.move back to test_workspace/source.
+      - Drop on trash zone        -> pending state, the OTHER hand must
+                                     make a FIST within 3s to confirm.
+                                     OPEN PALM or timeout = cancel.
+    """
     NAME = "FILES"
+    SOURCE_RECT = (20, 80, 330, H - 30)
+    ZONE_X1, ZONE_X2 = W - 330, W - 30
+    ZONE_Y0, ZONE_ROW, ZONE_GAP = 95, 180, 16
 
     def __init__(self, particles):
         self.parts = particles
-        self.grabbed = None
+        self.grabbed_path = None
+        self.grabbed_from = None   # "source" or target name
+        self.grabbed_by = None     # "Left" or "Right"
         self.drag_pos = None
-        self.last_pinch = False
-        self.success_flash = []
+        self.lost_frames = 0       # consecutive frames the grabbing hand is gone
+        self.last_pinch = {"Left": False, "Right": False}
+        self.success_flash = []    # (target_name, ts)
+        self.error_flash = []      # (msg, ts)
+        self.pending_trash = None  # (path, target_tuple, start_ts, confirm_hand)
         self.refresh()
 
+    LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
+
     def refresh(self):
-        self.files = sorted([p for p in SOURCE_DIR.iterdir() if p.is_file()])
-        self.target_counts = {name: len(list((WORKSPACE / name).iterdir())) for name, _ in TARGETS_DEF}
+        self.source_files = sorted([p for p in FILES_SOURCE.iterdir() if p.is_file()])
+        self.target_files = {}
+        self.target_counts = {}
+        for name, _, kind in FILES_TARGETS_DEF:
+            if kind == "trash":
+                self.target_files[name] = []
+                self.target_counts[name] = None
+            else:
+                d = FILES_WORKSPACE / name
+                files = sorted([p for p in d.iterdir() if p.is_file()]) if d.exists() else []
+                self.target_files[name] = files
+                self.target_counts[name] = len(files)
 
     def _card_rects(self):
         x1, x2 = 30, 320
-        y1 = 95
-        gap, row = 8, 64
+        y1 = 130
+        gap, row = 8, 60
         return [(p, (x1, y1 + i * (row + gap), x2, y1 + i * (row + gap) + row))
-                for i, p in enumerate(self.files)]
+                for i, p in enumerate(self.source_files)]
 
     def _target_rects(self):
-        x1, x2 = W - 330, W - 30
-        y0, row, gap = 95, 130, 16
-        return [(name, col, (x1, y0 + i * (row + gap), x2, y0 + i * (row + gap) + row))
-                for i, (name, col) in enumerate(TARGETS_DEF)]
+        return [(name, col, kind,
+                 (self.ZONE_X1,
+                  self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP),
+                  self.ZONE_X2,
+                  self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP) + self.ZONE_ROW))
+                for i, (name, col, kind) in enumerate(FILES_TARGETS_DEF)]
+
+    def _chip_rects(self, name, zone_rect):
+        files = self.target_files.get(name, [])[:3]
+        zx1, zy1, zx2, zy2 = zone_rect
+        cx1, cx2 = zx1 + 14, zx2 - 14
+        cy0 = zy1 + 78
+        ch, gap = 26, 4
+        return [(p, (cx1, cy0 + i * (ch + gap), cx2, cy0 + i * (ch + gap) + ch))
+                for i, p in enumerate(files)]
+
+    @staticmethod
+    def _hit(rect, pt):
+        x1, y1, x2, y2 = rect
+        x, y = pt
+        return x1 <= x <= x2 and y1 <= y <= y2
+
+    def _hit_test_grab(self, pos):
+        """Return (path, origin) where origin is 'source' or a target name."""
+        for p, rect in self._card_rects():
+            if self._hit(rect, pos):
+                return p, "source"
+        for name, _, kind, zone_rect in self._target_rects():
+            if kind == "trash":
+                continue
+            for p, rect in self._chip_rects(name, zone_rect):
+                if self._hit(rect, pos):
+                    return p, name
+        return None, None
+
+    def _unique_dest(self, src, dst_dir):
+        dst = dst_dir / src.name
+        if not dst.exists():
+            return dst
+        stem, suf = src.stem, src.suffix
+        i = 1
+        while (dst_dir / f"{stem} ({i}){suf}").exists():
+            i += 1
+        return dst_dir / f"{stem} ({i}){suf}"
+
+    def _execute_move(self, src, dst_name, col, rect):
+        x1, y1, x2, y2 = rect
+        dst_dir = FILES_SOURCE if dst_name == "source" else (FILES_WORKSPACE / dst_name)
+        try:
+            if src.parent.resolve() == dst_dir.resolve():
+                return
+            dst = self._unique_dest(src, dst_dir)
+            shutil.move(str(src), str(dst))
+            self.parts.burst(((x1 + x2) // 2, (y1 + y2) // 2), col, n=40, speed=7)
+            self.success_flash.append((dst_name, time.time()))
+            self.refresh()
+        except OSError as e:
+            self.error_flash.append((f"move failed: {e}", time.time()))
+
+    def _execute_trash(self, src, name, col, rect):
+        x1, y1, x2, y2 = rect
+        try:
+            send2trash.send2trash(str(src))
+            self.parts.burst(((x1 + x2) // 2, (y1 + y2) // 2), col, n=60, speed=9)
+            self.success_flash.append((name, time.time()))
+            self.refresh()
+        except Exception as e:
+            self.error_flash.append((f"trash failed: {e}", time.time()))
+
+    @staticmethod
+    def _pinch_pos(hand):
+        if hand is None:
+            return None
+        return ((hand.tip[0] + hand.thumb[0]) // 2,
+                (hand.tip[1] + hand.thumb[1]) // 2)
 
     def update(self, hands, pinch_state):
-        rh = hands["Right"]
-        pinch = pinch_state.update(rh)
-        pinch_pos = None
-        if rh is not None:
-            pinch_pos = ((rh.tip[0] + rh.thumb[0]) // 2, (rh.tip[1] + rh.thumb[1]) // 2)
+        # PinchState already keys hysteresis state per hand label; call once per hand.
+        pinch = {"Left": pinch_state.update(hands["Left"]),
+                 "Right": pinch_state.update(hands["Right"])}
+        pos = {h: self._pinch_pos(hands[h]) for h in ("Left", "Right")}
 
-        if pinch and self.grabbed is None and pinch_pos is not None and not self.last_pinch:
-            for p, (x1, y1, x2, y2) in self._card_rects():
-                if x1 <= pinch_pos[0] <= x2 and y1 <= pinch_pos[1] <= y2:
-                    self.grabbed = p
-                    self.drag_pos = pinch_pos
-                    break
-        elif pinch and self.grabbed is not None and pinch_pos is not None:
-            self.drag_pos = pinch_pos
-            self.parts.trail(pinch_pos, C["accent"], n=1)
-        elif not pinch and self.grabbed is not None:
-            drop = self.drag_pos
-            for i, (name, col, (x1, y1, x2, y2)) in enumerate(self._target_rects()):
-                if drop and x1 <= drop[0] <= x2 and y1 <= drop[1] <= y2:
-                    try:
-                        shutil.copy2(self.grabbed, WORKSPACE / name / self.grabbed.name)
-                        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                        self.parts.burst((cx, cy), col, n=40, speed=7)
-                        self.success_flash.append((i, time.time()))
-                        self.refresh()
-                    except OSError:
-                        pass
-                    break
-            self.grabbed = None
-            self.drag_pos = None
-        self.last_pinch = pinch
-        return pinch_pos
+        # --- pending trash confirmation takes precedence over everything ---
+        if self.pending_trash is not None:
+            path, (name, col, kind, rect), start_t, confirm_hand = self.pending_trash
+            ch = hands[confirm_hand]
+            elapsed = time.time() - start_t
+            if ch is not None and ch.is_fist:
+                self._execute_trash(path, name, col, rect)
+                self.pending_trash = None
+            elif ch is not None and ch.is_palm:
+                self.pending_trash = None
+            elif elapsed > TRASH_CONFIRM_SEC:
+                self.pending_trash = None
+            for h in ("Left", "Right"):
+                self.last_pinch[h] = pinch[h]
+            return pos["Right"] or pos["Left"]
+
+        # --- start a grab on a fresh pinch from either hand (right wins ties) ---
+        if self.grabbed_path is None:
+            for h in ("Right", "Left"):
+                if pinch[h] and not self.last_pinch[h] and pos[h] is not None:
+                    p, origin = self._hit_test_grab(pos[h])
+                    if p is not None:
+                        self.grabbed_path = p
+                        self.grabbed_from = origin
+                        self.grabbed_by = h
+                        self.drag_pos = pos[h]
+                        break
+
+        # --- still grabbing: identity-track the grab hand by proximity ---
+        elif self.grabbed_path is not None:
+            cands = [hands[h] for h in ("Left", "Right") if hands[h] is not None]
+            if not cands:
+                # No hand visible at all -> grace; keep grab alive briefly
+                self.lost_frames += 1
+                if self.lost_frames > self.LOST_TOLERANCE:
+                    self.grabbed_path = None
+                    self.grabbed_from = None
+                    self.grabbed_by = None
+                    self.drag_pos = None
+                    self.lost_frames = 0
+            else:
+                anchor = self.drag_pos
+                grab_hand = (min(cands, key=lambda h: dist(self._pinch_pos(h), anchor))
+                             if anchor is not None else cands[0])
+                gpos = self._pinch_pos(grab_hand)
+                # >350px jump from last pos = almost certainly a different
+                # physical hand. Treat as lost.
+                if anchor is not None and dist(gpos, anchor) > 350:
+                    self.lost_frames += 1
+                    if self.lost_frames > self.LOST_TOLERANCE:
+                        self.grabbed_path = None
+                        self.grabbed_from = None
+                        self.grabbed_by = None
+                        self.drag_pos = None
+                        self.lost_frames = 0
+                else:
+                    self.lost_frames = 0
+                    # Update visual "grabbed_by" label to whichever side the
+                    # tracked hand is on now (so HUD stays honest).
+                    self.grabbed_by = grab_hand.label
+                    if grab_hand.pinch_ratio < pinch_state.off:
+                        # still pinching -> continue dragging
+                        self.drag_pos = gpos
+                        self.parts.trail(gpos, C["accent"], n=1)
+                    else:
+                        # pinch released (already passed PinchState's release
+                        # dwell since pinch_state.update was called above)
+                        if not pinch_state.active.get(grab_hand.label, False):
+                            drop = self.drag_pos
+                            confirm_hand = "Left" if grab_hand.label == "Right" else "Right"
+                            handled = False
+                            if drop is not None:
+                                for name, col, kind, zone_rect in self._target_rects():
+                                    if self._hit(zone_rect, drop):
+                                        if kind == "trash":
+                                            self.pending_trash = (self.grabbed_path,
+                                                                  (name, col, kind, zone_rect),
+                                                                  time.time(), confirm_hand)
+                                        elif name != self.grabbed_from:
+                                            self._execute_move(self.grabbed_path, name, col, zone_rect)
+                                        handled = True
+                                        break
+                                if (not handled and self._hit(self.SOURCE_RECT, drop)
+                                        and self.grabbed_from not in (None, "source")):
+                                    self._execute_move(self.grabbed_path, "source",
+                                                       C["accent"], self.SOURCE_RECT)
+                            self.grabbed_path = None
+                            self.grabbed_from = None
+                            self.grabbed_by = None
+                            self.drag_pos = None
+                            self.lost_frames = 0
+
+        for h in ("Left", "Right"):
+            self.last_pinch[h] = pinch[h]
+        return pos["Right"] or pos["Left"]
 
     def draw(self, img, hands, pinch_pos):
-        panel(img, (20, 80), (330, H - 30), alpha=0.78)
-        text(img, "SOURCE  /  air_workspace/source", (32, 105), 0.5, C["muted"])
+        # SOURCE panel — also a drop target when carrying a file from a folder.
+        src_hover = (self.drag_pos is not None
+                     and self.grabbed_from not in (None, "source")
+                     and self._hit(self.SOURCE_RECT, self.drag_pos))
+        panel(img, (self.SOURCE_RECT[0], self.SOURCE_RECT[1]),
+              (self.SOURCE_RECT[2], self.SOURCE_RECT[3]),
+              alpha=0.85 if src_hover else 0.78)
+        if src_hover:
+            rounded_rect(img, (self.SOURCE_RECT[0] + 2, self.SOURCE_RECT[1] + 2),
+                         (self.SOURCE_RECT[2] - 2, self.SOURCE_RECT[3] - 2),
+                         C["accent"], radius=14, thickness=3)
+        text(img, "SOURCE", (32, 108), 0.6, C["fg"], 2)
+        text(img, ("<-- drop to return" if src_hover else "drop here to return"),
+             (32, self.SOURCE_RECT[3] - 14), 0.42, C["accent"] if src_hover else C["muted"])
         for p, (x1, y1, x2, y2) in self._card_rects():
-            is_drag = (self.grabbed == p)
+            is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
             col = C["panelHi"] if is_drag else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=10, thickness=-1)
             ec = EXT_COLORS.get(p.suffix.lower(), (180, 180, 180))
-            rounded_rect(img, (x1 + 10, y1 + 12), (x1 + 50, y2 - 12), ec, radius=6, thickness=-1)
-            text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 40), 0.45, (20, 20, 20), 2, shadow=False)
-            text(img, p.name, (x1 + 62, y1 + 28), 0.52, C["fg"])
-            text(img, file_size_str(p), (x1 + 62, y1 + 48), 0.42, C["muted"])
+            rounded_rect(img, (x1 + 10, y1 + 10), (x1 + 50, y2 - 10), ec, radius=6, thickness=-1)
+            text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
+            text(img, p.name, (x1 + 62, y1 + 26), 0.52, C["fg"])
+            text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
 
-        for i, (name, col, (x1, y1, x2, y2)) in enumerate(self._target_rects()):
-            hover = self.drag_pos and x1 <= self.drag_pos[0] <= x2 and y1 <= self.drag_pos[1] <= y2
+        # Target zones with chips
+        for name, col, kind, (x1, y1, x2, y2) in self._target_rects():
+            hover = self.drag_pos and self._hit((x1, y1, x2, y2), self.drag_pos)
             bg = C["panelHi"] if hover else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), bg, radius=14, thickness=-1)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=14, thickness=3 if hover else 2)
-            text(img, name.upper(), (x1 + 18, y1 + 38), 0.85, col, 2)
-            n = self.target_counts.get(name, 0)
-            text(img, f"{n} files", (x1 + 18, y1 + 66), 0.55, C["muted"])
+            label_text = name.upper() + ("  (!)" if kind == "trash" else "")
+            text(img, label_text, (x1 + 18, y1 + 34), 0.78, col, 2)
+            n = self.target_counts.get(name)
+            sub = "recycle bin" if kind == "trash" else f"{n} files  (move)"
+            text(img, sub, (x1 + 18, y1 + 60), 0.5, C["muted"])
+
+            # Chips inside the zone (for move targets)
+            if kind != "trash":
+                shown = self.target_files.get(name, [])[:3]
+                for p, (cx1, cy1, cx2, cy2) in self._chip_rects(name, (x1, y1, x2, y2)):
+                    is_drag = (self.grabbed_path == p and self.grabbed_from == name)
+                    cbg = C["panelHi"] if is_drag else (62, 58, 80)
+                    rounded_rect(img, (cx1, cy1), (cx2, cy2), cbg, radius=8, thickness=-1)
+                    ec = EXT_COLORS.get(p.suffix.lower(), (180, 180, 180))
+                    rounded_rect(img, (cx1 + 6, cy1 + 4), (cx1 + 30, cy2 - 4), ec, radius=4, thickness=-1)
+                    text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, C["fg"])
+                if len(self.target_files.get(name, [])) > 3:
+                    extra = len(self.target_files[name]) - 3
+                    text(img, f"+ {extra} more", (x1 + 18, y2 - 16), 0.42, C["muted"])
+
             now = time.time()
-            for fi, ts in self.success_flash:
-                if fi == i and now - ts < 0.6:
+            for fn, ts in self.success_flash:
+                if fn == name and now - ts < 0.6:
                     a = 1 - (now - ts) / 0.6
                     overlay = img.copy()
                     rounded_rect(overlay, (x1, y1), (x2, y2), col, radius=14, thickness=-1)
                     cv2.addWeighted(overlay, 0.35 * a, img, 1 - 0.35 * a, 0, img)
-            text(img, "DROP HERE" if hover else "drop zone", (x1 + 18, y2 - 18), 0.5, C["muted"])
-        self.success_flash = [(i, t) for (i, t) in self.success_flash if time.time() - t < 0.7]
+            if kind == "trash":
+                text(img, ("DROP HERE" if hover else "drop -> two-hand confirm"),
+                     (x1 + 18, y2 - 16), 0.5, C["muted"])
+            elif not hover:
+                pass  # the "+N more" or chips already fill the hint slot
+            else:
+                text(img, "DROP HERE", (x2 - 110, y2 - 16), 0.5, col, 2)
+        self.success_flash = [(n, t) for (n, t) in self.success_flash if time.time() - t < 0.7]
 
-        if self.grabbed is not None and self.drag_pos is not None:
+        # Pending trash confirmation overlay (dynamic confirm-hand label)
+        if self.pending_trash is not None:
+            path, (name, col, kind, (x1, y1, x2, y2)), start_t, confirm_hand = self.pending_trash
+            elapsed = time.time() - start_t
+            frac = max(0.0, 1.0 - elapsed / TRASH_CONFIRM_SEC)
+            pulse = (math.sin(elapsed * 9) + 1) * 0.5
+            t_border = 4 + int(pulse * 3)
+            rounded_rect(img, (x1 - 5, y1 - 5), (x2 + 5, y2 + 5),
+                         (80, 80, 250), radius=16, thickness=t_border)
+            bx1, bx2 = x1 + 10, x2 - 10
+            by = y2 + 10
+            cv2.rectangle(img, (bx1, by), (bx2, by + 6), (40, 40, 80), -1)
+            cv2.rectangle(img, (bx1, by), (bx1 + int((bx2 - bx1) * frac), by + 6),
+                          (90, 90, 250), -1)
+            cyc = H // 2
+            panel(img, (W // 2 - 290, cyc - 70), (W // 2 + 290, cyc + 70), alpha=0.88)
+            text(img, f"{confirm_hand.upper()} FIST = CONFIRM TRASH",
+                 (W // 2 - 270, cyc - 20), 0.75, (90, 90, 250), 2)
+            text(img, f"{confirm_hand.upper()} PALM or WAIT = CANCEL",
+                 (W // 2 - 270, cyc + 15), 0.55, C["muted"])
+            text(img, path.name, (W // 2 - 270, cyc + 50), 0.55, C["fg"])
+
+        # Error toast
+        now = time.time()
+        self.error_flash = [(m, t) for (m, t) in self.error_flash if now - t < 3.0]
+        if self.error_flash:
+            msg, _ = self.error_flash[-1]
+            text(img, "! " + msg[:90], (350, H - 72), 0.5, (110, 110, 240), 2)
+
+        # Floating drag bubble + which hand is grabbing
+        if self.grabbed_path is not None and self.drag_pos is not None:
             x, y = self.drag_pos
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["panelHi"], radius=12, thickness=-1)
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["accent"], radius=12, thickness=2)
-            text(img, self.grabbed.name, (x - 95, y + 5), 0.52, C["fg"])
+            text(img, self.grabbed_path.name[:18], (x - 95, y - 4), 0.5, C["fg"])
+            text(img, f"by {self.grabbed_by}", (x - 95, y + 16), 0.4, C["muted"])
 
-        text(img, "Pinch on a file (right hand). Drop on a colored folder to COPY it on disk.",
-             (350, H - 50), 0.5, C["muted"])
+        # Keep hint clear of the right zone column (starts at x = W-330)
+        text(img, "pinch -> drag -> drop", (360, H - 64), 0.45, C["muted"])
+        text(img, "TRASH: OTHER hand FIST within 3s",
+             (360, H - 44), 0.45, C["muted"])
 
 
 # ============================================================
@@ -962,88 +1722,112 @@ class PaintMode:
 # Orbit mode (3D file network you can spin/zoom with your palms)
 # ============================================================
 class OrbitMode:
+    """
+    Folder-centric orbit view.
+
+      - 3 large folder nodes (source / archive / keep) float in 3D space.
+      - Either palm rotates; both palms zoom; either fist resets.
+      - Either pointing index finger over a folder for 0.7 s drills in.
+      - Drill-in modal shows the file list. Open palm (any hand) closes it.
+      - Either pinch on a folder lets you drag it around in 3D.
+    """
     NAME = "ORBIT"
+    # (name, path-placeholder, BGR-color, kind)
+    #   kind="move"  -> drillable, drag-drop moves files in
+    #   kind="trash" -> NOT drillable, drag-drop arms a two-hand confirm modal
+    FOLDER_SPECS = [
+        ("source",  None, (88, 168, 255), "move"),
+        ("archive", None, (102, 220, 130), "move"),
+        ("keep",    None, (200, 200, 90),  "move"),
+        ("trash",   None, (90, 90, 240),   "trash"),
+    ]
 
     def __init__(self, particles):
         self.parts = particles
-        self.yaw = 0.4
-        self.pitch = 0.2
+        self.yaw = 0.0
+        self.pitch = 0.0
         self.zoom = 1.0
         self.focal = 700.0
         self.prev_palm = None
+        self.prev_palm_hand = None
         self.prev_two_dist = None
-        self.idle_spin = True
-        self.last_fist = False
-        self.last_pinch = False
+        self.idle_spin = False
+        self.last_pinch = {"Left": False, "Right": False}
+        self.last_palm = {"Left": False, "Right": False}
+        # Fist reset requires sustained fist for FIST_DWELL_SEC. Single-frame
+        # rising-edge was firing accidentally when the user opened their hand
+        # after a both-palm zoom — one transitional frame got classified as a
+        # fist and reset_view() yanked zoom back to 1.0.
+        self.fist_since = {"Left": None, "Right": None}
+        self.fist_fired = {"Left": False, "Right": False}
         self.dragging = None
+        self.drag_by = None
         self.drag_start_node = None
         self.drag_start_screen = None
         self.hover_node = None
+        self.drill_index = None
+        self.dwell = DwellClicker(dwell=0.7, radius=44)
+        self.dwell_progress = 0.0
+        self.dwell_target = None
+        # Carried-file drag (1+ files; started by pinch+move on a row in the
+        # drill modal, persists until pinch is released in the 3D scene).
+        self.drag_files = []
+        self.drag_file_from = None
+        self.drag_file_by = None
+        self.drag_file_pos = None
+        self.drag_lost = 0
+        self.drop_target = None
+        # Drill selection state. Selection by POINT + 0.5s dwell (toggle).
+        # Pinch in drill is always a drag start (no tap-vs-drag ambiguity).
+        self.drill_selected = set()        # set of Paths
+        self.row_dwell = DwellClicker(dwell=0.5, radius=60)
+        self.row_dwell_prog = 0.0
+        self.row_dwell_target = None
+        self.row_dwell_pt = None           # last fingertip pos for ring rendering
+        # Drop on TRASH node: pending two-hand confirm.
+        self.pending_trash = None          # (files, start_ts, confirm_hand) or None
+        self.success_flash = []
+        self.error_flash = []
         self.nodes = []
-        self.edges = []
         self.refresh()
 
+    LOST_TOLERANCE = 12
+    TAP_RADIUS = 28  # px movement from pinch start to upgrade to drag
+
+    DEFAULT_POSITIONS = {
+        # x, y, z chosen so no two folders share a coordinate -- any yaw/pitch
+        # rotation keeps them visually separated.
+        "source":  (-280, -40,   60),
+        "archive": ( 280,  40,  -60),
+        "keep":    (-100,  80,  180),
+        "trash":   ( 120,  -100, 240),
+    }
+
     def refresh(self):
-        files = []
-        for p in sorted(SOURCE_DIR.iterdir()):
-            if p.is_file():
-                files.append((p, "source"))
-        for name, _ in TARGETS_DEF:
-            for p in sorted((WORKSPACE / name).iterdir()):
-                if p.is_file():
-                    files.append((p, name))
-
-        rng = random.Random(11)
-        ext_groups = {}
-        for p, folder in files:
-            ext = p.suffix.lower() or ".?"
-            ext_groups.setdefault(ext, []).append((p, folder))
-
+        paths = {"source":  FILES_SOURCE,
+                 "archive": FILES_WORKSPACE / "archive",
+                 "keep":    FILES_WORKSPACE / "keep",
+                 "trash":   None}
+        prev_pos = {n["name"]: n["pos"] for n in self.nodes} if self.nodes else {}
         self.nodes = []
-        cluster_keys = list(ext_groups.keys())
-        for ci, ext in enumerate(cluster_keys):
-            group = ext_groups[ext]
-            theta = ci * (math.tau / max(1, len(cluster_keys)))
-            phi = math.pi / 3 + rng.random() * (math.pi / 3)
-            cx = 230 * math.sin(phi) * math.cos(theta)
-            cy = 230 * math.sin(phi) * math.sin(theta) - 30
-            cz = 230 * math.cos(phi)
-            base = EXT_COLORS.get(ext, (180, 180, 180))
-            for j, (p, folder) in enumerate(group):
-                a = j * (math.tau / max(1, len(group)))
-                r = 38 + rng.uniform(-12, 12)
-                nx = cx + r * math.cos(a) + rng.uniform(-10, 10)
-                ny = cy + rng.uniform(-22, 22)
-                nz = cz + r * math.sin(a) + rng.uniform(-10, 10)
-                if folder == "source":
-                    col = base
-                else:
-                    fcol = dict(TARGETS_DEF)[folder]
-                    col = tuple((b + f) // 2 for b, f in zip(base, fcol))
-                self.nodes.append({"path": p, "folder": folder, "pos": [nx, ny, nz],
-                                   "color": col, "ext": ext})
-
-        self.edges = []
-        by_ext = {}
-        for i, n in enumerate(self.nodes):
-            by_ext.setdefault(n["ext"], []).append(i)
-        for ext, idxs in by_ext.items():
-            for i in range(len(idxs)):
-                for j in range(i + 1, len(idxs)):
-                    self.edges.append((idxs[i], idxs[j], (130, 130, 160), 1))
-
-        source_map = {n["path"].name: i for i, n in enumerate(self.nodes) if n["folder"] == "source"}
-        for i, n in enumerate(self.nodes):
-            if n["folder"] != "source" and n["path"].name in source_map:
-                s = source_map[n["path"].name]
-                fcol = dict(TARGETS_DEF)[n["folder"]]
-                self.edges.append((s, i, fcol, 2))
+        for name, _, col, kind in self.FOLDER_SPECS:
+            default_pos = list(self.DEFAULT_POSITIONS[name])
+            pos = prev_pos.get(name, default_pos)
+            p = paths[name]
+            if kind == "trash":
+                files = []  # recycle bin contents not enumerated
+            else:
+                files = sorted([f for f in p.iterdir() if f.is_file()]) if p.exists() else []
+            self.nodes.append({"name": name, "path": p, "color": col, "kind": kind,
+                               "pos": pos, "files": files})
+        if self.drill_index is not None and self.drill_index >= len(self.nodes):
+            self.drill_index = None
 
     def reset_view(self):
-        self.yaw = 0.4
-        self.pitch = 0.2
+        self.yaw = 0.0
+        self.pitch = 0.0
         self.zoom = 1.0
-        self.idle_spin = True
+        self.idle_spin = False
 
     def _project(self, p):
         x, y, z = p
@@ -1054,165 +1838,575 @@ class OrbitMode:
         y2 = y * cp - z1 * sp
         z2 = y * sp + z1 * cp
         D = self.focal * 1.8
-        denom = z2 + D
-        if denom < 60:
-            denom = 60
+        denom = max(60, z2 + D)
         s = self.focal / denom * self.zoom
         return (int(W // 2 + x1 * s), int(H // 2 + y2 * s), z2, s)
 
-    def _hit_node(self, p, radius=28):
+    def _folder_size(self, scale):
+        return max(96, int(180 * scale))
+
+    def _hit_node(self, p):
         if p is None or not self.nodes:
             return -1
-        best, best_d = -1, radius
-        for i, n in enumerate(self.nodes):
-            sx, sy, _, scale = self._project(n["pos"])
-            d = math.hypot(sx - p[0], sy - p[1])
-            r = max(8, int(16 * scale))
-            if d < max(best_d, r + 6):
-                best_d = d
-                best = i
+        best, best_d = -1, 1e9
+        proj = [(i, self._project(n["pos"])) for i, n in enumerate(self.nodes)]
+        # Front-to-back so the closer folder wins ties
+        proj.sort(key=lambda t: t[1][2])
+        for i, (sx, sy, _, scale) in proj:
+            size = self._folder_size(scale)
+            half_w = size // 2 + 6
+            half_h = int(size * 0.45) + 6
+            if (sx - half_w <= p[0] <= sx + half_w
+                    and sy - half_h <= p[1] <= sy + half_h):
+                d = math.hypot(sx - p[0], sy - p[1])
+                if d < best_d:
+                    best_d = d
+                    best = i
         return best
 
+    @staticmethod
+    def _pinch_mid(h):
+        return ((h.tip[0] + h.thumb[0]) // 2, (h.tip[1] + h.thumb[1]) // 2)
+
+    DRILL_RECT = (W // 2 - 400, 110, W // 2 + 400, H - 60)
+
+    def _drill_row_rects(self):
+        """Return [(path, (x1, y1, x2, y2)), ...] for files visible in the
+        current drill modal. Layout must match _draw_drill exactly."""
+        if self.drill_index is None:
+            return []
+        n = self.nodes[self.drill_index]
+        px1, py1, px2, py2 = self.DRILL_RECT
+        y0 = py1 + 120
+        row_h = 40
+        max_rows = max(1, (py2 - y0 - 40) // row_h)
+        out = []
+        for i, f in enumerate(n["files"][:max_rows]):
+            y = y0 + i * row_h
+            out.append((f, (px1 + 32, y, px2 - 32, y + row_h - 6)))
+        return out
+
+    def _hit_drill_file(self, pos):
+        for f, (x1, y1, x2, y2) in self._drill_row_rects():
+            if x1 <= pos[0] <= x2 and y1 <= pos[1] <= y2:
+                return f
+        return None
+
+    def _unique_dest(self, src, dst_dir):
+        dst = dst_dir / src.name
+        if not dst.exists():
+            return dst
+        stem, suf = src.stem, src.suffix
+        i = 1
+        while (dst_dir / f"{stem} ({i}){suf}").exists():
+            i += 1
+        return dst_dir / f"{stem} ({i}){suf}"
+
+    def _execute_move(self, srcs, dst_folder, col, drop_pos):
+        """Move a list of files to dst_folder. Tolerates partial failure."""
+        dst_dir = FILES_SOURCE if dst_folder == "source" else (FILES_WORKSPACE / dst_folder)
+        moved = 0
+        for src in srcs:
+            try:
+                if src.parent.resolve() == dst_dir.resolve():
+                    continue
+                dst = self._unique_dest(src, dst_dir)
+                shutil.move(str(src), str(dst))
+                moved += 1
+            except OSError as e:
+                self.error_flash.append((str(e), time.time()))
+        if moved:
+            self.parts.burst(drop_pos, col, n=30 + 14 * moved, speed=8)
+            self.success_flash.append((f"moved {moved} -> {dst_folder}", time.time()))
+        self.refresh()
+        # Drop selection entries whose underlying files are gone
+        self.drill_selected = {p for p in self.drill_selected if p.exists()}
+
+    def _execute_trash(self, srcs):
+        trashed = 0
+        for src in srcs:
+            try:
+                send2trash.send2trash(str(src))
+                trashed += 1
+            except Exception as e:
+                self.error_flash.append((str(e), time.time()))
+        if trashed:
+            self.parts.burst((W // 2, H // 2), (90, 90, 240), n=40 + 12 * trashed, speed=9)
+            self.success_flash.append((f"trashed {trashed} files", time.time()))
+        self.refresh()
+
+    def _update_drill(self, hands, pinch):
+        """Drill input model:
+          - PINCH on a row = immediate drag start. If row is in current
+            selection, the WHOLE selection is carried; otherwise just that
+            one file. Modal closes when the drag starts.
+          - INDEX POINT + 0.5s dwell on a row = toggle that row's selection.
+            (No tap-vs-drag ambiguity; pinch is never a tap.)
+          - OPEN PALM rising edge = close drill, clear selection.
+        """
+        # 1) Pinch on a row -> start drag
+        for h in ("Right", "Left"):
+            hand = hands[h]
+            if hand is None or not pinch[h] or self.last_pinch[h]:
+                continue
+            pos = self._pinch_mid(hand)
+            row = self._hit_drill_file(pos)
+            if row is None:
+                continue
+            if row in self.drill_selected:
+                files = sorted(self.drill_selected, key=lambda p: p.name)
+            else:
+                files = [row]
+            self.drag_files = files
+            self.drag_file_from = self.nodes[self.drill_index]["name"]
+            self.drag_file_by = h
+            self.drag_file_pos = pos
+            self.drill_index = None
+            return
+
+        # 2) Point + dwell on a row -> toggle selection
+        primary_pt = None
+        for h in ("Right", "Left"):
+            hh = hands[h]
+            if hh is not None and hh.is_point and not pinch[h]:
+                primary_pt = hh.tip
+                break
+        target_id = None
+        if primary_pt is not None:
+            row = self._hit_drill_file(primary_pt)
+            if row is not None:
+                target_id = ("row", row)
+        prog, fired = self.row_dwell.update(primary_pt, target_id)
+        self.row_dwell_prog = prog if target_id else 0.0
+        self.row_dwell_target = target_id
+        self.row_dwell_pt = primary_pt
+        if fired and target_id and target_id[0] == "row":
+            row_path = target_id[1]
+            if row_path in self.drill_selected:
+                self.drill_selected.discard(row_path)
+            else:
+                self.drill_selected.add(row_path)
+
+        # 3) Open palm rising edge -> close drill and clear selection
+        for h in ("Left", "Right"):
+            is_palm = hands[h] is not None and hands[h].is_palm
+            if is_palm and not self.last_palm[h]:
+                self.drill_index = None
+                self.drill_selected.clear()
+                self.row_dwell_pt = None
+                return
+
+    @staticmethod
+    def _hit(rect, pt):
+        if rect is None or pt is None:
+            return False
+        x1, y1, x2, y2 = rect
+        return x1 <= pt[0] <= x2 and y1 <= pt[1] <= y2
+
     def update(self, hands, pinch_state):
-        rh, lh = hands["Right"], hands["Left"]
-        pinch = pinch_state.update(rh)
+        pinch = {"Left": pinch_state.update(hands["Left"]),
+                 "Right": pinch_state.update(hands["Right"])}
 
-        if rh is not None and rh.is_point and not pinch:
-            self.hover_node = self._hit_node(rh.tip)
-        else:
-            self.hover_node = None
+        # --- (1) Carrying files already? Identity-track the grab hand.
+        if self.drag_files:
+            cands = [hands[h] for h in ("Left", "Right") if hands[h] is not None]
+            if not cands:
+                self.drag_lost += 1
+                if self.drag_lost > self.LOST_TOLERANCE:
+                    self.drag_files = []
+                    self.drag_file_from = None
+                    self.drag_file_by = None
+                    self.drag_file_pos = None
+                    self.drop_target = None
+                    self.drag_lost = 0
+            else:
+                anchor = self.drag_file_pos
+                gh = (min(cands, key=lambda h: dist(self._pinch_mid(h), anchor))
+                      if anchor is not None else cands[0])
+                gpos = self._pinch_mid(gh)
+                if anchor is not None and dist(gpos, anchor) > 350:
+                    # implausibly far -> probably a different hand, treat as lost
+                    self.drag_lost += 1
+                    if self.drag_lost > self.LOST_TOLERANCE:
+                        self.drag_files = []
+                        self.drag_file_from = None
+                        self.drag_file_by = None
+                        self.drag_file_pos = None
+                        self.drop_target = None
+                        self.drag_lost = 0
+                elif gh.pinch_ratio < pinch_state.off:
+                    # still pinching -> continue dragging
+                    self.drag_file_pos = gpos
+                    self.drag_file_by = gh.label
+                    self.drop_target = self._hit_node(gpos)
+                    self.parts.trail(gpos, C["accent"], n=1)
+                    self.drag_lost = 0
+                elif not pinch_state.active.get(gh.label, False):
+                    # confirmed release (passed PinchState's release dwell)
+                    drop = self.drag_file_pos
+                    target = self._hit_node(drop) if drop else -1
+                    if target >= 0 and self.nodes[target]["name"] != self.drag_file_from:
+                        tn = self.nodes[target]
+                        if tn.get("kind") == "trash":
+                            # destructive -> require other-hand fist confirm
+                            confirm_hand = "Left" if gh.label == "Right" else "Right"
+                            self.pending_trash = (list(self.drag_files),
+                                                  time.time(), confirm_hand)
+                        else:
+                            self._execute_move(self.drag_files, tn["name"],
+                                               tn["color"], drop)
+                    self.drag_files = []
+                    self.drag_file_from = None
+                    self.drag_file_by = None
+                    self.drag_file_pos = None
+                    self.drop_target = None
+                    self.drag_lost = 0
+            for h in ("Left", "Right"):
+                self.last_pinch[h] = pinch[h]
+                self.last_palm[h] = hands[h] is not None and hands[h].is_palm
+            return None
 
-        # Pinch drag a node in 3D (screen-aligned plane through node)
-        mid = None
-        if rh is not None:
-            mid = ((rh.tip[0] + rh.thumb[0]) // 2, (rh.tip[1] + rh.thumb[1]) // 2)
-        if pinch and not self.last_pinch and mid is not None:
-            j = self._hit_node(mid)
-            if j >= 0:
-                self.dragging = j
-                self.drag_start_node = list(self.nodes[j]["pos"])
-                self.drag_start_screen = mid
-        elif pinch and self.dragging is not None and mid is not None:
-            _, _, _, scale = self._project(self.drag_start_node)
-            scale = max(0.05, scale)
-            dxs = (mid[0] - self.drag_start_screen[0]) / scale
-            dys = (mid[1] - self.drag_start_screen[1]) / scale
-            cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
-            cp = math.cos(self.pitch)
-            wdx = cy_ * dxs
-            wdz = sy_ * dxs
-            wdy = dys / max(0.25, cp)
-            self.nodes[self.dragging]["pos"][0] = self.drag_start_node[0] + wdx
-            self.nodes[self.dragging]["pos"][1] = self.drag_start_node[1] + wdy
-            self.nodes[self.dragging]["pos"][2] = self.drag_start_node[2] + wdz
-            self.parts.trail(mid, self.nodes[self.dragging]["color"], n=1)
-        elif not pinch and self.dragging is not None:
-            self.dragging = None
-            self.drag_start_node = None
-            self.drag_start_screen = None
-        self.last_pinch = pinch
+        # --- (2) Pending trash confirmation overrides everything.
+        if self.pending_trash is not None:
+            files, start_t, confirm_hand = self.pending_trash
+            elapsed = time.time() - start_t
+            ch = hands[confirm_hand]
+            if ch is not None and ch.is_fist:
+                self._execute_trash(files)
+                self.drill_selected.clear()
+                self.pending_trash = None
+            elif ch is not None and ch.is_palm:
+                self.pending_trash = None
+            elif elapsed > TRASH_CONFIRM_SEC:
+                self.pending_trash = None
+            for h in ("Left", "Right"):
+                self.last_pinch[h] = pinch[h]
+                self.last_palm[h] = hands[h] is not None and hands[h].is_palm
+            return None
+
+        # --- (3) Drill-in modal: tap = toggle selection, drag = carry,
+        #         point + dwell on DELETE pill = bulk-trash with two-hand confirm.
+        if self.drill_index is not None:
+            self._update_drill(hands, pinch)
+            for h in ("Left", "Right"):
+                self.last_pinch[h] = pinch[h]
+                self.last_palm[h] = hands[h] is not None and hands[h].is_palm
+            return None
+
+        # Choose a pointing hand for hover/drill-dwell. Prefer right.
+        primary_pt = None
+        for h in ("Right", "Left"):
+            hh = hands[h]
+            if hh is not None and hh.is_point and not pinch[h] and self.dragging is None:
+                primary_pt = hh.tip
+                break
+
+        self.hover_node = self._hit_node(primary_pt) if primary_pt is not None else None
+        target_id = ("node", self.hover_node) if (self.hover_node is not None and self.hover_node >= 0) else None
+        prog, fired = self.dwell.update(primary_pt, target_id)
+        self.dwell_progress = prog
+        self.dwell_target = target_id
+        if fired and target_id and target_id[0] == "node":
+            idx = target_id[1]
+            if self.nodes[idx].get("kind") != "trash":  # trash is not drillable
+                self.drill_index = idx
+                sx, sy, _, _ = self._project(self.nodes[idx]["pos"])
+                self.parts.burst((sx, sy), self.nodes[idx]["color"], n=40, speed=6)
+                self.idle_spin = False
+
+        # Pinch start: try to grab a folder node with either hand
+        if self.dragging is None:
+            for h in ("Right", "Left"):
+                if pinch[h] and not self.last_pinch[h] and hands[h] is not None:
+                    mid = self._pinch_mid(hands[h])
+                    j = self._hit_node(mid)
+                    if j >= 0:
+                        self.dragging = j
+                        self.drag_by = h
+                        self.drag_start_node = list(self.nodes[j]["pos"])
+                        self.drag_start_screen = mid
+                        break
+
+        # Pinch continue / release for the grabbing hand
+        if self.dragging is not None and self.drag_by:
+            if pinch[self.drag_by] and hands[self.drag_by] is not None:
+                mid = self._pinch_mid(hands[self.drag_by])
+                _, _, _, scale = self._project(self.drag_start_node)
+                scale = max(0.05, scale)
+                dxs = (mid[0] - self.drag_start_screen[0]) / scale
+                dys = (mid[1] - self.drag_start_screen[1]) / scale
+                cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
+                cp = math.cos(self.pitch)
+                self.nodes[self.dragging]["pos"][0] = self.drag_start_node[0] + cy_ * dxs
+                self.nodes[self.dragging]["pos"][1] = self.drag_start_node[1] + dys / max(0.25, cp)
+                self.nodes[self.dragging]["pos"][2] = self.drag_start_node[2] + sy_ * dxs
+                self.parts.trail(mid, self.nodes[self.dragging]["color"], n=1)
+            else:
+                self.dragging = None
+                self.drag_by = None
+                self.drag_start_node = None
+                self.drag_start_screen = None
 
         # Camera controls only when not dragging a node
         if self.dragging is None:
-            both = rh is not None and lh is not None and rh.is_palm and lh.is_palm
-            if both:
+            rh, lh = hands["Right"], hands["Left"]
+            both_palm = (rh is not None and lh is not None and rh.is_palm and lh.is_palm)
+            if both_palm:
                 d = dist(rh.palm, lh.palm)
                 if self.prev_two_dist is not None and self.prev_two_dist > 30:
                     self.zoom = clamp(self.zoom * (d / self.prev_two_dist), 0.3, 4.0)
                 self.prev_two_dist = d
                 self.prev_palm = None
+                self.prev_palm_hand = None
                 self.idle_spin = False
             else:
                 self.prev_two_dist = None
-                if rh is not None and rh.is_palm:
-                    if self.prev_palm is not None:
-                        dx = rh.palm[0] - self.prev_palm[0]
-                        dy = rh.palm[1] - self.prev_palm[1]
+                pan_hand = None
+                for h in ("Right", "Left"):
+                    if hands[h] is not None and hands[h].is_palm:
+                        pan_hand = h
+                        break
+                if pan_hand:
+                    palm = hands[pan_hand].palm
+                    if self.prev_palm_hand == pan_hand and self.prev_palm is not None:
+                        dx = palm[0] - self.prev_palm[0]
+                        dy = palm[1] - self.prev_palm[1]
                         self.yaw += dx * 0.008
                         self.pitch = clamp(self.pitch + dy * 0.005, -1.3, 1.3)
-                    self.prev_palm = rh.palm
+                    self.prev_palm = palm
+                    self.prev_palm_hand = pan_hand
                     self.idle_spin = False
                 else:
                     self.prev_palm = None
+                    self.prev_palm_hand = None
                     if self.idle_spin:
                         self.yaw += 0.0025
 
-            if rh is not None and rh.is_fist:
-                if not self.last_fist:
-                    self.reset_view()
-                    self.parts.burst((W // 2, H // 2), C["accent"], n=30, speed=6)
-                self.last_fist = True
-            else:
-                self.last_fist = False
+            # Either fist held 0.7s resets the view. Transitional close-hand
+            # frames (e.g., after releasing both-palm zoom) no longer trigger.
+            for h in ("Right", "Left"):
+                is_fist = hands[h] is not None and hands[h].is_fist
+                if is_fist:
+                    if self.fist_since[h] is None:
+                        self.fist_since[h] = time.time()
+                    elif (not self.fist_fired[h]
+                          and time.time() - self.fist_since[h] > 0.7):
+                        self.reset_view()
+                        self.parts.burst((W // 2, H // 2), C["accent"], n=30, speed=6)
+                        self.fist_fired[h] = True
+                else:
+                    self.fist_since[h] = None
+                    self.fist_fired[h] = False
+
+        for h in ("Left", "Right"):
+            self.last_pinch[h] = pinch[h]
+            self.last_palm[h] = hands[h] is not None and hands[h].is_palm
         return None
+
+    # ---- drawing -----------------------------------------------------------
+
+    def _draw_folder(self, img, idx, sx, sy, scale):
+        n = self.nodes[idx]
+        size = self._folder_size(scale)
+        body_h = int(size * 0.72)
+        tab_w = int(size * 0.42)
+        tab_h = int(size * 0.16)
+        rim = n["color"]
+        if self.drag_files and self.drop_target == idx and n["name"] != self.drag_file_from:
+            rim = C["accent"]   # drop here would land the carried files
+        elif self.dragging == idx:
+            rim = C["accent"]
+        elif self.hover_node == idx:
+            rim = C["good"]
+        # tab
+        tx1 = sx - size // 2 + int(size * 0.08)
+        ty1 = sy - body_h // 2 - tab_h + 4
+        rounded_rect(img, (tx1, ty1), (tx1 + tab_w, ty1 + tab_h + 6),
+                     tuple(int(c * 0.85) for c in n["color"]), radius=6, thickness=-1)
+        rounded_rect(img, (tx1, ty1), (tx1 + tab_w, ty1 + tab_h + 6),
+                     rim, radius=6, thickness=2)
+        # body
+        bx1, by1 = sx - size // 2, sy - body_h // 2
+        bx2, by2 = sx + size // 2, sy + body_h // 2
+        fill = tuple(int(c * 0.45) for c in n["color"])
+        rounded_rect(img, (bx1, by1), (bx2, by2), fill, radius=12, thickness=-1)
+        # subtle gradient suggestion: a darker strip at the top
+        strip = tuple(int(c * 0.65) for c in n["color"])
+        cv2.rectangle(img, (bx1 + 4, by1 + 4), (bx2 - 4, by1 + 22), strip, -1)
+        rounded_rect(img, (bx1, by1), (bx2, by2), rim,
+                     radius=12, thickness=4 if rim != n["color"] else 2)
+        is_trash = n.get("kind") == "trash"
+        if is_trash:
+            # Big "X" through the body to mark destructive
+            inset = int(size * 0.18)
+            cv2.line(img, (bx1 + inset, by1 + inset), (bx2 - inset, by2 - inset),
+                     n["color"], 4, cv2.LINE_AA)
+            cv2.line(img, (bx2 - inset, by1 + inset), (bx1 + inset, by2 - inset),
+                     n["color"], 4, cv2.LINE_AA)
+        # text
+        text_center(img, n["name"].upper(), (sx, sy - int(body_h * 0.18)),
+                    max(0.55, scale * 0.95), C["fg"], 2)
+        sub = "drop to delete" if is_trash else f"{len(n['files'])} files"
+        text_center(img, sub,
+                    (sx, sy + int(body_h * 0.30)),
+                    max(0.40, scale * 0.55), C["muted"])
 
     def draw(self, img, hands, pinch_pos):
         if not self.nodes:
-            text(img, "(no files in workspace - drop some via FILES mode)", (W // 2 - 220, H // 2), 0.6, C["muted"])
+            text(img, "(no folders to show)", (W // 2 - 120, H // 2), 0.6, C["muted"])
             return
+
+        # Drilled-in: take over the canvas; do not draw the 3D scene behind.
+        if self.drill_index is not None and 0 <= self.drill_index < len(self.nodes):
+            overlay = img.copy()
+            cv2.rectangle(overlay, (0, 85), (W, H - 22), (12, 10, 16), -1)
+            cv2.addWeighted(overlay, 0.85, img, 0.15, 0, img)
+            self._draw_drill(img, self.nodes[self.drill_index])
+            return
+
+        # 3D folders (back-to-front)
         proj = [self._project(n["pos"]) for n in self.nodes]
-
-        edges_sorted = sorted(self.edges, key=lambda e: -(proj[e[0]][2] + proj[e[1]][2]))
-        for a, b, col, base_thick in edges_sorted:
-            p1, p2 = proj[a], proj[b]
-            scale_avg = max(0.1, (p1[3] + p2[3]) / 2)
-            thick = max(1, int(base_thick * scale_avg))
-            cv2.line(img, (p1[0], p1[1]), (p2[0], p2[1]), col, thick, cv2.LINE_AA)
-
         order = sorted(range(len(self.nodes)), key=lambda i: -proj[i][2])
         for i in order:
             sx, sy, _, scale = proj[i]
-            n = self.nodes[i]
-            r = max(7, int(16 * scale))
-            color = n["color"]
-            highlight = 1
-            if self.dragging == i:
-                color = C["accent"]; highlight = 3
-            elif self.hover_node == i:
-                color = C["good"]; highlight = 3
-            glow_circle(img, (sx, sy), r, color, glow=highlight)
-            ext_lbl = n["ext"].lstrip(".").upper()[:3] or "?"
-            text_center(img, ext_lbl, (sx, sy), 0.42, (20, 20, 20), 2)
+            self._draw_folder(img, i, sx, sy, scale)
 
-        if self.hover_node is not None and 0 <= self.hover_node < len(self.nodes):
-            n = self.nodes[self.hover_node]
-            sx, sy, _, _ = proj[self.hover_node]
-            label = f"{n['path'].name}  -  {n['folder']}"
-            (tw, th), _ = cv2.getTextSize(label, FONT, 0.55, 1)
-            rx1 = sx + 18
-            ry1 = sy - th - 14
-            rx2 = rx1 + tw + 18
-            ry2 = sy + 6
-            if rx2 > W - 10:
-                rx1 = sx - tw - 32
-                rx2 = rx1 + tw + 18
-            rounded_rect(img, (rx1, ry1), (rx2, ry2), C["panel"], radius=8, thickness=-1)
-            rounded_rect(img, (rx1, ry1), (rx2, ry2), C["good"], radius=8, thickness=1)
-            text(img, label, (rx1 + 8, sy - 6), 0.55, C["fg"])
+        # Dwell ring on hover
+        if (self.hover_node is not None and 0 <= self.hover_node < len(self.nodes)
+                and self.dwell_progress > 0.01 and self.dwell_target
+                and self.dwell_target == ("node", self.hover_node)):
+            sx, sy, _, sc = proj[self.hover_node]
+            r = int(self._folder_size(sc) * 0.55)
+            end_deg = -90 + int(360 * self.dwell_progress)
+            cv2.ellipse(img, (sx, sy), (r, r), 0, -90, end_deg, C["good"], 4, cv2.LINE_AA)
 
-        # Legend
-        x0, y0 = 30, 100
-        panel(img, (20, 90), (250, 250), alpha=0.7)
-        text(img, "LEGEND", (x0, y0 + 5), 0.5, C["muted"])
-        y = y0 + 28
-        text(img, "thin gray = same extension", (x0, y), 0.42, C["fg"]); y += 22
-        text(img, "colored thick = source -> copy", (x0, y), 0.42, C["fg"]); y += 22
-        for name, col in TARGETS_DEF:
-            cv2.circle(img, (x0 + 10, y - 4), 6, col, -1, cv2.LINE_AA)
-            text(img, f"-> {name}", (x0 + 24, y), 0.42, C["fg"]); y += 20
+        # Legend (left)
+        panel(img, (20, 90), (300, 252), alpha=0.72)
+        text(img, "ORBIT", (38, 124), 0.6, C["muted"], 2)
+        text(img, "palm  (any hand)   pan",   (38, 154), 0.45, C["fg"])
+        text(img, "both palms         zoom",  (38, 176), 0.45, C["fg"])
+        text(img, "fist  (any hand)   reset", (38, 198), 0.45, C["fg"])
+        text(img, "point + dwell      open",  (38, 220), 0.45, C["fg"])
+        text(img, "pinch folder       drag",  (38, 242), 0.45, C["fg"])
 
-        text(img, f"yaw {math.degrees(self.yaw):+5.0f} deg   pitch {math.degrees(self.pitch):+5.0f} deg   zoom {self.zoom:.2f}x   {len(self.nodes)} files / {len(self.edges)} links",
-             (260, 105), 0.5, C["muted"])
-        text(img, "Right palm: rotate  |  Both palms: spread/squeeze to zoom  |  Right fist: reset view  |  Pinch node: 3D drag  |  Point at node: name",
-             (260, H - 50), 0.45, C["muted"])
+        # Status line (bottom-center)
+        text(img, f"yaw {math.degrees(self.yaw):+5.0f} deg    pitch {math.degrees(self.pitch):+5.0f} deg    zoom {self.zoom:.2f}x",
+             (W // 2 - 200, H - 48), 0.45, C["muted"])
+
+        # Carried-files drag bubble
+        if self.drag_files and self.drag_file_pos is not None:
+            x, y = self.drag_file_pos
+            rounded_rect(img, (x - 130, y - 34), (x + 130, y + 34),
+                         C["panelHi"], radius=14, thickness=-1)
+            rounded_rect(img, (x - 130, y - 34), (x + 130, y + 34),
+                         C["accent"], radius=14, thickness=2)
+            if len(self.drag_files) == 1:
+                title = self.drag_files[0].name[:24]
+            else:
+                title = f"{len(self.drag_files)} files"
+            text(img, title, (x - 122, y - 8), 0.55, C["fg"], 2)
+            text(img, f"from {self.drag_file_from}  ->  drop on folder",
+                 (x - 122, y + 16), 0.42, C["muted"])
+
+        # Pending trash confirmation modal (after drop on TRASH folder)
+        if self.pending_trash is not None:
+            files, start_t, confirm_hand = self.pending_trash
+            elapsed = time.time() - start_t
+            frac = max(0.0, 1.0 - elapsed / TRASH_CONFIRM_SEC)
+            cyc = H // 2
+            panel(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90), alpha=0.92)
+            rounded_rect(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90),
+                         (90, 90, 250), radius=16, thickness=3)
+            text(img, f"TRASH {len(files)} FILES",
+                 (W // 2 - 300, cyc - 38), 0.8, (90, 90, 250), 2)
+            text(img, f"{confirm_hand.upper()} FIST = confirm   |   PALM/WAIT = cancel",
+                 (W // 2 - 300, cyc), 0.5, C["muted"])
+            bx1, bx2 = W // 2 - 300, W // 2 + 300
+            cv2.rectangle(img, (bx1, cyc + 40), (bx2, cyc + 50), (40, 40, 80), -1)
+            cv2.rectangle(img, (bx1, cyc + 40), (bx1 + int((bx2 - bx1) * frac), cyc + 50),
+                          (90, 90, 250), -1)
+
+        # Success / error toasts
+        now = time.time()
+        self.success_flash = [(n, t) for (n, t) in self.success_flash if now - t < 1.0]
+        self.error_flash = [(m, t) for (m, t) in self.error_flash if now - t < 3.0]
+        if self.success_flash:
+            tn, _ = self.success_flash[-1]
+            text(img, f"moved -> {tn}", (W // 2 - 80, H - 70), 0.55, C["good"], 2)
+        if self.error_flash:
+            msg, _ = self.error_flash[-1]
+            text(img, "! " + msg[:90], (W // 2 - 200, H - 70), 0.5, (110, 110, 240), 2)
+
+    def _draw_drill(self, img, n):
+        px1, py1, px2, py2 = self.DRILL_RECT
+        panel(img, (px1, py1), (px2, py2), alpha=0.94)
+        rounded_rect(img, (px1, py1), (px2, py2), n["color"], radius=18, thickness=3)
+
+        # Header
+        text(img, n["name"].upper(), (px1 + 32, py1 + 56), 1.05, n["color"], 2)
+        text(img, str(n["path"]), (px1 + 32, py1 + 86), 0.42, C["muted"])
+        sel_count = len(self.drill_selected)
+        hint = ("point + dwell on a row = select   |   pinch a row = drag"
+                if sel_count == 0
+                else f"{sel_count} selected   drag onto TRASH to delete")
+        text(img, hint, (px2 - 600, py1 + 56), 0.45,
+             C["muted"] if sel_count == 0 else C["fg"])
+
+        # Fingertip dwell ring (while pointing inside drill)
+        if self.row_dwell_pt is not None and self.row_dwell_prog > 0.01:
+            fx, fy = self.row_dwell_pt
+            r = 22
+            end_deg = -90 + int(360 * self.row_dwell_prog)
+            cv2.ellipse(img, (fx, fy), (r, r), 0, -90, end_deg,
+                        C["accent"], 4, cv2.LINE_AA)
+
+        # File rows
+        if not n["files"]:
+            text_center(img, "(empty folder)", ((px1 + px2) // 2, (py1 + py2) // 2),
+                        0.7, C["muted"])
+            return
+        y = py1 + 120
+        row_h = 40
+        max_rows = max(1, (py2 - y - 40) // row_h)
+        for f in n["files"][:max_rows]:
+            selected = f in self.drill_selected
+            row_bg = (78, 70, 110) if selected else (50, 46, 64)
+            rounded_rect(img, (px1 + 32, y), (px2 - 32, y + row_h - 6),
+                         row_bg, radius=8, thickness=-1)
+            if selected:
+                rounded_rect(img, (px1 + 32, y), (px2 - 32, y + row_h - 6),
+                             C["accent"], radius=8, thickness=2)
+            # Checkbox
+            box_x1, box_y1 = px1 + 42, y + 10
+            box_x2, box_y2 = box_x1 + 14, box_y1 + 14
+            rounded_rect(img, (box_x1, box_y1), (box_x2, box_y2),
+                         C["accent"] if selected else (90, 86, 110),
+                         radius=3, thickness=-1)
+            if selected:
+                cv2.line(img, (box_x1 + 3, box_y1 + 7), (box_x1 + 6, box_y2 - 3),
+                         (20, 20, 20), 2, cv2.LINE_AA)
+                cv2.line(img, (box_x1 + 6, box_y2 - 3), (box_x2 - 2, box_y1 + 2),
+                         (20, 20, 20), 2, cv2.LINE_AA)
+            ec = EXT_COLORS.get(f.suffix.lower(), (180, 180, 180))
+            rounded_rect(img, (px1 + 70, y + 6), (px1 + 118, y + row_h - 12),
+                         ec, radius=4, thickness=-1)
+            text(img, (f.suffix[1:] or "?").upper(), (px1 + 76, y + 24),
+                 0.45, (20, 20, 20), 2, shadow=False)
+            text(img, f.name, (px1 + 130, y + 26), 0.55, C["fg"])
+            text(img, file_size_str(f), (px2 - 150, y + 26), 0.45, C["muted"])
+            y += row_h
+        if len(n["files"]) > max_rows:
+            text(img, f"+ {len(n['files']) - max_rows} more files",
+                 (px1 + 32, y + 16), 0.5, C["muted"])
 
 
 # ============================================================
 # App
 # ============================================================
 class App:
-    def __init__(self, cam_index=CAM_INDEX):
+    def __init__(self, cam_index=CAM_INDEX, fast=False):
         ensure_workspace()
+        ensure_files_workspace()
         self.cam_index = cam_index
         self.cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, W)
@@ -1220,7 +2414,8 @@ class App:
         self.cap.set(cv2.CAP_PROP_FPS, 30)
         if not self.cap.isOpened():
             raise RuntimeError("Cannot open camera index %d. Try --cam 1, 2, ..." % cam_index)
-        self.tracker = Tracker()
+        self.tracker = Tracker(complexity=0 if fast else 1)
+        self.face_tracker = FaceTracker()
         self.pinch = PinchState()
         self.particles = Particles()
         self.modes = [FilesMode(self.particles), OrbitMode(self.particles), PaintMode(self.particles)]
@@ -1230,6 +2425,12 @@ class App:
         self.last_t = time.time()
         self.fps = 0.0
         self.tip_trail = {"Left": deque(maxlen=14), "Right": deque(maxlen=14)}
+        # Face overlay toggles (mutually exclusive; iron_man wins)
+        self.iron_man = False
+        self.privacy = False
+        # Stylish overlay: face mesh wireframe + bloom + vignette + scanline.
+        # Independent of iron_man / privacy; can run alongside.
+        self.style = False
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -1259,10 +2460,53 @@ class App:
         for i, (name, (x1, y1, x2, y2)) in enumerate(self._tab_rects()):
             sel = (i == self.mode_i)
             rounded_rect(img, (x1, y1), (x2, y2), C["accent"] if sel else C["panel"], radius=12, thickness=-1)
-            text(img, name, (x1 + 18, y1 + 32), 0.65, (20, 20, 20) if sel else C["fg"], 2)
-        text(img, "AIR CONTROL", (24, 50), 0.85, C["fg"], 2)
-        text(img, f"{self.fps:5.1f} FPS  |  ESC quit  |  M next mode  |  R reset",
-             (W - 380, 50), 0.5, C["muted"])
+            text_center(img, name, ((x1 + x2) // 2, (y1 + y2) // 2),
+                        0.65, (20, 20, 20) if sel else C["fg"], 2)
+        text(img, "AIR CONTROL", (24, 50), 0.78, C["fg"], 2)
+        # Right side: FPS + mode badges. Keep it short so tabs feel centered.
+        rx = W - 28
+        if self.style:
+            bw = 110
+            rounded_rect(img, (rx - bw, 24), (rx, 60), (180, 80, 220), radius=10, thickness=-1)
+            text_center(img, "STYLE  S", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
+            rx -= bw + 10
+        if self.iron_man:
+            bw = 130
+            rounded_rect(img, (rx - bw, 24), (rx, 60), (40, 40, 200), radius=10, thickness=-1)
+            text_center(img, "IRON MAN  I", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
+            rx -= bw + 10
+        elif self.privacy:
+            bw = 130
+            rounded_rect(img, (rx - bw, 24), (rx, 60), (90, 90, 120), radius=10, thickness=-1)
+            text_center(img, "PRIVACY  P", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
+            rx -= bw + 10
+        text(img, f"{self.fps:4.1f} FPS", (rx - 90, 48), 0.5, C["muted"])
+
+    def _draw_hand_debug(self, img, hands):
+        """Bottom strip showing each hand's detection + pinch state. Lets you
+        see at a glance whether MediaPipe is picking up both hands and whether
+        your pinch_ratio is actually crossing the threshold (~0.42 ON)."""
+        panel(img, (W // 2 - 290, H - 32), (W // 2 + 290, H - 6), alpha=0.55, radius=10)
+        x = W // 2 - 274
+        for label in ("Left", "Right"):
+            h = hands[label]
+            if h is None:
+                text(img, f"{label[0]}  (no hand)", (x, H - 13), 0.45, (120, 120, 120))
+            else:
+                pa = self.pinch.active.get(label, False)
+                if pa:
+                    state, col = "PINCH", C["good"]
+                elif h.is_palm:
+                    state, col = "PALM",  C["accent"]
+                elif h.is_fist:
+                    state, col = "FIST",  C["accent2"]
+                elif h.is_point:
+                    state, col = "POINT", C["accent"]
+                else:
+                    state, col = "",      C["fg"]
+                text(img, f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  {state}",
+                     (x, H - 13), 0.42, col, thick=2 if pa else 1)
+            x += 270
 
     def _draw_hand(self, img, hand):
         if hand is None: return
@@ -1272,7 +2516,7 @@ class App:
         for x, y in lm:
             cv2.circle(img, (x, y), 4, (180, 180, 220), -1, cv2.LINE_AA)
         col = C["accent"]
-        if hand.label == "Right" and self.pinch.active["Right"]:
+        if self.pinch.active.get(hand.label, False):
             col = C["good"]
         cv2.circle(img, hand.tip, 11, col, 2, cv2.LINE_AA)
         cv2.circle(img, hand.thumb, 7, col, 1, cv2.LINE_AA)
@@ -1296,6 +2540,20 @@ class App:
                 frame = cv2.resize(frame, (W, H))
             img = (frame.astype(np.uint16) * 38 // 100).astype(np.uint8)
 
+            # Face landmarks needed for iron_man and/or style. Pull them once,
+            # share across both. privacy uses cheaper bbox detector instead.
+            face_lms = None
+            if self.iron_man or self.style:
+                face_lms = self.face_tracker.landmarks(frame)
+            if self.iron_man and face_lms is not None:
+                draw_iron_man(img, face_lms)
+            elif self.privacy:
+                apply_privacy_blur(img, self.face_tracker.bbox(frame))
+            # Style: neon face mesh under everything else (drawn now so hand
+            # skeleton and HUD stay on top).
+            if self.style and face_lms is not None and not self.iron_man:
+                draw_face_mesh_neon(img, face_lms)
+
             hands = self.tracker.process(frame)
             for lab in ("Left", "Right"):
                 if hands[lab] is None and self.tip_trail[lab]:
@@ -1305,13 +2563,20 @@ class App:
 
             if self.mode_i != self._prev_mode_i:
                 entering = self.modes[self.mode_i]
-                if isinstance(entering, OrbitMode):
+                # Any mode with a refresh() should re-read disk on entry, so
+                # moves done in the OTHER mode (or outside the app) show up
+                # immediately. Previously only OrbitMode refreshed, which
+                # meant FILES kept stale state after an ORBIT move.
+                if hasattr(entering, "refresh"):
                     entering.refresh()
                 self._prev_mode_i = self.mode_i
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
             mode.draw(img, hands, pinch_pos)
 
+            if self.style:
+                draw_hand_bloom_pass(img, hands["Left"])
+                draw_hand_bloom_pass(img, hands["Right"])
             self._draw_hand(img, hands["Left"])
             self._draw_hand(img, hands["Right"])
 
@@ -1321,12 +2586,19 @@ class App:
             self.last_t = now
             self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt)
 
+            # Style overlay (vignette + scanline) goes on AFTER scene/hands but
+            # BEFORE the HUD so HUD chrome reads clearly.
+            if self.style:
+                apply_style_overlay(img, now)
+
             self._draw_hud(img)
+            self._draw_hand_debug(img, hands)
             if tab_bar is not None:
                 x1, y1, x2, y2, prog = tab_bar
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
+            flush_text(img)
             cv2.imshow("Air Control", img)
             k = cv2.waitKey(1) & 0xFF
             if k == 27:  # ESC
@@ -1346,6 +2618,16 @@ class App:
                     mode.reset_view()
                 else:
                     mode.refresh()
+            elif k in (ord('i'), ord('I')):
+                self.iron_man = not self.iron_man
+                if self.iron_man:
+                    self.privacy = False
+            elif k in (ord('p'), ord('P')):
+                self.privacy = not self.privacy
+                if self.privacy:
+                    self.iron_man = False
+            elif k in (ord('s'), ord('S')):
+                self.style = not self.style
         self.cap.release()
         cv2.destroyAllWindows()
 
@@ -1376,8 +2658,10 @@ if __name__ == "__main__":
                     help="Camera index (try 0, 1, 2 ... default 0)")
     ap.add_argument("--list-cams", action="store_true",
                     help="Probe camera indexes 0..5 and exit")
+    ap.add_argument("--fast", action="store_true",
+                    help="Lighter MediaPipe hand model (complexity=0) for higher FPS")
     args = ap.parse_args()
     if args.list_cams:
         list_cameras()
         sys.exit(0)
-    App(cam_index=args.cam).run()
+    App(cam_index=args.cam, fast=args.fast).run()

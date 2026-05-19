@@ -1,0 +1,110 @@
+:root {
+  --bg: #000;
+  --fg: #f0f0f0;
+  --dim: #6a6a6a;
+  --rule: rgba(255, 255, 255, 0.10);
+  --accent: #7cd6ff;
+  --pink:   #ff7cd6;
+  --gold:   #ffd07c;
+  --green:  #a0ff7c;
+  --red:    #ff7c8a;
+  --mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  color: var(--fg);
+  font-family: var(--mono);
+  font-feature-settings: "ss01", "ss02";
+}
+
+#cam {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);  /* selfie mirror */
+  opacity: 0.20;
+  filter: contrast(1.1) brightness(0.9);
+}
+
+#stage {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  display: block;
+}
+
+#hud-top {
+  position: fixed;
+  top: 24px; left: 28px; right: 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  z-index: 10;
+}
+
+#hud-top .title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+#hud-top .middle {
+  color: var(--dim);
+  display: flex; gap: 18px;
+}
+
+#hud-top .right {
+  display: flex; gap: 18px;
+  color: var(--dim);
+}
+
+#hud-top .right #status { color: var(--accent); }
+
+.kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 2px 6px;
+  margin-right: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  font-size: 10px;
+  color: var(--fg);
+  text-transform: uppercase;
+}
+
+#hud-bottom {
+  position: fixed;
+  bottom: 24px; left: 0; right: 0;
+  text-align: center;
+  pointer-events: none;
+  font-size: 11px;
+  letter-spacing: 0.10em;
+  color: var(--dim);
+  text-transform: lowercase;
+  z-index: 10;
+}
+#hud-bottom .sep { margin: 0 14px; color: var(--rule); }
+#hud-bottom .kbd { margin-left: 4px; margin-right: 4px; }
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.92);
+  color: var(--dim);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: lowercase;
+  pointer-events: none;
+  z-index: 100;
+  transition: opacity 0.5s;
+}
+#loading.hidden { opacity: 0; pointer-events: none; }

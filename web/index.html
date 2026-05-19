@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>air-control / web</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="stage"></canvas>
+
+  <header id="hud-top">
+    <div class="title">air-control / web</div>
+    <div class="right">
+      <span id="status">loading model</span>
+      <span id="fps">— fps</span>
+    </div>
+  </header>
+
+  <footer id="hud-bottom">
+    pinch to grab · drop on a target · palm to release
+    <span class="sep">·</span>
+    <span class="kbd">O</span> open workspace
+    <span class="kbd">I</span> iron
+    <span class="kbd">P</span> privacy
+    <span class="kbd">S</span> style
+    <span class="kbd">M</span> mesh
+    <span class="kbd">R</span> reset
+    <span class="kbd">TAB</span> next mode
+  </footer>
+
+  <div id="loading">loading mediapipe…</div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
