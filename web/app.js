@@ -1822,6 +1822,10 @@ const Orbit = {
   yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
   prevPalm: null, prevPalmHand: null, prevTwoDist: null,
   fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
+  // Idle attractor: if neither hand is visible for >3s, yaw drifts slowly.
+  _lastHandsT: performance.now(),
+  IDLE_AFTER_MS: 3000,
+  idleSpinRate: 0,                    // eased toward 0.0025 when idle
 
   grab: null,          // {file, fromCluster, x, y, z, byHand}
   lostFrames: 0,
@@ -1975,6 +1979,15 @@ const Orbit = {
     const prevP = { L: Pinch.on.L, R: Pinch.on.R };
     Pinch.update("L", hands.L); Pinch.update("R", hands.R);
     const isP = { L: Pinch.on.L, R: Pinch.on.R };
+
+    // Idle attractor: if no hand seen for >IDLE_AFTER_MS, yaw drifts slowly.
+    // Eased rate so it ramps in/out without a jolt at the transition.
+    const anyHand = !!(hands.L || hands.R);
+    if (anyHand) this._lastHandsT = performance.now();
+    const idle = (performance.now() - this._lastHandsT) > this.IDLE_AFTER_MS;
+    const target = idle ? 0.0025 : 0;
+    this.idleSpinRate += (target - this.idleSpinRate) * 0.05;
+    if (this.idleSpinRate > 1e-5) this.yaw += this.idleSpinRate;
 
     // ---------- DRILL MODE ----------
     if (this.drillIndex != null) {
@@ -2561,6 +2574,10 @@ const Topo = {
   yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
   prevPalm: null, prevPalmHand: null, prevTwoDist: null,
   fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
+  // Idle attractor (mirror of Orbit's; same threshold + rate).
+  _lastHandsT: performance.now(),
+  IDLE_AFTER_MS: 3000,
+  idleSpinRate: 0,
 
   nodes: [],
   grab: null,
@@ -2787,6 +2804,14 @@ const Topo = {
     // Update pinch state for both hands (other modes do it inline; here we
     // also need it for drag persistence).
     const pinch = { L: Pinch.update("L", hands.L), R: Pinch.update("R", hands.R) };
+
+    // Idle attractor mirror of Orbit's: yaw drifts when no hand for >3s.
+    const anyHand = !!(hands.L || hands.R);
+    if (anyHand) this._lastHandsT = performance.now();
+    const idle = (performance.now() - this._lastHandsT) > this.IDLE_AFTER_MS;
+    const target = idle ? 0.0025 : 0;
+    this.idleSpinRate += (target - this.idleSpinRate) * 0.05;
+    if (this.idleSpinRate > 1e-5) this.yaw += this.idleSpinRate;
 
     // -------------------- DRILL MODE --------------------
     if (this.drillIndex != null) {
