@@ -1842,9 +1842,38 @@ class FilesMode:
         self.success_flash = []    # (target_name, ts)
         self.error_flash = []      # (msg, ts)
         self.pending_trash = None  # (path, target_tuple, start_ts, confirm_hand)
+        # Sort mode cycled via X. Mutates the in-memory file lists in place
+        # so hit-tests + rendering stay in sync without a separate view.
+        self.sort_mode = "name"    # "name" | "size" | "mtime"
         self.refresh()
 
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
+
+    def _sort_files(self, files):
+        if self.sort_mode == "size":
+            files.sort(key=lambda p: (-self._safe_size(p), p.name))
+        elif self.sort_mode == "mtime":
+            files.sort(key=lambda p: (-self._safe_mtime(p), p.name))
+        else:
+            files.sort(key=lambda p: p.name)
+
+    @staticmethod
+    def _safe_size(p):
+        try: return p.stat().st_size
+        except OSError: return 0
+
+    @staticmethod
+    def _safe_mtime(p):
+        try: return p.stat().st_mtime
+        except OSError: return 0.0
+
+    def cycle_sort(self):
+        order = ["name", "size", "mtime"]
+        self.sort_mode = order[(order.index(self.sort_mode) + 1) % len(order)]
+        self._sort_files(self.source_files)
+        for k, files in self.target_files.items():
+            self._sort_files(files)
+        return self.sort_mode
 
     def refresh(self):
         self.source_files = sorted([p for p in FILES_SOURCE.iterdir() if p.is_file()])
@@ -1859,6 +1888,11 @@ class FilesMode:
                 files = sorted([p for p in d.iterdir() if p.is_file()]) if d.exists() else []
                 self.target_files[name] = files
                 self.target_counts[name] = len(files)
+        # Re-apply the user's chosen sort so refresh doesn't reset their order.
+        if self.sort_mode != "name":
+            self._sort_files(self.source_files)
+            for k, files in self.target_files.items():
+                self._sort_files(files)
 
     def _card_rects(self):
         x1, x2 = 30, 320
@@ -2142,6 +2176,12 @@ class FilesMode:
                          (self.SOURCE_RECT[2] - 2, self.SOURCE_RECT[3] - 2),
                          C["accent"], radius=14, thickness=3)
         text(img, "SOURCE", (32, 108), 0.6, C["fg"], 2)
+        # Sort mode badge on the right of the source header.
+        sort_label = f"sort {self.sort_mode}"
+        (sw, _), _ = cv2.getTextSize(sort_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+        text(img, sort_label,
+             (self.SOURCE_RECT[2] - 14 - sw, 108),
+             0.42, (124, 208, 255), 1)
         text(img, ("<-- drop to return" if src_hover else "drop here to return"),
              (32, self.SOURCE_RECT[3] - 14), 0.42, C["accent"] if src_hover else C["muted"])
         for p, (x1, y1, x2, y2) in self._card_rects():
@@ -4036,6 +4076,7 @@ class App:
             ("P", "privacy mosaic"),
             ("S", "style overlay"),
             ("R", "reset current mode"),
+            ("X", "cycle Files sort (name/size/mtime)"),
             ("?  H  /", "this overlay"),
             ("ESC", "quit"),
         ]),
@@ -4311,6 +4352,11 @@ class App:
             elif k in (ord('?'), ord('/'), ord('h'), ord('H')):
                 # '?' is Shift+/, '/' alone for keyboards that don't send '?'
                 self.help_visible = not self.help_visible
+            elif k in (ord('x'), ord('X')):
+                if isinstance(mode, FilesMode):
+                    new_mode = mode.cycle_sort()
+                    _set_undo_toast("sort: " + new_mode)
+                    SFX.click()
         self.cap.release()
         cv2.destroyAllWindows()
 
