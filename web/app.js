@@ -3378,6 +3378,49 @@ function drawScanline(t) {
 // Bottom strip showing each hand's detection + pinch state. Mirrors the
 // air_control.py debug panel so you can see at a glance whether MediaPipe
 // is picking up both hands and whether your pinch_ratio crossed 0.48.
+// Pinch confidence rings -- shrink as the pinch tightens, snap to a bright
+// dot once Pinch.on flips. Gives the user clear feedback that they are about
+// to pinch (no more "I thought I was pinching but the system didn't notice").
+function drawPinchRings(hands) {
+  for (const lab of ["L", "R"]) {
+    const lms = hands[lab];
+    if (!lms) continue;
+    const r = pinchRatio(lms);
+    // Only render when finger/thumb are within a meaningful approach band.
+    if (r > 0.95 && !Pinch.on[lab]) continue;
+    const p = pinchPoint(lms);
+    const closed = Pinch.on[lab];
+    // Map r=0.95 (far) -> radius 24, r=0.48 (ON) -> radius 8.
+    // Once closed, lock to inner radius for a clean steady mark.
+    const t = closed ? 1 : Math.max(0, Math.min(1, (0.95 - r) / (0.95 - 0.48)));
+    const radius = closed ? 8 : (24 - 16 * t);
+    // Stroke color: cool white when far, brightens to accent cyan as you
+    // tighten, flips to green once closed (matches the "PINCH" debug color).
+    const col = closed ? "rgba(160, 255, 124, 0.95)"
+                       : `rgba(${Math.round(220 - 70 * t)}, ${Math.round(230 - 16 * t)}, 255, ${(0.45 + 0.45 * t).toFixed(2)})`;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = closed ? 2.5 : (1 + 1.5 * t);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    if (closed) {
+      // Solid inner dot when fully closed.
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (t > 0.5) {
+      // Progress arc on the outer ring as we approach the threshold.
+      ctx.strokeStyle = "rgba(124, 214, 255, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, radius + 4, -Math.PI / 2,
+              -Math.PI / 2 + Math.PI * 2 * t);
+      ctx.stroke();
+    }
+  }
+}
+
 function drawHandDebug(hands) {
   const PW = 560, PH = 26;
   const px = W / 2 - PW / 2;
@@ -3552,6 +3595,7 @@ async function loop() {
   drawModeBadges();
   drawWorkspaceBanner();
   ActivityLog.render();
+  drawPinchRings(hands);
   drawHandDebug(hands);
   Toasts.render();
   drawTrashModal();
