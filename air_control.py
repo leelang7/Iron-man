@@ -1678,6 +1678,58 @@ def file_size_str(p):
         return "?"
 
 
+def _format_bytes(n):
+    """Return a compact byte string. Used for cluster subtitles so they read
+    "12.3 MB / 8 files" instead of just the file count."""
+    if n is None:
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+_CLUSTER_BYTES_CACHE = {}
+
+
+def cluster_total_bytes(files):
+    """Sum st_size across a list of Path objects, ignoring read errors.
+    Returns None if no files contributed. Cached by (path-tuple, name-tuple)
+    so we don't stat the whole list every frame -- only when files change."""
+    if not files:
+        return None
+    # Use the tuple of file names as a cheap signature. If a single file is
+    # renamed or added/removed, the cache invalidates correctly.
+    key = tuple(p.name for p in files)
+    cached = _CLUSTER_BYTES_CACHE.get(key)
+    if cached is not None:
+        return cached
+    total = 0
+    hits = 0
+    for p in files:
+        try:
+            total += p.stat().st_size
+            hits += 1
+        except OSError:
+            pass
+    result = total if hits > 0 else None
+    _CLUSTER_BYTES_CACHE[key] = result
+    if len(_CLUSTER_BYTES_CACHE) > 64:
+        # Cheap eviction: drop the oldest entry.
+        _CLUSTER_BYTES_CACHE.pop(next(iter(_CLUSTER_BYTES_CACHE)))
+    return result
+
+
+def cluster_count_subtitle(files):
+    """Subtitle string for a cluster: "12.3 MB · 8 files" when bytes are
+    available, otherwise just "8 files"."""
+    n = len(files or ())
+    base = f"{n} file" + ("" if n == 1 else "s")
+    tot = cluster_total_bytes(files)
+    return (f"{_format_bytes(tot)}  *  {base}") if tot is not None else base
+
+
 class FilesMode:
     """
     Real bi-directional file control.
@@ -1969,8 +2021,11 @@ class FilesMode:
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=14, thickness=3 if hover else 2)
             label_text = name.upper() + ("  (!)" if kind == "trash" else "")
             text(img, label_text, (x1 + 18, y1 + 34), 0.78, col, 2)
-            n = self.target_counts.get(name)
-            sub = "recycle bin" if kind == "trash" else f"{n} files  (move)"
+            n_files = self.target_files.get(name, [])
+            if kind == "trash":
+                sub = "recycle bin"
+            else:
+                sub = cluster_count_subtitle(n_files) + "  (move)"
             text(img, sub, (x1 + 18, y1 + 60), 0.5, C["muted"])
 
             # Chips inside the zone (for move targets)
@@ -3406,7 +3461,7 @@ class OrbitMode:
         # text
         text_center(img, n["name"].upper(), (sx, sy - int(body_h * 0.18)),
                     max(0.55, scale * 0.95), C["fg"], 2)
-        sub = "drop to delete" if is_trash else f"{len(n['files'])} files"
+        sub = "drop to delete" if is_trash else cluster_count_subtitle(n['files'])
         text_center(img, sub,
                     (sx, sy + int(body_h * 0.30)),
                     max(0.40, scale * 0.55), C["muted"])
@@ -3459,8 +3514,7 @@ class OrbitMode:
             if n.get("kind") != "trash":
                 sx, sy, _, _ = proj[self.hover_node]
                 sub = ("drop -> two-hand confirm" if n.get("kind") == "trash"
-                       else f"{len(n.get('files', []))} file"
-                            + ("" if len(n.get('files', [])) == 1 else "s"))
+                       else cluster_count_subtitle(n.get('files', [])))
                 draw_hover_tooltip(img, sx, sy, n["name"], sub, n["color"])
 
         # Legend (left)

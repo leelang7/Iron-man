@@ -805,7 +805,7 @@ function drawClusterTooltip(x, y, cluster, opts = {}) {
   const nameStr = cluster.name.toUpperCase();
   const subStr = (cluster.kind === "trash")
     ? "drop -> two-hand confirm"
-    : cluster.files.length + " file" + (cluster.files.length === 1 ? "" : "s");
+    : clusterCountSubtitle(cluster);
   const nameW = ctx.measureText(nameStr).width;
   const subW = ctx.measureText(subStr).width;
   const w = Math.max(nameW, subW) + 28;
@@ -1387,6 +1387,25 @@ function formatTimeAgo(t) {
   return Math.floor(sec / 86400) + "d";
 }
 
+function clusterTotalBytes(cluster) {
+  if (!cluster || !cluster.files) return null;
+  let total = 0;
+  let hits = 0;
+  for (const f of cluster.files) {
+    const m = _META.get(cluster.name + "/" + f);
+    if (m && typeof m.size === "number") { total += m.size; hits++; }
+  }
+  // If we don't have any meta yet (e.g. demo state without an open workspace)
+  // there's nothing useful to report; the renderer should fall back.
+  return hits > 0 ? total : null;
+}
+function clusterCountSubtitle(cluster) {
+  const n = cluster.files.length;
+  const base = n + " file" + (n === 1 ? "" : "s");
+  const tot = clusterTotalBytes(cluster);
+  return (tot != null) ? (formatSize(tot) + " · " + base) : base;
+}
+
 async function listDir(dir, clusterName = null) {
   const out = [];
   for await (const e of dir.values()) {
@@ -1849,7 +1868,7 @@ const Files = {
     ctx.fillText("source", r.x1 + 18, r.y1 + 26);
     ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
-    ctx.fillText(src.files.length + " files", r.x1 + 18, r.y1 + 42);
+    ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);
     if (returning) {
       ctx.fillStyle = "#7cd6ff";
       ctx.font = "10px 'JetBrains Mono', monospace";
@@ -1916,7 +1935,7 @@ const Files = {
       ctx.fillText(c.name + (c.kind === "trash" ? "   (!)" : ""), z.x1 + 18, z.y1 + 28);
       ctx.fillStyle = "#888";
       ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText(c.kind === "trash" ? "drop -> two-hand confirm" : c.files.length + " files",
+      ctx.fillText(c.kind === "trash" ? "drop -> two-hand confirm" : clusterCountSubtitle(c),
                    z.x1 + 18, z.y1 + 46);
 
       if (c.kind === "trash") {
@@ -2587,7 +2606,7 @@ const Orbit = {
       ctx.fillText(c.name, p.x, p.y - 4);
       ctx.fillStyle = "#888";
       ctx.font = Math.max(9, Math.floor(11 * p.s)) + "px 'JetBrains Mono', monospace";
-      const sub = c.kind === "trash" ? "drop to delete" : c.files.length + " files";
+      const sub = c.kind === "trash" ? "drop to delete" : clusterCountSubtitle(c);
       ctx.fillText(sub, p.x, p.y + Math.floor(bodyH * 0.32));
       ctx.textAlign = "left";
     }
@@ -3259,7 +3278,7 @@ const Topo = {
       ctx.fillText(c.name, c._x, c._y - 24);
       ctx.fillStyle = "#888";
       ctx.font = "10px 'JetBrains Mono', monospace";
-      const sub = c.kind === "trash" ? "drop to delete" : c.files.length + " files";
+      const sub = c.kind === "trash" ? "drop to delete" : clusterCountSubtitle(c);
       ctx.fillText(sub, c._x, c._y + 32);
     }
     ctx.textAlign = "left";
