@@ -394,6 +394,59 @@ const ActivityLog = {
   },
 };
 
+// Undo stack — last N reversible dispatches.
+const UndoStack = {
+  items: [],            // {from, to, files, kind}  from/to are CLUSTER refs (live)
+  push(from, to, files, kind = "move") {
+    this.items.push({ from, to, files: files.slice(), kind });
+    if (this.items.length > 10) this.items.shift();
+  },
+  pop() { return this.items.pop() || null; },
+  size() { return this.items.length; },
+};
+
+async function undoLast() {
+  const op = UndoStack.pop();
+  if (!op) {
+    Toasts.push("nothing to undo", "#888", 1200);
+    return;
+  }
+  if (op.kind === "trash") {
+    // Visual: put back into source cluster. Disk: move from trash subdir back.
+    for (const f of op.files) {
+      if (!op.from.files.includes(f)) op.from.files.push(f);
+    }
+    flashCluster(op.from);
+    Toasts.push("undo: restored " + op.files.length + " from trash",
+                op.from.color);
+    ActivityLog.push("trash", op.from.name, op.files, "move");
+    if (WS.handle) enqueueOp("undo-trash", async () => {
+      for (const f of op.files) {
+        try { await moveFileFS(WS.subs.trash, WS.subs[op.from.name], f); }
+        catch (e) { /* file may have been emptied; visual is authoritative */ }
+      }
+    });
+  } else {
+    // Reverse a move: dst -> src
+    for (const f of op.files) {
+      op.to.files = op.to.files.filter(x => x !== f);
+      if (!op.from.files.includes(f)) op.from.files.push(f);
+    }
+    flashCluster(op.from);
+    Toasts.push("undo: " + (op.files.length > 1 ? op.files.length + " files" : op.files[0]) +
+                "  ->  " + op.from.name, op.from.color);
+    ActivityLog.push(op.to.name, op.from.name, op.files, "move");
+    if (WS.handle) enqueueOp("undo-move", async () => {
+      for (const f of op.files) {
+        try { await realMove(op.to.name, op.from.name, f); } catch (e) {}
+      }
+    });
+  }
+  // Some modes need their derived node lists rebuilt after a cluster mutation.
+  if (Orbit.initialized) Orbit.rebuildNodes();
+  if (Topo.initialized)  Topo.rebuildNodes();
+}
+
 // Cluster flash registry — set when something just landed there.
 const ClusterFlash = new Map();   // cluster -> expire-at ms
 function flashCluster(c, ms = 700) { ClusterFlash.set(c, performance.now() + ms); }
@@ -722,6 +775,7 @@ function updateTrash(hands) {
     Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
                 dst.color);
     ActivityLog.push(fromCluster.name, dst.name, files, "trash");
+    UndoStack.push(fromCluster, dst, files, "trash");
     if (WS.handle) {
       enqueueOp("trash", async () => {
         for (const f of files) await realTrash(fromCluster.name, f);
@@ -884,6 +938,7 @@ const Files = {
             from.files = from.files.filter(f => f !== fname);
             dst.files.push(fname);
             ActivityLog.push(from.name, dst.name, [fname], "move");
+            UndoStack.push(from, dst, [fname], "move");
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
@@ -1395,6 +1450,7 @@ const Orbit = {
             flashCluster(dst);
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
             ActivityLog.push(from.name, dst.name, files, "move");
+            UndoStack.push(from, dst, files, "move");
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, dst.name, f);
             });
@@ -1473,6 +1529,7 @@ const Orbit = {
             flashCluster(dst);
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
             ActivityLog.push(from.name, dst.name, [fname], "move");
+            UndoStack.push(from, dst, [fname], "move");
             if (WS.handle)
               enqueueOp("move", () => realMove(from.name, dst.name, fname));
             else
@@ -2189,6 +2246,7 @@ const Topo = {
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) +
                         "  ->  " + best.name, best.color);
             ActivityLog.push(from.name, best.name, files, "move");
+            UndoStack.push(from, best, files, "move");
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, best.name, f);
             });
@@ -2704,6 +2762,7 @@ addEventListener("keydown", async (e) => {
     // Open a real workspace folder (Chrome/Edge File System Access).
     await pickWorkspace();
   }
+  else if (k === "z") { await undoLast(); }
   else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; }
   else if (k === "1") modeIdx = 0;
   else if (k === "2") modeIdx = 1;
