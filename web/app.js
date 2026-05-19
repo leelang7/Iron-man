@@ -1878,7 +1878,28 @@ const Orbit = {
     }
   },
 
-  resetView() { this.yaw = 0; this.pitch = 0; this.zoom = 1.0; },
+  // Ease-out cubic interpolation from the current yaw/pitch/zoom to the
+  // default view (0/0/1.0) over ~450ms. Captures starting values once and
+  // overrides yaw/pitch/zoom each frame until the animation completes.
+  resetView() {
+    this._resetAnim = {
+      start: performance.now(), dur: 450,
+      fromY: this.yaw, fromP: this.pitch, fromZ: this.zoom,
+    };
+  },
+  _tickResetAnim() {
+    if (!this._resetAnim) return;
+    const t = (performance.now() - this._resetAnim.start) / this._resetAnim.dur;
+    if (t >= 1) {
+      this.yaw = 0; this.pitch = 0; this.zoom = 1;
+      this._resetAnim = null;
+      return;
+    }
+    const k = 1 - Math.pow(1 - t, 3);
+    this.yaw   = this._resetAnim.fromY * (1 - k);
+    this.pitch = this._resetAnim.fromP * (1 - k);
+    this.zoom  = this._resetAnim.fromZ + (1 - this._resetAnim.fromZ) * k;
+  },
 
   project(p) {
     const [x, y, z] = p;
@@ -2256,6 +2277,7 @@ const Orbit = {
 
   // ---- render ----
   render() {
+    this._tickResetAnim();
     // Holographic grid floor first so folders / nodes sit on top of it.
     this._drawHoloFloor();
     // Faint cluster-to-cluster connection lines.
@@ -2558,7 +2580,28 @@ const Topo = {
     trash:   [  40,  180,  200],
   },
 
-  resetView() { this.yaw = 0; this.pitch = 0; this.zoom = 1.0; },
+  // Ease-out cubic interpolation from the current yaw/pitch/zoom to the
+  // default view (0/0/1.0) over ~450ms. Captures starting values once and
+  // overrides yaw/pitch/zoom each frame until the animation completes.
+  resetView() {
+    this._resetAnim = {
+      start: performance.now(), dur: 450,
+      fromY: this.yaw, fromP: this.pitch, fromZ: this.zoom,
+    };
+  },
+  _tickResetAnim() {
+    if (!this._resetAnim) return;
+    const t = (performance.now() - this._resetAnim.start) / this._resetAnim.dur;
+    if (t >= 1) {
+      this.yaw = 0; this.pitch = 0; this.zoom = 1;
+      this._resetAnim = null;
+      return;
+    }
+    const k = 1 - Math.pow(1 - t, 3);
+    this.yaw   = this._resetAnim.fromY * (1 - k);
+    this.pitch = this._resetAnim.fromP * (1 - k);
+    this.zoom  = this._resetAnim.fromZ + (1 - this._resetAnim.fromZ) * k;
+  },
 
   project(p) {
     const [x, y, z] = p;
@@ -2941,6 +2984,7 @@ const Topo = {
   },
 
   render() {
+    this._tickResetAnim();
     // Holographic grid floor first so nodes / clusters sit on top of it.
     drawHoloFloor((p) => this.project(p), { color: "rgba(160, 220, 255," });
     // Faint cluster-to-cluster connection lines (mid-layer).

@@ -2492,10 +2492,26 @@ class OrbitMode:
             self.drill_index = None
 
     def reset_view(self):
-        self.yaw = 0.0
-        self.pitch = 0.0
-        self.zoom = 1.0
+        # Ease yaw/pitch/zoom toward defaults over ~0.45s instead of snapping.
+        self._reset_anim = {
+            "start": time.time(), "dur": 0.45,
+            "from_y": self.yaw, "from_p": self.pitch, "from_z": self.zoom,
+        }
         self.idle_spin = False
+
+    def _tick_reset_anim(self):
+        ra = getattr(self, "_reset_anim", None)
+        if ra is None:
+            return
+        t = (time.time() - ra["start"]) / ra["dur"]
+        if t >= 1.0:
+            self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+            self._reset_anim = None
+            return
+        k = 1.0 - (1.0 - t) ** 3
+        self.yaw   = ra["from_y"] * (1 - k)
+        self.pitch = ra["from_p"] * (1 - k)
+        self.zoom  = ra["from_z"] + (1.0 - ra["from_z"]) * k
 
     def _draw_holo_floor(self, img):
         """Perspective-projected grid floor. Pure visual; sits underneath
@@ -3120,6 +3136,7 @@ class OrbitMode:
                     max(0.40, scale * 0.55), C["muted"])
 
     def draw(self, img, hands, pinch_pos):
+        self._tick_reset_anim()
         if not self.nodes:
             text(img, "(no folders to show)", (W // 2 - 120, H // 2), 0.6, C["muted"])
             return
