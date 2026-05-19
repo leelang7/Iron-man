@@ -250,6 +250,57 @@ const Toasts = {
 // Subtle dashed ring around a candidate drop target. Drawn on every valid
 // target while the user is carrying something — like background "drop here"
 // markers — without competing with the prominent aim beam to the NEAREST one.
+// Holographic perspective grid floor. Caller supplies a `project([x,y,z])`
+// function that returns {x, y, z, s} -- same signature both 3D modes use --
+// so this is shared between Orbit and Topo with no copy/paste.
+// y=+groundY = the floor plane (y-down convention). 8x8 cells, 600 units wide.
+function drawHoloFloor(project, opts = {}) {
+  const groundY = opts.groundY ?? 160;
+  const halfExtent = opts.halfExtent ?? 380;
+  const cells = opts.cells ?? 10;
+  const step = (halfExtent * 2) / cells;
+  const baseAlpha = opts.alpha ?? 0.32;
+  const color = opts.color ?? "rgba(124, 214, 255,";  // accent
+  // Animated breath -- subtle pulse so the grid feels alive without being noisy.
+  const breath = 0.85 + 0.15 * Math.sin(performance.now() / 1400);
+  ctx.save();
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= cells; i++) {
+    const v = -halfExtent + i * step;
+    // Edge fade: tracks closer to the centerline are brighter.
+    const center = Math.abs(v) / halfExtent;
+    const edgeFade = 1 - 0.7 * center * center;
+    // Line along Z (constant x = v)
+    const a = project([v, groundY, -halfExtent]);
+    const b = project([v, groundY,  halfExtent]);
+    if (a.z > -200 || b.z > -200) {
+      ctx.strokeStyle = color + (baseAlpha * edgeFade * breath).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    // Line along X (constant z = v)
+    const c = project([-halfExtent, groundY, v]);
+    const d = project([ halfExtent, groundY, v]);
+    if (c.z > -200 || d.z > -200) {
+      ctx.strokeStyle = color + (baseAlpha * edgeFade * breath).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+    }
+  }
+  // Center crosshair, slightly brighter, to anchor the eye.
+  ctx.strokeStyle = color + (0.55 * breath).toFixed(3) + ")";
+  ctx.lineWidth = 1.5;
+  const o = project([0, groundY, 0]);
+  ctx.beginPath();
+  ctx.arc(o.x, o.y, 6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 // Thin vertical scrollbar -- track + colored thumb. No-op when no overflow.
 function drawScrollbar(x, y, h, total, visible, top, color) {
   if (h <= 0 || total <= visible) return;
@@ -1490,6 +1541,12 @@ const Orbit = {
     return { x: W / 2 + x1 * s, y: H / 2 + y2 * s, z: z2, s };
   },
 
+  // Hologram-style grid floor: 8x8 cells centered on origin at y=+groundY.
+  // Pure visual; sits underneath the folders so they read as floating.
+  _drawHoloFloor() {
+    drawHoloFloor((p) => this.project(p));
+  },
+
   _folderRadius(s) { return Math.max(40, Math.floor(90 * s)); },
 
   _hitCluster(screen) {
@@ -1842,6 +1899,8 @@ const Orbit = {
 
   // ---- render ----
   render() {
+    // Holographic grid floor first so folders / nodes sit on top of it.
+    this._drawHoloFloor();
     // Sort clusters back-to-front
     const proj = CLUSTER_DEFS.map(c => ({ c, p: this.project(c.pos3) }));
     proj.sort((a, b) => b.p.z - a.p.z);
@@ -2512,6 +2571,8 @@ const Topo = {
   },
 
   render() {
+    // Holographic grid floor first so nodes / clusters sit on top of it.
+    drawHoloFloor((p) => this.project(p), { color: "rgba(160, 220, 255," });
     // Cluster spokes
     ctx.strokeStyle = "rgba(255,255,255,0.10)";
     ctx.lineWidth = 0.5;
