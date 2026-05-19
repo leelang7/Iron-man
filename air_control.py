@@ -961,6 +961,77 @@ def update_draw_flights(img, dt, particles):
 
 
 # ============================================================
+# Activity log — persistent top-right feed of last dispatches.
+# Mirrors the web ActivityLog (Iter 14). Survives ~30s, fades with age.
+# ============================================================
+_ACTIVITY = []
+_ACTIVITY_TTL = 30.0   # seconds visible
+_ACTIVITY_CAP = 6
+
+
+def push_activity(from_name, to_name, files, kind="move"):
+    """files: iterable of file names (or one). kind: 'move' | 'trash'."""
+    flist = list(files) if not isinstance(files, str) else [files]
+    if not flist:
+        return
+    _ACTIVITY.insert(0, {
+        "from": str(from_name),
+        "to": str(to_name),
+        "files": [str(f) for f in flist],
+        "kind": kind,
+        "ts": time.time(),
+    })
+    del _ACTIVITY[_ACTIVITY_CAP:]
+
+
+def render_activity(img):
+    if not _ACTIVITY:
+        return
+    now = time.time()
+    # Drop stale entries up front so the panel doesn't waste rows.
+    live = [a for a in _ACTIVITY if (now - a["ts"]) < _ACTIVITY_TTL]
+    if not live:
+        return
+    width = 280
+    row_h = 22
+    gap = 4
+    x2 = W - 24
+    y0 = 78
+    for i, a in enumerate(live):
+        age = (now - a["ts"]) / _ACTIVITY_TTL
+        alpha = max(0.18, 1.0 - age * age)
+        y = y0 + i * (row_h + gap)
+        is_trash = (a["kind"] == "trash")
+        # Background pill
+        bg = (16, 12, 40) if is_trash else (18, 12, 8)
+        overlay = img.copy()
+        rounded_rect(overlay, (x2 - width, y), (x2, y + row_h),
+                     bg, radius=5, thickness=-1)
+        cv2.addWeighted(overlay, 0.78 * alpha, img, 1 - 0.78 * alpha, 0, img)
+        # Thin rim — red for trash, faint white for moves
+        rim = (138, 124, 255) if is_trash else (90, 90, 90)
+        rim = tuple(int(c * alpha) for c in rim)
+        cv2.rectangle(img, (x2 - width, y), (x2, y + row_h), rim, 1)
+        # Left: file label (truncated)
+        flabel = (f"{len(a['files'])} files" if len(a['files']) > 1
+                  else a['files'][0])
+        if len(flabel) > 22:
+            flabel = flabel[:19] + "..."
+        fg = (170, 150, 255) if is_trash else (220, 220, 220)
+        fg = tuple(int(c * alpha) for c in fg)
+        text(img, flabel, (x2 - width + 10, y + 16), 0.40, fg, 1, shadow=False)
+        # Right: "-> dst   12s"
+        arrow = "-> trash" if is_trash else f"-> {a['to']}"
+        age_s = f"{int(now - a['ts'])}s"
+        right_label = f"{arrow}   {age_s}"
+        # Manually right-align by measuring with cv2 (no PIL needed here).
+        sz, _ = cv2.getTextSize(right_label, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
+        rx = x2 - 10 - sz[0]
+        text(img, right_label, (rx, y + 16), 0.38,
+             tuple(int(c * alpha) for c in (150, 150, 150)), 1, shadow=False)
+
+
+# ============================================================
 # Files mode
 # ============================================================
 EXT_COLORS = {
@@ -1097,6 +1168,7 @@ class FilesMode:
             self.parts.burst((cx, cy), col, n=40, speed=7, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((dst_name, time.time()))
+            push_activity(src.parent.name, dst_name, [src.name], "move")
             self.refresh()
         except OSError as e:
             self.error_flash.append((f"move failed: {e}", time.time()))
@@ -1109,6 +1181,7 @@ class FilesMode:
             self.parts.burst((cx, cy), col, n=60, speed=9, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((name, time.time()))
+            push_activity(src.parent.name, "trash", [src.name], "trash")
             self.refresh()
         except Exception as e:
             self.error_flash.append((f"trash failed: {e}", time.time()))
@@ -2065,6 +2138,9 @@ class OrbitMode:
                 label = (srcs[0].name if len(srcs) == 1 else f"{moved} files")
                 push_flight(drop_pos, (cx, cy), col, label)
             self.success_flash.append((f"moved {moved} -> {dst_folder}", time.time()))
+            from_name = srcs[0].parent.name if srcs else "?"
+            push_activity(from_name, dst_folder,
+                          [s.name for s in srcs[:moved]], "move")
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2086,6 +2162,9 @@ class OrbitMode:
                 label = (srcs[0].name if len(srcs) == 1 else f"{trashed} files")
                 push_flight((W // 2, H // 2), (cx, cy), (90, 90, 240), label)
             self.success_flash.append((f"trashed {trashed} files", time.time()))
+            from_name = srcs[0].parent.name if srcs else "?"
+            push_activity(from_name, "trash",
+                          [s.name for s in srcs[:trashed]], "trash")
         self.refresh()
 
     def _update_drill(self, hands, pinch):
@@ -2767,6 +2846,7 @@ class App:
                 apply_style_overlay(img, now)
 
             self._draw_hud(img)
+            render_activity(img)
             self._draw_hand_debug(img, hands)
             if tab_bar is not None:
                 x1, y1, x2, y2, prog = tab_bar
