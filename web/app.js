@@ -1808,6 +1808,7 @@ const Files = {
     if (hands.L) ptrs.push(lmToScreen(hands.L, 8));
     if (hands.R) ptrs.push(lmToScreen(hands.R, 8));
     if (typeof Mouse !== "undefined" && Mouse.pos) ptrs.push(Mouse.pos);
+    this._lastPointers = ptrs;
     if (ptrs.length) {
       const sr = this.sourceRect();
       const src = CLUSTER_DEFS.find(c => c.name === "source");
@@ -2074,6 +2075,35 @@ const Files = {
         ctx.moveTo(cx - inset, cy - inset); ctx.lineTo(cx + inset, cy + inset);
         ctx.moveTo(cx + inset, cy - inset); ctx.lineTo(cx - inset, cy + inset);
         ctx.stroke();
+        // Recovery hint: if the user is pointing at trash (no carry) AND
+        // the top of the undo stack is a trash op, surface "Z to restore".
+        if (!this.grab && this._lastPointers && this._lastPointers.length
+            && UndoStack.items.length) {
+          const top = UndoStack.items[UndoStack.items.length - 1];
+          if (top && top.kind === "trash") {
+            const inHover = this._lastPointers.some(
+              p => p.x >= z.x1 && p.x <= z.x2 && p.y >= z.y1 && p.y <= z.y2);
+            if (inHover) {
+              const label = (top.files.length === 1
+                ? top.files[0].slice(0, 22)
+                : top.files.length + " files");
+              const hint = "Z to restore " + label;
+              ctx.font = "10px 'JetBrains Mono', monospace";
+              const tw = ctx.measureText(hint).width;
+              ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+              fillRound((z.x1 + z.x2) / 2 - tw / 2 - 8,
+                        z.y2 - 32, tw + 16, 22, 5);
+              ctx.strokeStyle = "#ffd07c";
+              ctx.lineWidth = 1;
+              strokeRound((z.x1 + z.x2) / 2 - tw / 2 - 8 + 0.5,
+                          z.y2 - 32 + 0.5, tw + 16 - 1, 22 - 1, 5);
+              ctx.fillStyle = "#ffd07c";
+              ctx.textAlign = "center";
+              ctx.fillText(hint, (z.x1 + z.x2) / 2, z.y2 - 17);
+              ctx.textAlign = "left";
+            }
+          }
+        }
       } else {
         // Chips (file rows inside the zone) — scrollable window
         const padTop2 = 64;
