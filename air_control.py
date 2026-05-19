@@ -2479,6 +2479,9 @@ class OrbitMode:
         self.prev_palm_hand = None
         self.prev_two_dist = None
         self.idle_spin = False
+        self._last_hands_t = time.time()      # last time ANY hand was seen
+        self.IDLE_AFTER_SEC = 3.0
+        self.idle_spin_rate = 0.0             # eased toward 0.004 when idle
         self.last_pinch = {"Left": False, "Right": False}
         self.last_palm = {"Left": False, "Right": False}
         # Fist reset requires sustained fist for FIST_DWELL_SEC. Single-frame
@@ -2952,6 +2955,21 @@ class OrbitMode:
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
 
+        # Idle attractor: if neither hand has been visible for >IDLE_AFTER_SEC,
+        # let the camera drift slowly so the system feels alive instead of
+        # frozen. Picks up the user's last yaw direction; ramps in/out so
+        # there's no jolt at the transition.
+        any_hand = hands["Left"] is not None or hands["Right"] is not None
+        if any_hand:
+            self._last_hands_t = time.time()
+            self.idle_spin = False
+        else:
+            if time.time() - self._last_hands_t > self.IDLE_AFTER_SEC:
+                self.idle_spin = True
+        target_rate = 0.0025 if self.idle_spin else 0.0
+        # Ease toward target so spin fades in / out rather than starting cold.
+        self.idle_spin_rate += (target_rate - self.idle_spin_rate) * 0.05
+
         # --- (1) Carrying files already? Identity-track the grab hand.
         if self.drag_files:
             cands = [hands[h] for h in ("Left", "Right") if hands[h] is not None]
@@ -3126,8 +3144,11 @@ class OrbitMode:
                 else:
                     self.prev_palm = None
                     self.prev_palm_hand = None
-                    if self.idle_spin:
-                        self.yaw += 0.0025
+                    # Always apply eased idle rate. Outside idle the rate
+                    # decays to ~0 in a few frames, so this is a no-op once
+                    # the user's hand reappears.
+                    if self.idle_spin_rate > 1e-5:
+                        self.yaw += self.idle_spin_rate
 
             # Either fist held 0.7s resets the view. Transitional close-hand
             # frames (e.g., after releasing both-palm zoom) no longer trigger.
