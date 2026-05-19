@@ -352,6 +352,60 @@ function drawScrollbar(x, y, h, total, visible, top, color) {
   ctx.globalAlpha = 1;
 }
 
+// Mode transition wipe: a brief diagonal sweep across the canvas whenever
+// modeIdx changes. Pure ambient polish so the mode change feels like a
+// system transition rather than a content swap.
+const ModeWipe = {
+  startT: 0,
+  durMs: 360,
+  active: false,
+  fire() {
+    this.startT = performance.now();
+    this.active = true;
+  },
+  render() {
+    if (!this.active) return;
+    const t = (performance.now() - this.startT) / this.durMs;
+    if (t >= 1) { this.active = false; return; }
+    // Diagonal wipe band: a moving strip running NW->SE.
+    // We use a screen-aligned thick line band whose center traces from
+    // (-W/2 - bandW, H/2) toward (W + bandW, H/2) over the duration, then
+    // rotate the canvas by -28deg around the screen center.
+    const bandW = 220;
+    const reach = W + bandW * 2;
+    const cx = -bandW + reach * t;
+    const cy = H / 2;
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(-0.49);              // ~ -28 degrees
+    ctx.translate(-W / 2, -H / 2);
+    // Three vertical strips: leading bright line, body, trailing fade
+    const x0 = cx - bandW / 2;
+    // Body: gradient left-to-right, transparent -> accent (alpha ~0.18) -> transparent
+    const grad = ctx.createLinearGradient(x0, 0, x0 + bandW, 0);
+    grad.addColorStop(0,    "rgba(124, 214, 255, 0)");
+    grad.addColorStop(0.5,  "rgba(124, 214, 255, 0.18)");
+    grad.addColorStop(1,    "rgba(124, 214, 255, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(x0, -H, bandW, H * 3);
+    // Leading edge: a brighter thin line at cx+bandW/2
+    const leadX = cx + bandW / 2 - 2;
+    const leadG = ctx.createLinearGradient(leadX, 0, leadX + 4, 0);
+    leadG.addColorStop(0, "rgba(124, 214, 255, 0)");
+    leadG.addColorStop(1, "rgba(124, 214, 255, 0.85)");
+    ctx.fillStyle = leadG;
+    ctx.fillRect(leadX, -H, 4, H * 3);
+    // Trailing rim: thin softer cyan line
+    const tailX = cx - bandW / 2;
+    const tailG = ctx.createLinearGradient(tailX, 0, tailX + 2, 0);
+    tailG.addColorStop(0, "rgba(124, 214, 255, 0.4)");
+    tailG.addColorStop(1, "rgba(124, 214, 255, 0)");
+    ctx.fillStyle = tailG;
+    ctx.fillRect(tailX, -H, 2, H * 3);
+    ctx.restore();
+  },
+};
+
 // Tactical HUD frame: four L-shaped corner brackets at the inner scene
 // corners + a slow vertical scan line. Pure ambient polish so the canvas
 // reads like a targeting / situational-awareness display.
@@ -1061,7 +1115,7 @@ function updateTabs(hands) {
   tabDwellProg = prog;
   tabDwellTarget = target;
   if (fired && target != null) {
-    if (modeIdx !== target) SFX.modeSwitch();
+    if (modeIdx !== target) { SFX.modeSwitch(); ModeWipe.fire(); }
     modeIdx = target;
   }
 }
@@ -3560,11 +3614,11 @@ addEventListener("keydown", async (e) => {
     await pickWorkspace();
   }
   else if (k === "z") { await undoLast(); }
-  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; SFX.modeSwitch(); }
-  else if (k === "1") { if (modeIdx !== 0) SFX.modeSwitch(); modeIdx = 0; }
-  else if (k === "2") { if (modeIdx !== 1) SFX.modeSwitch(); modeIdx = 1; }
-  else if (k === "3") { if (modeIdx !== 2) SFX.modeSwitch(); modeIdx = 2; }
-  else if (k === "4") { if (modeIdx !== 3) SFX.modeSwitch(); modeIdx = 3; }
+  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; SFX.modeSwitch(); ModeWipe.fire(); }
+  else if (k === "1") { if (modeIdx !== 0) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 0; }
+  else if (k === "2") { if (modeIdx !== 1) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 1; }
+  else if (k === "3") { if (modeIdx !== 2) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 2; }
+  else if (k === "4") { if (modeIdx !== 3) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 3; }
   else if (k === "/") {
     SFX.muted = !SFX.muted;
     Toasts.push(SFX.muted ? "sound: off" : "sound: on", "#7cd6ff", 900);
@@ -3961,6 +4015,7 @@ async function loop() {
   drawHandDebug(hands);
   Toasts.render();
   drawTrashModal();
+  ModeWipe.render();
   Help.render();
 
   requestAnimationFrame(loop);

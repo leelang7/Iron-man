@@ -1112,6 +1112,50 @@ _PULSE_CAP = 24
 _STATS = {"moves": 0, "trash": 0, "undos": 0, "start_t": time.time()}
 
 
+# Mode-transition wipe: a brief diagonal sweep across the canvas whenever
+# the active mode index changes. Pure ambient polish so the mode change
+# feels like a system transition. Mirrors web Iter 37.
+_MODE_WIPE = {"start_t": 0.0, "dur": 0.36, "active": False}
+
+
+def fire_mode_wipe():
+    _MODE_WIPE["start_t"] = time.time()
+    _MODE_WIPE["active"] = True
+
+
+def render_mode_wipe(img):
+    if not _MODE_WIPE["active"]:
+        return
+    t = (time.time() - _MODE_WIPE["start_t"]) / _MODE_WIPE["dur"]
+    if t >= 1.0:
+        _MODE_WIPE["active"] = False
+        return
+    band_w = 220
+    reach = W + band_w * 2
+    cx = -band_w + reach * t
+    # Build the band as a per-row gradient strip rotated and stamped.
+    # Cheaper approach: construct a horizontal-aligned band onto a black
+    # overlay, then rotate the overlay once with cv2.warpAffine.
+    overlay = np.zeros_like(img)
+    x0 = int(cx - band_w / 2)
+    # Body gradient
+    for i in range(band_w):
+        f = i / band_w
+        a = max(0.0, 1.0 - abs(f - 0.5) * 2)        # peaks at center
+        col = (255, 214, 124)  # accent in BGR
+        overlay[:, max(0, min(W - 1, x0 + i))] = tuple(int(c * 0.18 * a) for c in col)
+    # Leading bright edge: a thin column at x0+band_w-2
+    lx = max(0, min(W - 1, x0 + band_w - 2))
+    overlay[:, lx:lx + 2] = (255, 214, 124)
+    # Rotate around the screen center by -28 degrees and blend additively.
+    M = cv2.getRotationMatrix2D((W // 2, H // 2), 28, 1.0)
+    rotated = cv2.warpAffine(overlay, M, (W, H),
+                              flags=cv2.INTER_LINEAR,
+                              borderMode=cv2.BORDER_CONSTANT,
+                              borderValue=0)
+    cv2.add(img, rotated, dst=img)
+
+
 def stats_bump(kind, n=1):
     if kind in ("move", "trash", "undos"):
         # Normalise common typo so callers can use either form.
@@ -3328,6 +3372,8 @@ class App:
                     target = ("tab", i); break
         prog, fired = self.tab_dwell.update(active, target)
         if fired and target and target[0] == "tab":
+            if self.mode_i != target[1]:
+                fire_mode_wipe()
             self.mode_i = target[1]
         if target and target[0] == "tab" and prog > 0:
             _, (x1, y1, x2, y2) = self._tab_rects()[target[1]]
@@ -3595,6 +3641,7 @@ class App:
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
+            render_mode_wipe(img)
             self._draw_help(img)
             flush_text(img)
             cv2.imshow("Air Control", img)
@@ -3603,9 +3650,12 @@ class App:
                 break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
                 self.mode_i = (self.mode_i + 1) % len(self.modes)
+                fire_mode_wipe()
             elif ord('1') <= k <= ord('9'):
                 idx = k - ord('1')
                 if idx < len(self.modes):
+                    if self.mode_i != idx:
+                        fire_mode_wipe()
                     self.mode_i = idx
             elif k in (ord('r'), ord('R')):
                 if isinstance(mode, GraphMode):
