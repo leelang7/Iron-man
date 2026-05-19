@@ -301,6 +301,42 @@ function drawHoloFloor(project, opts = {}) {
   ctx.restore();
 }
 
+// Fanned-out stack of cards trailing the cursor when carrying multiple files.
+// Sells the "I'm holding a stack of papers" gesture in a way the single-pill
+// bubble does not.
+function drawCarryStack(x, y, count, color, opts = {}) {
+  if (count <= 1) return;
+  const cw = opts.w ?? 86;
+  const ch = opts.h ?? 22;
+  const offsetY = opts.offsetY ?? 22;
+  const offsetX = opts.offsetX ?? 0;
+  // Show up to 5 background cards regardless of count.
+  const layers = Math.min(5, count - 1);
+  ctx.save();
+  for (let i = layers; i >= 1; i--) {
+    // Each card sits behind the cursor + slightly offset, rotated a few deg.
+    const a = (i / layers) * 0.45;            // depth alpha
+    const dy = offsetY + i * 6;                // stack rises behind cursor
+    const dx = offsetX + (i % 2 === 0 ? -i * 2 : i * 2);
+    const rot = (i % 2 === 0 ? -1 : 1) * (i * 0.04);   // radians
+    ctx.save();
+    ctx.translate(x + dx, y + dy);
+    ctx.rotate(rot);
+    ctx.globalAlpha = a * 0.9;
+    ctx.fillStyle = "rgba(0,0,0,0.85)";
+    fillRound(-cw / 2, -ch / 2, cw, ch, 4);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    strokeRound(-cw / 2 + 0.5, -ch / 2 + 0.5, cw - 1, ch - 1, 4);
+    // Thin colored stripe down the left edge — file-color hint per layer
+    ctx.fillStyle = color;
+    ctx.globalAlpha = a;
+    ctx.fillRect(-cw / 2 + 2, -ch / 2 + 3, 3, ch - 6);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 // Thin vertical scrollbar -- track + colored thumb. No-op when no overflow.
 function drawScrollbar(x, y, h, total, visible, top, color) {
   if (h <= 0 || total <= visible) return;
@@ -2063,9 +2099,12 @@ const Orbit = {
       }
     }
 
-    // Carried-files drag bubble
+    // Carried-files drag bubble (with stack visual underneath for multi-file)
     if (this.grab && this.grab.files) {
       const x = this.grab.x, y = this.grab.y;
+      drawCarryStack(x, y, this.grab.files.length,
+                     this.grab.fromCluster.color,
+                     { w: 180, h: 36, offsetY: 24 });
       ctx.fillStyle = "rgba(0,0,0,0.85)";
       ctx.fillRect(x - 90, y - 18, 180, 36);
       ctx.strokeStyle = "#7cd6ff";
@@ -2641,8 +2680,13 @@ const Topo = {
       }
     }
 
-    // Carried multi indicator
+    // Carried multi indicator: fanned-out card stack trailing the dragged node
     if (this.grab && this.grab.files && this.grab.files.length > 1) {
+      const c = this.grab.fromCluster || this.grab.node.cluster;
+      const col = (c && c.color) || "#7cd6ff";
+      drawCarryStack(this.grab.node.x, this.grab.node.y,
+                     this.grab.files.length, col,
+                     { w: 70, h: 18, offsetY: 16 });
       ctx.fillStyle = "#fff";
       ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.fillText(`+ ${this.grab.files.length - 1} more`,
