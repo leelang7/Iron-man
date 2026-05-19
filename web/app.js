@@ -503,6 +503,37 @@ async function refreshClustersFromDisk() {
   if (Topo.initialized)  Topo.rebuildNodes();
 }
 
+// Poll the workspace for external changes (e.g. user dropped a file into the
+// source folder via Explorer). Skip while a grab is active or trash modal is
+// open so the visual model isn't yanked under the user. ~3s cadence is the
+// sweet spot: feels live, costs almost nothing.
+let _autoRefreshBusy = false;
+async function autoRefreshTick() {
+  if (!WS.handle || _autoRefreshBusy || pendingTrash.active) return;
+  if (Files.grab || Orbit.grab || Topo.grab) return;
+  _autoRefreshBusy = true;
+  try {
+    const before = CLUSTER_DEFS.map(c => c.files.length);
+    await refreshClustersFromDisk();
+    const after = CLUSTER_DEFS.map(c => c.files.length);
+    for (let i = 0; i < before.length; i++) {
+      if (after[i] !== before[i]) {
+        const c = CLUSTER_DEFS[i];
+        const delta = after[i] - before[i];
+        if (delta > 0) {
+          Toasts.push("+" + delta + " new in " + c.name, c.color, 1500);
+          flashCluster(c, 900);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[auto-refresh]", err);
+  } finally {
+    _autoRefreshBusy = false;
+  }
+}
+setInterval(autoRefreshTick, 3000);
+
 async function moveFileFS(srcDir, dstDir, fileName) {
   // No widely-shipped move(); copy bytes then remove the source entry.
   const src = await srcDir.getFileHandle(fileName);
@@ -989,10 +1020,17 @@ const Orbit = {
   },
 
   rebuildNodes() {
+    // Diff-aware: keep existing nodes for files still in the same cluster so
+    // disk auto-refresh doesn't jolt unrelated nodes off their current spot.
+    const keep = new Map();
+    for (const n of this.nodes) keep.set(n.cluster.name + "\0" + n.label, n);
     this.nodes = [];
     for (const c of CLUSTER_DEFS) {
       if (c.kind === "trash") continue;
       for (const f of c.files) {
+        const key = c.name + "\0" + f;
+        const old = keep.get(key);
+        if (old && old.cluster === c) { this.nodes.push(old); continue; }
         const a = Math.random() * Math.PI * 2;
         const b = Math.acos(2 * Math.random() - 1);
         const r = 60 + Math.random() * 25;
@@ -1645,10 +1683,15 @@ const Topo = {
   },
 
   rebuildNodes() {
+    const keep = new Map();
+    for (const n of this.nodes) keep.set(n.cluster.name + "\0" + n.label, n);
     this.nodes = [];
     for (const c of CLUSTER_DEFS) {
       if (c.kind === "trash") continue;
       for (const f of c.files) {
+        const key = c.name + "\0" + f;
+        const old = keep.get(key);
+        if (old && old.cluster === c) { this.nodes.push(old); continue; }
         const a = Math.random() * Math.PI * 2;
         const b = Math.acos(2 * Math.random() - 1);
         const r = 60 + Math.random() * 35;
