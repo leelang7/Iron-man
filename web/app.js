@@ -1528,6 +1528,42 @@ async function pickWorkspace() {
 // the user previously granted persistent permission AND the OS still trusts
 // us. queryPermission returns "granted" / "prompt" / "denied"; we only
 // auto-restore on "granted". Otherwise the user re-picks via O.
+// The exact demo file lists that ship with the page, used to repopulate
+// CLUSTER_DEFS when the user ejects a workspace. Frozen at load so a
+// previous workspace's files don't bleed into the demo state.
+const _DEMO_FILES = {
+  source:  ["code.py", "design.pdf", "notes.md", "photo.jpg", "report.txt"],
+  archive: [],
+  keep:    [],
+  trash:   [],
+};
+
+async function ejectWorkspace() {
+  if (!WS.handle) {
+    Toasts.push("no workspace to eject", "#888", 1200);
+    SFX.click();
+    return;
+  }
+  const name = WS.handle.name || "/";
+  WS.handle = null;
+  WS.subs = { source: null, archive: null, keep: null, trash: null };
+  // Restore the original demo file lists so the user sees the starting state
+  // rather than the orphaned post-eject snapshot of the real workspace.
+  for (const c of CLUSTER_DEFS) {
+    c.files = (_DEMO_FILES[c.name] || []).slice();
+  }
+  // Clear caches that referenced the disposed handle's files.
+  _META.clear();
+  Files.applySort();
+  if (Orbit.initialized) Orbit.rebuildNodes();
+  if (Topo.initialized)  Topo.rebuildNodes();
+  // Forget the persisted handle so a reload starts in demo too.
+  await IDB.set("ws_handle", null);
+  statusEl.textContent = "ws: (demo)";
+  Toasts.push("ejected: " + name, "#ffd07c", 1500);
+  SFX.click();
+}
+
 async function tryRestoreWorkspace() {
   try {
     const handle = await IDB.get("ws_handle");
@@ -4271,6 +4307,7 @@ const Help = {
       title: "KEYS",
       items: [
         ["O", "open a real workspace folder (Chrome / Edge)"],
+        ["Shift+O", "eject current workspace, back to demo mode"],
         ["Z", "undo last move (also restores from trash)"],
         ["Shift+Z", "undo every op on the stack"],
         ["I", "iron-man helmet overlay"],
@@ -4378,7 +4415,9 @@ addEventListener("keydown", async (e) => {
   }
   else if (k === "o") {
     // Open a real workspace folder (Chrome/Edge File System Access).
-    await pickWorkspace();
+    // Shift+O ejects the current workspace and returns to demo mode.
+    if (e.shiftKey) await ejectWorkspace();
+    else            await pickWorkspace();
   }
   else if (k === "z") {
     if (e.shiftKey) {
