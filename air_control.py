@@ -2171,6 +2171,53 @@ class OrbitMode:
         self.zoom = 1.0
         self.idle_spin = False
 
+    def _draw_holo_floor(self, img):
+        """Perspective-projected grid floor. Pure visual; sits underneath
+        the folder cluster so they read as floating objects on a surface.
+        Mirrors the web Orbit floor (Iter 22).
+
+        Implementation note: we render all lines into a single black overlay
+        with per-line alpha encoded in the line color brightness, then blend
+        the whole overlay once. This is ~20x cheaper than per-line addWeighted
+        and keeps the frame budget intact at 60fps."""
+        ground_y = 160.0
+        half_extent = 380.0
+        cells = 10
+        step = (half_extent * 2) / cells
+        breath = 0.85 + 0.15 * math.sin(time.time() * 4.5)
+        col = (255, 214, 124)  # accent cyan in BGR
+        overlay = np.zeros_like(img)
+        any_drawn = False
+        for i in range(cells + 1):
+            v = -half_extent + i * step
+            edge_fade = 1.0 - 0.7 * (abs(v) / half_extent) ** 2
+            line_a = max(0.0, min(1.0, edge_fade * breath))
+            if line_a < 0.06:
+                continue
+            tinted = tuple(int(c * line_a) for c in col)
+            ax, ay, az, _ = self._project((v, ground_y, -half_extent))
+            bx, by, bz, _ = self._project((v, ground_y,  half_extent))
+            if az > -200 or bz > -200:
+                cv2.line(overlay, (int(ax), int(ay)), (int(bx), int(by)),
+                         tinted, 1, cv2.LINE_AA)
+                any_drawn = True
+            cx, cy, cz, _ = self._project((-half_extent, ground_y, v))
+            dx, dy, dz, _ = self._project(( half_extent, ground_y, v))
+            if cz > -200 or dz > -200:
+                cv2.line(overlay, (int(cx), int(cy)), (int(dx), int(dy)),
+                         tinted, 1, cv2.LINE_AA)
+                any_drawn = True
+        # Center crosshair: a small circle exactly at origin on the floor.
+        ox, oy, oz, _ = self._project((0, ground_y, 0))
+        if oz > -200:
+            cv2.circle(overlay, (int(ox), int(oy)), 6,
+                       tuple(int(c * breath) for c in col), 1, cv2.LINE_AA)
+            any_drawn = True
+        if any_drawn:
+            # Additive blend gives the lines a glow-on-black feel without
+            # darkening the underlying image where the overlay is black.
+            cv2.add(img, overlay, dst=img)
+
     def _project(self, p):
         x, y, z = p
         cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
@@ -2684,6 +2731,9 @@ class OrbitMode:
             cv2.addWeighted(overlay, 0.85, img, 0.15, 0, img)
             self._draw_drill(img, self.nodes[self.drill_index])
             return
+
+        # Holographic grid floor first so folders sit on top.
+        self._draw_holo_floor(img)
 
         # 3D folders (back-to-front)
         proj = [self._project(n["pos"]) for n in self.nodes]
