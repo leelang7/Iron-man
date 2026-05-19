@@ -2427,6 +2427,110 @@ async function startCam() {
   await video.play();
 }
 
+// ============================================================ mouse fallback
+// Lets the demo work without a webcam: left-click = pinch, drag = drag,
+// release = drop. Right-click drag rotates ORBIT/TOPO camera. Wheel zooms.
+// Clicks on the top tab strip switch modes. The synth hand fills hands.R so
+// every mode's existing pinch-drag logic just works.
+const Mouse = {
+  pos: null,
+  down: false,            // left button currently held
+  lastDownT: 0,           // performance.now() of last LMB-up, for a 1-frame "released" synth hand
+  rmb: false,
+  rmbStart: null,         // {x, y}
+  rmbStartYP: null,       // {yaw, pitch}
+};
+function _currentCameraMode() {
+  return MODES[modeIdx] === "ORBIT" ? Orbit
+       : MODES[modeIdx] === "TOPO"  ? Topo
+       : null;
+}
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("mousedown", (e) => {
+  const pos = { x: e.clientX, y: e.clientY };
+  Mouse.pos = pos;
+  if (e.button === 0) {
+    // Tab strip hit-test first (a click swaps mode, doesn't pinch)
+    for (let i = 0; i < MODES.length; i++) {
+      const r = tabRects()[i];
+      if (pos.x >= r.x1 && pos.x <= r.x2 && pos.y >= r.y1 && pos.y <= r.y2) {
+        modeIdx = i;
+        return;
+      }
+    }
+    Mouse.down = true;
+  } else if (e.button === 2) {
+    const m = _currentCameraMode();
+    if (m) { Mouse.rmb = true; Mouse.rmbStart = pos; Mouse.rmbStartYP = { yaw: m.yaw, pitch: m.pitch }; }
+  }
+});
+addEventListener("mousemove", (e) => {
+  Mouse.pos = { x: e.clientX, y: e.clientY };
+  if (Mouse.rmb && Mouse.rmbStart && Mouse.rmbStartYP) {
+    const m = _currentCameraMode();
+    if (m) {
+      const dx = Mouse.pos.x - Mouse.rmbStart.x;
+      const dy = Mouse.pos.y - Mouse.rmbStart.y;
+      m.yaw   = Mouse.rmbStartYP.yaw   + dx * 0.008;
+      m.pitch = Math.max(-1.3, Math.min(1.3, Mouse.rmbStartYP.pitch + dy * 0.005));
+    }
+  }
+});
+addEventListener("mouseup", (e) => {
+  if (e.button === 0) { Mouse.down = false; Mouse.lastDownT = performance.now(); }
+  else if (e.button === 2) { Mouse.rmb = false; Mouse.rmbStart = null; Mouse.rmbStartYP = null; }
+});
+canvas.addEventListener("wheel", (e) => {
+  const m = _currentCameraMode();
+  if (!m) return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.10 : 0.90;
+  m.zoom = Math.max(0.3, Math.min(4.0, m.zoom * factor));
+}, { passive: false });
+
+// Build a 21-landmark fake hand at the cursor that the existing pinchRatio +
+// finger-state code reads naturally. Pinching close = thumb-tip(4) and
+// index-tip(8) collapsed; not-pinching = spread apart. Two fingers (index +
+// middle) "up" so we don't trigger palm/fist/point camera actions on release.
+function syntheticHand(cx, cy, pinching) {
+  const r = videoRect();
+  const nx = 1 - (cx - r.ox) / r.w;
+  const ny = (cy - r.oy) / r.h;
+  // span in normalized y so videoRect scales it
+  const span = 0.10;
+  const wY = ny + span * 0.5;
+  const mcpY = ny - span * 0.5;
+  // Pinch separation in normalized x
+  const dx = pinching ? 0.008 : 0.045;
+  const lm = new Array(21);
+  for (let i = 0; i < 21; i++) lm[i] = { x: nx, y: ny, z: 0 };
+  lm[0]  = { x: nx,         y: wY,   z: 0 };   // wrist
+  lm[9]  = { x: nx,         y: mcpY, z: 0 };   // middle MCP
+  lm[4]  = { x: nx + dx,    y: ny,   z: 0 };   // thumb tip (mirrored x → cursor LEFT)
+  lm[3]  = { x: nx + dx + 0.012, y: ny + 0.015, z: 0 }; // thumb IP
+  lm[8]  = { x: nx - dx,    y: ny - 0.001, z: 0 };  // index tip (cursor RIGHT after mirror)
+  lm[6]  = { x: nx - dx,    y: ny + 0.020, z: 0 };  // index PIP (lower)
+  // Middle finger "up" so combined with index → not POINT, not PALM, not FIST.
+  lm[12] = { x: nx - dx * 0.4, y: ny - 0.018, z: 0 };
+  lm[10] = { x: nx - dx * 0.4, y: ny + 0.020, z: 0 };
+  // Ring + pinky tucked
+  lm[16] = { x: nx + 0.005, y: ny + 0.020, z: 0 };
+  lm[14] = { x: nx + 0.005, y: ny + 0.005, z: 0 };
+  lm[20] = { x: nx + 0.010, y: ny + 0.020, z: 0 };
+  lm[18] = { x: nx + 0.010, y: ny + 0.005, z: 0 };
+  return lm;
+}
+function applyMouseFallback(hands) {
+  if (!Mouse.pos) return;
+  if (Mouse.down) {
+    hands.R = syntheticHand(Mouse.pos.x, Mouse.pos.y, true);
+  } else if (performance.now() - Mouse.lastDownT < 220) {
+    // One short window after release: feed not-pinching synth hand so the
+    // mode's drop dispatch sees a clean release.
+    hands.R = syntheticHand(Mouse.pos.x, Mouse.pos.y, false);
+  }
+}
+
 // ============================================================ keys
 addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
@@ -2724,6 +2828,10 @@ async function loop() {
     const res = handLm.detectForVideo(video, now);
     hands = classifyHands(res.landmarks);
   }
+  // Mouse fallback: synth a right-hand pinch at the cursor when LMB is held.
+  // Overrides whatever the camera saw on the right so the user can test
+  // without a webcam or while no one is in view.
+  applyMouseFallback(hands);
   // Face mesh runs whenever ANY face overlay needs it.
   const wantFace = showMesh || showMask || Face.iron || Face.privacy || Face.style;
   let faceRes = null;
