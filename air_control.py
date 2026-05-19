@@ -267,6 +267,64 @@ def draw_target_ping(img, center, color):
     cv2.circle(img, (int(center[0]), int(center[1])), r2, color, 1, cv2.LINE_AA)
 
 
+def draw_hud_frame(img):
+    """Tactical HUD: four L-shaped corner brackets + a slow vertical scan
+    line. Pure ambient polish so the frame reads like a targeting display.
+    Mirrors the web Iter 35 frame."""
+    inset = 12
+    x1, y1 = inset, 88
+    x2, y2 = W - inset, H - 88
+    arm = 28
+    breath = 0.28 + 0.06 * math.sin(time.time() * 5.2)
+    # Tint accent in BGR.
+    col = (255, 214, 124)
+    # Build all bracket strokes onto a single overlay, alpha-blend once.
+    overlay = np.zeros_like(img)
+    cv2.line(overlay, (x1, y1 + arm), (x1, y1), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x1, y1),       (x1 + arm, y1), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x2 - arm, y1), (x2, y1), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x2, y1),       (x2, y1 + arm), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x1, y2 - arm), (x1, y2), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x1, y2),       (x1 + arm, y2), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x2 - arm, y2), (x2, y2), col, 1, cv2.LINE_AA)
+    cv2.line(overlay, (x2, y2 - arm), (x2, y2), col, 1, cv2.LINE_AA)
+    # Inner tick marks pointing inward at each corner.
+    tick = 8
+    for (px, py, dx, dy) in [
+        (x1 + arm + 4, y1, 0, tick),       # TL inside-down
+        (x1, y1 + arm + 4, tick, 0),       # TL inside-right
+        (x2 - arm - 4, y1, 0, tick),
+        (x2, y1 + arm + 4, -tick, 0),
+        (x1 + arm + 4, y2, 0, -tick),
+        (x1, y2 - arm - 4, tick, 0),
+        (x2 - arm - 4, y2, 0, -tick),
+        (x2, y2 - arm - 4, -tick, 0),
+    ]:
+        cv2.line(overlay, (px, py), (px + dx, py + dy),
+                 tuple(int(c * 0.7) for c in col), 1, cv2.LINE_AA)
+    cv2.addWeighted(overlay, breath, img, 1 - breath, 0, img)
+
+    # Slow vertical scan line (~8s sweep) with a soft horizontal gradient.
+    period = 8.0
+    ph = (time.time() % period) / period
+    sy = int(y1 + (y2 - y1) * ph)
+    # Build a 1-row gradient strip and stamp it.
+    span = x2 - x1
+    grad = np.zeros((1, span, 3), dtype=np.uint8)
+    for i in range(span):
+        f = abs((i / span) - 0.5)               # 0 at center, 0.5 at edges
+        a = max(0, 0.20 * (1 - f * 2))
+        grad[0, i] = tuple(int(c * a) for c in col)
+    # Stamp scan line + a faint 6-px echo below.
+    if 0 <= sy < H:
+        slab = img[sy:sy + 1, x1:x2]
+        cv2.add(slab, grad, dst=slab)
+    if 0 <= sy + 6 < H:
+        grad2 = (grad.astype(np.int32) * 0.35).astype(np.uint8)
+        slab2 = img[sy + 6:sy + 7, x1:x2]
+        cv2.add(slab2, grad2, dst=slab2)
+
+
 def draw_proximity_halo(img, center, cursor, color, reach=240):
     """Distance-driven halo on a candidate cluster -- intensifies as the
     cursor approaches. Pairs with draw_target_ping (constant-amplitude
@@ -3465,6 +3523,7 @@ class App:
             if self.style:
                 apply_style_overlay(img, now)
 
+            draw_hud_frame(img)
             self._draw_hud(img)
             render_activity(img)
             render_undo_toast(img)

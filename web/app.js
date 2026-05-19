@@ -352,6 +352,75 @@ function drawScrollbar(x, y, h, total, visible, top, color) {
   ctx.globalAlpha = 1;
 }
 
+// Tactical HUD frame: four L-shaped corner brackets at the inner scene
+// corners + a slow vertical scan line. Pure ambient polish so the canvas
+// reads like a targeting / situational-awareness display.
+function drawHudFrame() {
+  const inset = 12;
+  // Inner frame avoids the top (~80px) and bottom (~80px) HTML HUD bars.
+  const x1 = inset, y1 = 88, x2 = W - inset, y2 = H - 88;
+  const L = 28;                                // arm length per bracket
+  const a = 0.28 + 0.06 * Math.sin(performance.now() / 1200);
+  ctx.save();
+  ctx.strokeStyle = `rgba(124, 214, 255, ${a.toFixed(3)})`;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = "square";
+  // TL
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 + L); ctx.lineTo(x1, y1); ctx.lineTo(x1 + L, y1);
+  ctx.stroke();
+  // TR
+  ctx.beginPath();
+  ctx.moveTo(x2 - L, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2, y1 + L);
+  ctx.stroke();
+  // BL
+  ctx.beginPath();
+  ctx.moveTo(x1, y2 - L); ctx.lineTo(x1, y2); ctx.lineTo(x1 + L, y2);
+  ctx.stroke();
+  // BR
+  ctx.beginPath();
+  ctx.moveTo(x2 - L, y2); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - L);
+  ctx.stroke();
+  // Small tick marks INSIDE each corner pointing inward, ~10% the arm length.
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(124, 214, 255, ${(a * 0.7).toFixed(3)})`;
+  const tickIn = 8;
+  ctx.beginPath();
+  ctx.moveTo(x1 + L + 4, y1); ctx.lineTo(x1 + L + 4, y1 + tickIn);
+  ctx.moveTo(x1, y1 + L + 4); ctx.lineTo(x1 + tickIn, y1 + L + 4);
+  ctx.moveTo(x2 - L - 4, y1); ctx.lineTo(x2 - L - 4, y1 + tickIn);
+  ctx.moveTo(x2, y1 + L + 4); ctx.lineTo(x2 - tickIn, y1 + L + 4);
+  ctx.moveTo(x1 + L + 4, y2); ctx.lineTo(x1 + L + 4, y2 - tickIn);
+  ctx.moveTo(x1, y2 - L - 4); ctx.lineTo(x1 + tickIn, y2 - L - 4);
+  ctx.moveTo(x2 - L - 4, y2); ctx.lineTo(x2 - L - 4, y2 - tickIn);
+  ctx.moveTo(x2, y2 - L - 4); ctx.lineTo(x2 - tickIn, y2 - L - 4);
+  ctx.stroke();
+  // Slow vertical scan line. Period ~8s. Sits within the frame.
+  const period = 8000;
+  const ph = ((performance.now() % period) / period);
+  const sy = y1 + (y2 - y1) * ph;
+  // Gradient: faint -> brighter -> faint horizontally
+  const grad = ctx.createLinearGradient(x1, sy, x2, sy);
+  grad.addColorStop(0,   "rgba(124, 214, 255, 0)");
+  grad.addColorStop(0.5, "rgba(124, 214, 255, 0.20)");
+  grad.addColorStop(1,   "rgba(124, 214, 255, 0)");
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x1, sy); ctx.lineTo(x2, sy);
+  ctx.stroke();
+  // Soft echo line 8px below for the feeling of CRT thickness.
+  const grad2 = ctx.createLinearGradient(x1, sy + 6, x2, sy + 6);
+  grad2.addColorStop(0,   "rgba(124, 214, 255, 0)");
+  grad2.addColorStop(0.5, "rgba(124, 214, 255, 0.07)");
+  grad2.addColorStop(1,   "rgba(124, 214, 255, 0)");
+  ctx.strokeStyle = grad2;
+  ctx.beginPath();
+  ctx.moveTo(x1, sy + 6); ctx.lineTo(x2, sy + 6);
+  ctx.stroke();
+  ctx.restore();
+}
+
 // Proximity halo -- intensifies as the cursor approaches a target. Pairs with
 // drawTargetPing (ambient pulse) to add a continuous distance-driven response
 // so targeting feels magnetic rather than just decorative.
@@ -3818,6 +3887,7 @@ async function loop() {
   Flights.render();
   Particles.render();
 
+  drawHudFrame();
   drawTabs();
   drawModeBadges();
   drawWorkspaceBanner();
