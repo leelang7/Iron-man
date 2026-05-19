@@ -2890,6 +2890,7 @@ const Topo = {
 const Paint = {
   strokes: [[]],
   cursor: null,
+  cursorW: 4,             // last-known brush width (drives cursor preview ring)
   COLORS: ["#7cd6ff", "#a0ff7c", "#ffd07c", "#ff7c8a", "#ff7cd6", "#ffffff"],
   colorIdx: 0,
   lastIsFist: false,
@@ -2908,29 +2909,39 @@ const Paint = {
     const palm = isPalm(lms);
     const fist = isFist(lms);
 
+    // Brush width from pinch ratio. Wider open = thicker, near-pinch = thin.
+    // r in [0.45, 1.4]; map to width in [2, 10].
+    const r = pinchRatio(lms);
+    const wt = Math.max(0, Math.min(1, (r - 0.45) / 0.95));
+    this.cursorW = 2 + 8 * wt;
+
     // Color picker: tip in top palette area
     const PALETTE_Y = 80, SIZE = 28, GAP = 6;
     const PALETTE_X0 = W / 2 - (this.COLORS.length * (SIZE + GAP) - GAP) / 2;
     for (let i = 0; i < this.COLORS.length; i++) {
       const x = PALETTE_X0 + i * (SIZE + GAP);
       if (tip.x >= x && tip.x <= x + SIZE && tip.y >= PALETTE_Y && tip.y <= PALETTE_Y + SIZE) {
+        if (this.colorIdx !== i) SFX.click();
         this.colorIdx = i;
       }
     }
 
     if (palm) {
+      if (this.strokes.length > 1 || this.strokes[0].length) SFX.click();
       this.strokes = [[]]; return;
     }
     if (fist) {
       if (!this.lastIsFist && this.strokes.length > 1) {
         this.strokes.pop(); this.strokes.push([]);
+        SFX.click();
       }
       this.lastIsFist = true; return;
     }
     this.lastIsFist = false;
     if (onlyIndex) {
       const cur = this.strokes[this.strokes.length - 1];
-      cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx] });
+      cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx],
+                 w: this.cursorW });
     } else if (twoFingers) {
       // pause -> start new stroke segment
       if (this.strokes[this.strokes.length - 1].length) this.strokes.push([]);
@@ -2944,30 +2955,80 @@ const Paint = {
     const PALETTE_Y = 80;
     for (let i = 0; i < this.COLORS.length; i++) {
       const x = PALETTE_X0 + i * (SIZE + GAP);
-      ctx.fillStyle = this.COLORS[i];
-      ctx.fillRect(x, PALETTE_Y, SIZE, SIZE);
+      // Soft halo behind selected swatch
       if (i === this.colorIdx) {
+        ctx.save();
+        ctx.shadowColor = this.COLORS[i];
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = this.COLORS[i];
+        ctx.fillRect(x, PALETTE_Y, SIZE, SIZE);
+        ctx.restore();
         ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
         ctx.strokeRect(x - 1, PALETTE_Y - 1, SIZE + 2, SIZE + 2);
+      } else {
+        ctx.fillStyle = this.COLORS[i];
+        ctx.fillRect(x, PALETTE_Y, SIZE, SIZE);
       }
     }
-    // Strokes
+    // Glow halo pass first (low alpha, wider stroke) so the foreground line
+    // reads sharp on top.
     ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
     for (const s of this.strokes) {
       if (s.length < 2) continue;
       ctx.strokeStyle = s[0].c;
-      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = (s[0].w || 4) + 6;
       ctx.beginPath();
       ctx.moveTo(s[0].x, s[0].y);
       for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
       ctx.stroke();
     }
-    // Cursor
-    if (this.cursor) {
-      ctx.strokeStyle = this.COLORS[this.colorIdx];
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(this.cursor.x, this.cursor.y, 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    // Foreground stroke
+    for (const s of this.strokes) {
+      if (s.length < 2) continue;
+      ctx.strokeStyle = s[0].c;
+      ctx.lineWidth = s[0].w || 4;
+      ctx.beginPath();
+      ctx.moveTo(s[0].x, s[0].y);
+      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+      ctx.stroke();
     }
+    // Cursor preview: filled disc + outer ring sized to current width
+    if (this.cursor) {
+      const col = this.COLORS[this.colorIdx];
+      // Inner filled dot (brush color, low alpha)
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(this.cursor.x, this.cursor.y, this.cursorW / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      // Outer ring shows where the brush will land
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(this.cursor.x, this.cursor.y, this.cursorW + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Mode legend (left). Compact, monospace, matches the rest of the HUD.
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    fillRound(20, 130, 240, 122, 8);
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 1;
+    strokeRound(20.5, 130.5, 239, 121, 8);
+    ctx.fillStyle = "#888";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.fillText("PAINT",          32, 150);
+    ctx.fillStyle = "#dcdcdc";
+    ctx.fillText("index           draw",      32, 172);
+    ctx.fillText("two fingers     new stroke", 32, 190);
+    ctx.fillText("fist            undo",      32, 208);
+    ctx.fillText("palm            clear all", 32, 226);
+    ctx.fillStyle = "#666";
+    ctx.fillText("pinch tighter = thinner brush", 32, 244);
   },
 };
 
