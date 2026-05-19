@@ -1164,6 +1164,43 @@ _PULSE_LIFE = 0.9
 _PULSE_CAP = 24
 
 
+def draw_flick_preview(img, from_x, from_y, to_x, to_y, color):
+    """Faint dashed line + crosshair reticle marking where a flick release
+    would land. Distinct from draw_aim (which marks the cursor's nearest
+    cluster). Color tinted by the target cluster. Mirrors web Iter 53."""
+    dx = to_x - from_x
+    dy = to_y - from_y
+    length = math.hypot(dx, dy)
+    if length < 30:
+        return
+    # Dashed line. cv2 has no native dashed-line primitive, so we step along
+    # the segment and emit short dashes. 8 px on, 8 px off.
+    seg = 16
+    steps = int(length // seg)
+    nx = dx / max(1.0, length)
+    ny = dy / max(1.0, length)
+    overlay = img.copy()
+    for i in range(steps):
+        x1 = int(from_x + (i * seg + 1) * nx)
+        y1 = int(from_y + (i * seg + 1) * ny)
+        x2 = int(from_x + (i * seg + 8) * nx)
+        y2 = int(from_y + (i * seg + 8) * ny)
+        cv2.line(overlay, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
+    cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
+    # Target reticle: outer ring + four crosshair ticks
+    tx, ty = int(to_x), int(to_y)
+    cv2.circle(img, (tx, ty), 22, color, 2, cv2.LINE_AA)
+    cv2.line(img, (tx - 26, ty), (tx - 18, ty), color, 1, cv2.LINE_AA)
+    cv2.line(img, (tx + 18, ty), (tx + 26, ty), color, 1, cv2.LINE_AA)
+    cv2.line(img, (tx, ty - 26), (tx, ty - 18), color, 1, cv2.LINE_AA)
+    cv2.line(img, (tx, ty + 18), (tx, ty + 26), color, 1, cv2.LINE_AA)
+    # Label
+    label = "FLICK ->"
+    (lw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+    cv2.putText(img, label, (tx - lw // 2, ty - 30),
+                cv2.FONT_HERSHEY_DUPLEX, 0.42, color, 1, cv2.LINE_AA)
+
+
 def draw_hover_tooltip(img, x, y, name, sub, color):
     """Small floating nameplate -- rounded card with a wedge pointer on its
     left edge, in the cluster's accent color. Mirrors the web Iter 45 chrome.
@@ -2141,6 +2178,18 @@ class FilesMode:
                     best = (cx, cy, col)
             if best is not None:
                 draw_aim(img, self.drag_pos, (best[0], best[1]), best[2])
+
+            # Flick aim preview: where would the file land if released NOW?
+            flicked = self._flick_target(self.drag_pos, self.drag_vel,
+                                          self.grabbed_from)
+            if flicked is not None:
+                fname, fcol, fkind, (fx1, fy1, fx2, fy2) = flicked
+                fcx, fcy = (fx1 + fx2) // 2, (fy1 + fy2) // 2
+                # Skip drawing on top of the nearest-aim target.
+                if (best is None
+                        or math.hypot(fcx - best[0], fcy - best[1]) > 40):
+                    draw_flick_preview(img, self.drag_pos[0], self.drag_pos[1],
+                                       fcx, fcy, fcol)
 
         # Pending trash confirmation overlay (dynamic confirm-hand label)
         if self.pending_trash is not None:
@@ -3654,6 +3703,19 @@ class OrbitMode:
                     best = (cx, cy, col)
             if best is not None:
                 draw_aim(img, self.drag_file_pos, (best[0], best[1]), best[2])
+
+            # Flick aim preview for the 3D carry.
+            flicked = self._flick_node(self.drag_file_pos,
+                                       getattr(self, "drag_file_vel", None),
+                                       self.drag_file_from)
+            if flicked >= 0 and flicked < len(self.nodes):
+                fn = self.nodes[flicked]
+                fp = self._project(fn["pos"])
+                if (best is None
+                        or math.hypot(fp[0] - best[0], fp[1] - best[1]) > 40):
+                    draw_flick_preview(img, self.drag_file_pos[0],
+                                       self.drag_file_pos[1],
+                                       fp[0], fp[1], fn["color"])
 
         # Carried-files drag bubble (with stack visual underneath for multi-file)
         if self.drag_files and self.drag_file_pos is not None:

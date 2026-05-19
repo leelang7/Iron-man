@@ -582,6 +582,51 @@ function drawTargetPing(x, y, color, opacity = 0.35) {
 // Animated dashed aim beam + pulse ring on a target. Drawn from the carrying
 // fingertip toward whichever cluster the file would currently land on, so the
 // user can see the predicted drop point before they release.
+// Faint dashed preview from cursor to the cluster a flick would land on.
+// Renders only when the user is actively flicking (velocity points at a
+// candidate). Distinct gold tint so the eye separates it from drawAim
+// (which marks the cursor's nearest cluster).
+function drawFlickPreview(fromX, fromY, toX, toY, color) {
+  const dx = toX - fromX, dy = toY - fromY;
+  const len = Math.hypot(dx, dy);
+  if (len < 30) return;
+  const t = performance.now();
+  ctx.save();
+  // Thin dashed line in cluster color
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([3, 7]);
+  ctx.lineDashOffset = -((t / 36) % 10);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(toX, toY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Target reticle: outer ring + crosshair tick marks
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(toX, toY, 22, 0, Math.PI * 2);
+  ctx.stroke();
+  // Crosshair ticks
+  ctx.beginPath();
+  ctx.moveTo(toX - 26, toY); ctx.lineTo(toX - 18, toY);
+  ctx.moveTo(toX + 18, toY); ctx.lineTo(toX + 26, toY);
+  ctx.moveTo(toX, toY - 26); ctx.lineTo(toX, toY - 18);
+  ctx.moveTo(toX, toY + 18); ctx.lineTo(toX, toY + 26);
+  ctx.stroke();
+  // Small "FLICK" label above the reticle
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = color;
+  ctx.font = "600 9px 'JetBrains Mono', monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("FLICK ->", toX, toY - 30);
+  ctx.textAlign = "left";
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 function drawAim(from, to, color, opacity = 1) {
   const dx = to.x - from.x, dy = to.y - from.y;
   const len = Math.hypot(dx, dy);
@@ -2040,6 +2085,33 @@ const Files = {
         if (d < bestD) { bestD = d; best = t; }
       }
       if (best) drawAim({ x: this.grab.x, y: this.grab.y }, best, best.color);
+
+      // Flick aim preview: if the user is actively throwing, show the
+      // cluster the current velocity would flick to. Only renders when the
+      // flick target differs from the nearest target (so we don't double-up
+      // with the aim beam when the cursor is hovering over the right zone).
+      const fc = this.flickTarget(
+        { x: this.grab.x, y: this.grab.y },
+        this.grab._vx || 0, this.grab._vy || 0,
+        this.grab.from,
+      );
+      if (fc) {
+        let fc_x, fc_y;
+        if (fc.name === "source") {
+          const r = this.sourceRect();
+          fc_x = (r.x1 + r.x2) / 2; fc_y = (r.y1 + r.y2) / 2;
+        } else {
+          for (const z of this.zoneRects()) {
+            if (z.cluster === fc) {
+              fc_x = (z.x1 + z.x2) / 2; fc_y = (z.y1 + z.y2) / 2; break;
+            }
+          }
+        }
+        // Avoid drawing the preview on top of the existing aim-beam target.
+        if (fc_x != null && (!best || Math.hypot(fc_x - best.x, fc_y - best.y) > 40)) {
+          drawFlickPreview(this.grab.x, this.grab.y, fc_x, fc_y, fc.color);
+        }
+      }
     }
 
     // Drag bubble — rounded with accent + type badge
@@ -2773,6 +2845,19 @@ const Orbit = {
         const a = Math.max(0.25, Math.min(1, 1 - (bestD - 80) / 400));
         drawAim({ x: this.grab.x, y: this.grab.y },
                 { x: best.p.x, y: best.p.y }, best.c.color, a);
+      }
+      // Flick aim preview in 3D space.
+      const fromCl = this.grab.fromCluster ||
+                     (this.grab.node && this.grab.node.cluster);
+      const fi = this._flickCluster(this.grab.x, this.grab.y,
+                                    this.grab._vx || 0, this.grab._vy || 0,
+                                    fromCl);
+      if (fi >= 0) {
+        const fc = CLUSTER_DEFS[fi];
+        const fp = this.project(fc.pos3);
+        if (!best || Math.hypot(fp.x - best.p.x, fp.y - best.p.y) > 40) {
+          drawFlickPreview(this.grab.x, this.grab.y, fp.x, fp.y, fc.color);
+        }
       }
     }
 
