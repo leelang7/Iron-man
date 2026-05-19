@@ -220,6 +220,30 @@ const Toasts = {
   },
 };
 
+// Subtle dashed ring around a candidate drop target. Drawn on every valid
+// target while the user is carrying something — like background "drop here"
+// markers — without competing with the prominent aim beam to the NEAREST one.
+function drawTargetPing(x, y, color, opacity = 0.35) {
+  const t = performance.now();
+  // Phase-offset by x so adjacent rings don't pulse in lockstep
+  const p = 0.5 + 0.5 * Math.sin(t / 320 + x * 0.011);
+  ctx.save();
+  ctx.globalAlpha = opacity * (0.55 + 0.45 * p);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([3, 5]);
+  ctx.beginPath();
+  ctx.arc(x, y, 22 + 5 * p, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = opacity * 0.5 * (0.4 + 0.6 * p);
+  ctx.beginPath();
+  ctx.arc(x, y, 34 + 8 * p, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 // Animated dashed aim beam + pulse ring on a target. Drawn from the carrying
 // fingertip toward whichever cluster the file would currently land on, so the
 // user can see the predicted drop point before they release.
@@ -855,21 +879,28 @@ const Files = {
       }
     }
 
-    // Aim beam from cursor to nearest valid drop target (zone or source).
+    // Ghost ping on every valid drop target + aim beam to the nearest one.
     if (this.grab) {
-      let best = null, bestD = Infinity;
+      const candidates = [];
       for (const z of this.zoneRects()) {
         if (z.cluster === this.grab.from) continue;
-        const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2;
-        const d = Math.hypot(cx - this.grab.x, cy - this.grab.y);
-        if (d < bestD) { bestD = d; best = { x: cx, y: cy, color: z.cluster.color }; }
+        candidates.push({
+          x: (z.x1 + z.x2) / 2, y: (z.y1 + z.y2) / 2, color: z.cluster.color,
+        });
       }
-      // Source acts as a target only when carrying from a non-source folder.
       if (this.grab.from && this.grab.from.name !== "source") {
         const r = this.sourceRect();
-        const cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2;
-        const d = Math.hypot(cx - this.grab.x, cy - this.grab.y);
-        if (d < bestD) { bestD = d; best = { x: cx, y: cy, color: "#7cd6ff" }; }
+        candidates.push({
+          x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2, color: "#7cd6ff",
+        });
+      }
+      // Background pings on every target
+      for (const t of candidates) drawTargetPing(t.x, t.y, t.color);
+      // Foreground beam to the nearest
+      let best = null, bestD = Infinity;
+      for (const t of candidates) {
+        const d = Math.hypot(t.x - this.grab.x, t.y - this.grab.y);
+        if (d < bestD) { bestD = d; best = t; }
       }
       if (best) drawAim({ x: this.grab.x, y: this.grab.y }, best, best.color);
     }
@@ -1431,16 +1462,22 @@ const Orbit = {
     ];
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 124 + i * 18);
 
-    // Aim beam: predict the drop target while carrying anything.
+    // Ghost ping on every valid cluster + aim beam to the nearest one.
     if (this.grab && (this.grab.files || this.grab.node)) {
       const fromC = this.grab.fromCluster ||
                     (this.grab.node && this.grab.node.cluster);
-      let best = null, bestD = Infinity;
+      const candidates = [];
       for (const c of CLUSTER_DEFS) {
         if (c === fromC) continue;
         const cp = this.project(c.pos3);
-        const d = Math.hypot(cp.x - this.grab.x, cp.y - this.grab.y);
-        if (d < bestD) { bestD = d; best = { c, p: cp }; }
+        candidates.push({ c, p: cp });
+      }
+      for (const cand of candidates)
+        drawTargetPing(cand.p.x, cand.p.y, cand.c.color);
+      let best = null, bestD = Infinity;
+      for (const cand of candidates) {
+        const d = Math.hypot(cand.p.x - this.grab.x, cand.p.y - this.grab.y);
+        if (d < bestD) { bestD = d; best = cand; }
       }
       if (best) {
         const a = Math.max(0.25, Math.min(1, 1 - (bestD - 80) / 400));
@@ -1971,10 +2008,14 @@ const Topo = {
       ctx.fillStyle = grabbed ? "#fff" : "rgba(220,220,220,0.85)";
       ctx.fillText(n.label, n.x + 9, n.y + 4);
     }
-    // Aim beam from the grabbed node toward its predicted drop cluster
+    // Ghost ping on every valid cluster + aim beam to the nearest one.
     if (this.grab && this.grab.node) {
       const fromC = this.grab.fromCluster || this.grab.node.cluster;
       const sx = this.grab.node.x, sy = this.grab.node.y;
+      for (const c of CLUSTER_DEFS) {
+        if (c === fromC) continue;
+        drawTargetPing(c._x, c._y, c.color);
+      }
       let best = null, bestD = Infinity;
       for (const c of CLUSTER_DEFS) {
         if (c === fromC) continue;
