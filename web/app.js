@@ -1955,9 +1955,12 @@ const Files = {
         this.grab.y = best.pos.y;
       } else {
         let dst = this.dropTarget({ x: this.grab.x, y: this.grab.y });
-        // If the release happened off-target but with momentum, throw the
-        // file toward whichever cluster lies along the velocity vector.
-        if (!dst || dst === this.grab.from) {
+        // Flick fallback: only when the release landed in DEAD SPACE (no
+        // cluster under the cursor). If the user released on a zone the
+        // direct drop wins -- even if velocity points elsewhere. This
+        // includes releasing on the source-of-grab; that should cancel
+        // the dispatch cleanly without the flick stealing the file.
+        if (!dst) {
           const flicked = this.flickTarget(
             { x: this.grab.x, y: this.grab.y },
             this.grab._vx || 0, this.grab._vy || 0,
@@ -2249,30 +2252,32 @@ const Files = {
       }
       if (best) drawAim({ x: this.grab.x, y: this.grab.y }, best, best.color);
 
-      // Flick aim preview: if the user is actively throwing, show the
-      // cluster the current velocity would flick to. Only renders when the
-      // flick target differs from the nearest target (so we don't double-up
-      // with the aim beam when the cursor is hovering over the right zone).
-      const fc = this.flickTarget(
-        { x: this.grab.x, y: this.grab.y },
-        this.grab._vx || 0, this.grab._vy || 0,
-        this.grab.from,
-      );
-      if (fc) {
-        let fc_x, fc_y;
-        if (fc.name === "source") {
-          const r = this.sourceRect();
-          fc_x = (r.x1 + r.x2) / 2; fc_y = (r.y1 + r.y2) / 2;
-        } else {
-          for (const z of this.zoneRects()) {
-            if (z.cluster === fc) {
-              fc_x = (z.x1 + z.x2) / 2; fc_y = (z.y1 + z.y2) / 2; break;
+      // Flick aim preview: only when release would actually be a flick --
+      // i.e., cursor is in dead space, not over any cluster. Direct drops
+      // take precedence so the preview doesn't promise a flick that won't
+      // happen (Iter 64).
+      const overCluster = this.dropTarget({ x: this.grab.x, y: this.grab.y });
+      if (!overCluster) {
+        const fc = this.flickTarget(
+          { x: this.grab.x, y: this.grab.y },
+          this.grab._vx || 0, this.grab._vy || 0,
+          this.grab.from,
+        );
+        if (fc) {
+          let fc_x, fc_y;
+          if (fc.name === "source") {
+            const r = this.sourceRect();
+            fc_x = (r.x1 + r.x2) / 2; fc_y = (r.y1 + r.y2) / 2;
+          } else {
+            for (const z of this.zoneRects()) {
+              if (z.cluster === fc) {
+                fc_x = (z.x1 + z.x2) / 2; fc_y = (z.y1 + z.y2) / 2; break;
+              }
             }
           }
-        }
-        // Avoid drawing the preview on top of the existing aim-beam target.
-        if (fc_x != null && (!best || Math.hypot(fc_x - best.x, fc_y - best.y) > 40)) {
-          drawFlickPreview(this.grab.x, this.grab.y, fc_x, fc_y, fc.color);
+          if (fc_x != null) {
+            drawFlickPreview(this.grab.x, this.grab.y, fc_x, fc_y, fc.color);
+          }
         }
       }
     }
@@ -2595,7 +2600,9 @@ const Orbit = {
       } else {
         // Release -> drop on nearest cluster, or flick along velocity.
         let idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
-        if (idx < 0 || CLUSTER_DEFS[idx] === this.grab.fromCluster) {
+        // Flick fallback: only when release landed in dead space. Releasing
+        // on the source-of-grab cancels the dispatch cleanly.
+        if (idx < 0) {
           const fi = this._flickCluster(this.grab.x, this.grab.y,
                                         this.grab._vx || 0, this.grab._vy || 0,
                                         this.grab.fromCluster);
@@ -2694,7 +2701,8 @@ const Orbit = {
         // Release -> drop on cluster, or flick along velocity.
         let idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
         const fromCl = this.grab.node && this.grab.node.cluster;
-        if (idx < 0 || CLUSTER_DEFS[idx] === fromCl) {
+        // Flick fallback: only on dead-space release. See Iter 64.
+        if (idx < 0) {
           const fi = this._flickCluster(this.grab.x, this.grab.y,
                                         this.grab._vx || 0, this.grab._vy || 0,
                                         fromCl);
@@ -3009,16 +3017,19 @@ const Orbit = {
         drawAim({ x: this.grab.x, y: this.grab.y },
                 { x: best.p.x, y: best.p.y }, best.c.color, a);
       }
-      // Flick aim preview in 3D space.
-      const fromCl = this.grab.fromCluster ||
-                     (this.grab.node && this.grab.node.cluster);
-      const fi = this._flickCluster(this.grab.x, this.grab.y,
-                                    this.grab._vx || 0, this.grab._vy || 0,
-                                    fromCl);
-      if (fi >= 0) {
-        const fc = CLUSTER_DEFS[fi];
-        const fp = this.project(fc.pos3);
-        if (!best || Math.hypot(fp.x - best.p.x, fp.y - best.p.y) > 40) {
+      // Flick aim preview in 3D space -- only when cursor is in dead
+      // space (not over a folder). Matches the new dead-space-only
+      // flick gate from Iter 64.
+      const overIdx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+      if (overIdx < 0) {
+        const fromCl = this.grab.fromCluster ||
+                       (this.grab.node && this.grab.node.cluster);
+        const fi = this._flickCluster(this.grab.x, this.grab.y,
+                                      this.grab._vx || 0, this.grab._vy || 0,
+                                      fromCl);
+        if (fi >= 0) {
+          const fc = CLUSTER_DEFS[fi];
+          const fp = this.project(fc.pos3);
           drawFlickPreview(this.grab.x, this.grab.y, fp.x, fp.y, fc.color);
         }
       }

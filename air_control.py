@@ -2178,9 +2178,10 @@ class FilesMode:
                                     self._execute_move(self.grabbed_path, "source",
                                                        C["accent"], self.SOURCE_RECT)
                                     handled = True
-                                # Flick fallback: release with momentum throws
-                                # toward whichever cluster lies along the velocity
-                                # vector, even when the drop landed in dead space.
+                                # Flick fallback: ONLY when the release landed
+                                # in dead space (no zone hit). Releasing on the
+                                # source-of-grab cancels the dispatch cleanly
+                                # without the flick stealing the file (Iter 64).
                                 if not handled:
                                     flicked = self._flick_target(drop, self.drag_vel,
                                                                  self.grabbed_from)
@@ -2305,15 +2306,22 @@ class FilesMode:
             if best is not None:
                 draw_aim(img, self.drag_pos, (best[0], best[1]), best[2])
 
-            # Flick aim preview: where would the file land if released NOW?
-            flicked = self._flick_target(self.drag_pos, self.drag_vel,
-                                          self.grabbed_from)
-            if flicked is not None:
-                fname, fcol, fkind, (fx1, fy1, fx2, fy2) = flicked
-                fcx, fcy = (fx1 + fx2) // 2, (fy1 + fy2) // 2
-                # Skip drawing on top of the nearest-aim target.
-                if (best is None
-                        or math.hypot(fcx - best[0], fcy - best[1]) > 40):
+            # Flick aim preview: only when cursor is in dead space. Matches
+            # the new dead-space-only flick gate (Iter 64).
+            over_any = False
+            if self.drag_pos is not None:
+                for name, col, kind, zone_rect in self._target_rects():
+                    if self._hit(zone_rect, self.drag_pos):
+                        over_any = True
+                        break
+                if not over_any and self._hit(self.SOURCE_RECT, self.drag_pos):
+                    over_any = True
+            if not over_any:
+                flicked = self._flick_target(self.drag_pos, self.drag_vel,
+                                              self.grabbed_from)
+                if flicked is not None:
+                    fname, fcol, fkind, (fx1, fy1, fx2, fy2) = flicked
+                    fcx, fcy = (fx1 + fx2) // 2, (fy1 + fy2) // 2
                     draw_flick_preview(img, self.drag_pos[0], self.drag_pos[1],
                                        fcx, fcy, fcol)
 
@@ -3534,9 +3542,11 @@ class OrbitMode:
                     # confirmed release (passed PinchState's release dwell)
                     drop = self.drag_file_pos
                     target = self._hit_node(drop) if drop else -1
-                    # Flick fallback: off-target release with momentum throws
-                    # toward whichever node lies along the velocity vector.
-                    if (target < 0 or self.nodes[target]["name"] == self.drag_file_from):
+                    # Flick fallback: ONLY when release landed in dead space
+                    # (no node hit). Releasing on the source folder cancels
+                    # the dispatch cleanly without the flick stealing the
+                    # file (Iter 64).
+                    if target < 0:
                         flicked = self._flick_node(drop,
                                                    getattr(self, "drag_file_vel", None),
                                                    self.drag_file_from)
@@ -3840,15 +3850,15 @@ class OrbitMode:
             if best is not None:
                 draw_aim(img, self.drag_file_pos, (best[0], best[1]), best[2])
 
-            # Flick aim preview for the 3D carry.
-            flicked = self._flick_node(self.drag_file_pos,
-                                       getattr(self, "drag_file_vel", None),
-                                       self.drag_file_from)
-            if flicked >= 0 and flicked < len(self.nodes):
-                fn = self.nodes[flicked]
-                fp = self._project(fn["pos"])
-                if (best is None
-                        or math.hypot(fp[0] - best[0], fp[1] - best[1]) > 40):
+            # Flick aim preview for the 3D carry -- only when cursor is in
+            # dead space (no node hit). Matches Iter 64 gate change.
+            if self._hit_node(self.drag_file_pos) < 0:
+                flicked = self._flick_node(self.drag_file_pos,
+                                           getattr(self, "drag_file_vel", None),
+                                           self.drag_file_from)
+                if flicked >= 0 and flicked < len(self.nodes):
+                    fn = self.nodes[flicked]
+                    fp = self._project(fn["pos"])
                     draw_flick_preview(img, self.drag_file_pos[0],
                                        self.drag_file_pos[1],
                                        fp[0], fp[1], fn["color"])
