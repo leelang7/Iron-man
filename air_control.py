@@ -1106,6 +1106,62 @@ _PULSE_LIFE = 0.9
 _PULSE_CAP = 24
 
 
+# Session stats: live counters of dispatches/trashes/undos since launch.
+# Tucked under the top HUD bar as an ambient situational-awareness display.
+# Mirrors the web Iter 36 panel.
+_STATS = {"moves": 0, "trash": 0, "undos": 0, "start_t": time.time()}
+
+
+def stats_bump(kind, n=1):
+    if kind in ("move", "trash", "undos"):
+        # Normalise common typo so callers can use either form.
+        key = "moves" if kind == "move" else kind
+        _STATS[key] = _STATS.get(key, 0) + n
+    elif kind == "undo":
+        _STATS["undos"] = _STATS.get("undos", 0) + n
+
+
+def render_stats(img):
+    # Sits just below the top tactical bracket, inside the inner frame.
+    elapsed = int(time.time() - _STATS["start_t"])
+    mm = elapsed // 60
+    ss = elapsed % 60
+    uptime = f"{mm:02d}:{ss:02d}"
+    cells = [
+        ("MV", str(_STATS["moves"]),  (124, 255, 160)),  # accent green-ish BGR
+        ("TR", str(_STATS["trash"]),  (138, 124, 255)),
+        ("UN", str(_STATS["undos"]),  (124, 208, 255)),
+        ("UP", uptime,                (255, 214, 124)),
+    ]
+    # Lay out left-to-right with a single rounded pill behind.
+    x0, y0 = 32, 102
+    pad_x, pad_y = 10, 4
+    h = 22
+    total_w = 6
+    parts = []
+    for (k, v, col) in cells:
+        s1 = f"{k} "
+        s2 = v
+        (w1, _), _ = cv2.getTextSize(s1, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+        (w2, _), _ = cv2.getTextSize(s2, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+        cell_w = w1 + w2 + 12
+        parts.append((s1, s2, col, cell_w))
+        total_w += cell_w
+    overlay = img.copy()
+    rounded_rect(overlay, (x0, y0), (x0 + total_w + pad_x, y0 + h),
+                 (0, 0, 0), radius=5, thickness=-1)
+    cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
+    cv2.rectangle(img, (x0, y0),
+                  (x0 + total_w + pad_x, y0 + h),
+                  (124, 214, 255), 1, cv2.LINE_AA)
+    cx = x0 + pad_x
+    for (s1, s2, col, cell_w) in parts:
+        text(img, s1, (cx, y0 + 16), 0.40, col, 1, shadow=False)
+        (w1, _), _ = cv2.getTextSize(s1, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+        text(img, s2, (cx + w1, y0 + 16), 0.40, (220, 220, 220), 1, shadow=False)
+        cx += cell_w
+
+
 def push_pulse(from_name, to_name, color):
     if not from_name or not to_name or from_name == to_name:
         return
@@ -1252,6 +1308,7 @@ def undo_last_move():
             next(iter(to_names), "?"),
             files, "move",
         )
+        stats_bump("undo")
         return f"undo: restored {restored}"
     return f"undo failed: {last_err or 'no files left'}"
 
@@ -1460,6 +1517,7 @@ class FilesMode:
             self.success_flash.append((dst_name, time.time()))
             push_activity(src.parent.name, dst_name, [src.name], "move")
             push_undo([(dst, original_src)])
+            stats_bump("move")
             self.refresh()
         except OSError as e:
             self.error_flash.append((f"move failed: {e}", time.time()))
@@ -1475,6 +1533,7 @@ class FilesMode:
             push_shockwave((cx, cy), col, r1=80, life=0.48, width=2)
             self.success_flash.append((name, time.time()))
             push_activity(src.parent.name, "trash", [src.name], "trash")
+            stats_bump("trash")
             self.refresh()
         except Exception as e:
             self.error_flash.append((f"trash failed: {e}", time.time()))
@@ -2634,6 +2693,7 @@ class OrbitMode:
             push_activity(from_name, dst_folder, moved_names, "move")
             push_undo(undo_pairs)
             push_pulse(from_name, dst_folder, col)
+            stats_bump("move", moved)
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2662,6 +2722,7 @@ class OrbitMode:
             from_name = srcs[0].parent.name if srcs else "?"
             push_activity(from_name, "trash",
                           [s.name for s in srcs[:trashed]], "trash")
+            stats_bump("trash", trashed)
         self.refresh()
 
     def _update_drill(self, hands, pinch):
@@ -3525,6 +3586,7 @@ class App:
 
             draw_hud_frame(img)
             self._draw_hud(img)
+            render_stats(img)
             render_activity(img)
             render_undo_toast(img)
             self._draw_hand_debug(img, hands)

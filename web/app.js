@@ -691,6 +691,64 @@ const Pulses = {
   },
 };
 
+// Session stats: live counters of what the user has done since the page
+// loaded. Tucked under the top HUD bar, just inside the top-left tactical
+// bracket. Reads like a situational-awareness display.
+const Stats = {
+  startT: performance.now(),
+  moves: 0,
+  trashed: 0,
+  undos: 0,
+  bump(kind, n = 1) {
+    if (kind === "move")  this.moves   += n;
+    if (kind === "trash") this.trashed += n;
+    if (kind === "undo")  this.undos   += n;
+  },
+  _uptime() {
+    const s = Math.floor((performance.now() - this.startT) / 1000);
+    const mm = String(Math.floor(s / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return mm + ":" + ss;
+  },
+  render() {
+    // Sit just below the top tactical bracket, inside it.
+    const x = 32, y = 102, h = 22;
+    const cells = [
+      ["MV",  this.moves,   "#a0ff7c"],
+      ["TR",  this.trashed, "#ff7c8a"],
+      ["UN",  this.undos,   "#ffd07c"],
+      ["⌚",  this._uptime(),"#7cd6ff"],
+    ];
+    ctx.save();
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    // Measure width
+    let totalW = 0;
+    const widths = cells.map(([k, v]) => {
+      const t = k + " " + v;
+      const w = ctx.measureText(t).width + 18;
+      totalW += w;
+      return w;
+    });
+    // Background pill
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    fillRound(x, y, totalW + 6, h, 5);
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.25)";
+    ctx.lineWidth = 1;
+    strokeRound(x + 0.5, y + 0.5, totalW + 5, h - 1, 5);
+    let cx = x + 10;
+    for (let i = 0; i < cells.length; i++) {
+      const [k, v, col] = cells[i];
+      const t = k + " " + v;
+      ctx.fillStyle = col;
+      ctx.fillText(k, cx, y + 14);
+      ctx.fillStyle = "#dcdcdc";
+      ctx.fillText(String(v), cx + ctx.measureText(k + " ").width, y + 14);
+      cx += widths[i];
+    }
+    ctx.restore();
+  },
+};
+
 // Persistent record of the last N successful ops, visible top-right under
 // the mode badges. Toasts fade fast; this feed sticks around for 30s so the
 // user can scan back through what just happened.
@@ -753,6 +811,7 @@ async function undoLast() {
     return;
   }
   SFX.undo();
+  Stats.bump("undo");
   if (op.kind === "trash") {
     // Visual: put back into source cluster. Disk: move from trash subdir back.
     for (const f of op.files) {
@@ -1202,6 +1261,7 @@ function updateTrash(hands) {
                 dst.color);
     ActivityLog.push(fromCluster.name, dst.name, files, "trash");
     UndoStack.push(fromCluster, dst, files, "trash");
+    Stats.bump("trash", files.length);
     if (WS.handle) {
       enqueueOp("trash", async () => {
         for (const f of files) await realTrash(fromCluster.name, f);
@@ -1431,6 +1491,7 @@ const Files = {
             ActivityLog.push(from.name, dst.name, [fname], "move");
             UndoStack.push(from, dst, [fname], "move");
             Pulses.push(from, dst);
+            Stats.bump("move");
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
@@ -1962,6 +2023,7 @@ const Orbit = {
             ActivityLog.push(from.name, dst.name, files, "move");
             UndoStack.push(from, dst, files, "move");
             Pulses.push(from, dst);
+            Stats.bump("move", files.length);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, dst.name, f);
             });
@@ -2046,6 +2108,7 @@ const Orbit = {
             ActivityLog.push(from.name, dst.name, [fname], "move");
             UndoStack.push(from, dst, [fname], "move");
             Pulses.push(from, dst);
+            Stats.bump("move");
             if (WS.handle)
               enqueueOp("move", () => realMove(from.name, dst.name, fname));
             else
@@ -2782,6 +2845,7 @@ const Topo = {
             ActivityLog.push(from.name, best.name, files, "move");
             UndoStack.push(from, best, files, "move");
             Pulses.push(from, best);
+            Stats.bump("move", files.length);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, best.name, f);
             });
@@ -3891,6 +3955,7 @@ async function loop() {
   drawTabs();
   drawModeBadges();
   drawWorkspaceBanner();
+  Stats.render();
   ActivityLog.render();
   drawPinchRings(hands);
   drawHandDebug(hands);
