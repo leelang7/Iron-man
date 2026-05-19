@@ -968,6 +968,47 @@ _ACTIVITY = []
 _ACTIVITY_TTL = 30.0   # seconds visible
 _ACTIVITY_CAP = 6
 
+# Concentric ring shockwave -- emitted at the drop point and at the receiving
+# cluster center on every dispatch. Pure visual polish, no input or state.
+_SHOCKWAVES = []
+
+
+def push_shockwave(pos, color, r0=6, r1=90, life=0.52, width=3):
+    if pos is None:
+        return
+    _SHOCKWAVES.append({
+        "x": float(pos[0]), "y": float(pos[1]),
+        "r0": float(r0), "r1": float(r1),
+        "life": float(life), "age": 0.0,
+        "color": tuple(int(c) for c in color),
+        "w": int(width),
+    })
+
+
+def update_draw_shockwaves(img, dt):
+    keep = []
+    for s in _SHOCKWAVES:
+        s["age"] += dt
+        if s["age"] >= s["life"]:
+            continue
+        t = s["age"] / s["life"]
+        # Ease-out cubic: r ramps fast then settles.
+        r = s["r0"] + (s["r1"] - s["r0"]) * (1.0 - (1.0 - t) ** 3)
+        alpha = max(0.0, 1.0 - t)
+        # OpenCV doesn't take per-stroke alpha, so blend an overlay copy.
+        overlay = img.copy()
+        col = tuple(int(c) for c in s["color"])
+        cv2.circle(overlay, (int(s["x"]), int(s["y"])),
+                   max(1, int(r)), col,
+                   max(1, int(s["w"] * (1.0 - 0.4 * t))),
+                   cv2.LINE_AA)
+        # Inner faint rim for depth
+        cv2.circle(overlay, (int(s["x"]), int(s["y"])),
+                   max(1, int(r * 0.72)), col, 1, cv2.LINE_AA)
+        cv2.addWeighted(overlay, alpha * 0.85, img, 1 - alpha * 0.85, 0, img)
+        keep.append(s)
+    _SHOCKWAVES[:] = keep
+
 # Undo stack: only reversible MOVE ops are pushed. send2trash sends to the OS
 # Recycle Bin and reliable restore-from-Recycle-Bin needs Win32-specific code
 # (SHFileOperation), so trash dispatches are intentionally not undoable here.
@@ -1247,6 +1288,8 @@ class FilesMode:
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=40, speed=7, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
+            push_shockwave(self.drag_pos, col, r1=110)
+            push_shockwave((cx, cy), col, r1=70, life=0.46, width=2)
             self.success_flash.append((dst_name, time.time()))
             push_activity(src.parent.name, dst_name, [src.name], "move")
             push_undo([(dst, original_src)])
@@ -1261,6 +1304,8 @@ class FilesMode:
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=60, speed=9, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
+            push_shockwave(self.drag_pos, col, r1=130, width=4)
+            push_shockwave((cx, cy), col, r1=80, life=0.48, width=2)
             self.success_flash.append((name, time.time()))
             push_activity(src.parent.name, "trash", [src.name], "trash")
             self.refresh()
@@ -2235,12 +2280,14 @@ class OrbitMode:
                 self.error_flash.append((str(e), time.time()))
         if moved:
             self.parts.burst(drop_pos, col, n=30 + 14 * moved, speed=8)
+            push_shockwave(drop_pos, col, r1=90 + 8 * moved)
             # Flight ghost toward the destination cluster's projected center
             dst_node = next((n for n in self.nodes if n["name"] == dst_folder), None)
             if dst_node:
                 cx, cy, _, _ = self._project(dst_node["pos"])
                 label = (srcs[0].name if len(srcs) == 1 else f"{moved} files")
                 push_flight(drop_pos, (cx, cy), col, label)
+                push_shockwave((cx, cy), col, r1=70, life=0.48, width=2)
             self.success_flash.append((f"moved {moved} -> {dst_folder}", time.time()))
             from_name = srcs[0].parent.name if srcs else "?"
             push_activity(from_name, dst_folder, moved_names, "move")
@@ -2259,12 +2306,16 @@ class OrbitMode:
                 self.error_flash.append((str(e), time.time()))
         if trashed:
             self.parts.burst((W // 2, H // 2), (90, 90, 240), n=40 + 12 * trashed, speed=9)
+            push_shockwave((W // 2, H // 2), (90, 90, 240),
+                           r1=160, life=0.62, width=4)
             # Flight ghost from center toward the trash cluster (if present)
             trash_node = next((n for n in self.nodes if n.get("kind") == "trash"), None)
             if trash_node:
                 cx, cy, _, _ = self._project(trash_node["pos"])
                 label = (srcs[0].name if len(srcs) == 1 else f"{trashed} files")
                 push_flight((W // 2, H // 2), (cx, cy), (90, 90, 240), label)
+                push_shockwave((cx, cy), (90, 90, 240),
+                               r1=80, life=0.5, width=2)
             self.success_flash.append((f"trashed {trashed} files", time.time()))
             from_name = srcs[0].parent.name if srcs else "?"
             push_activity(from_name, "trash",
@@ -2989,6 +3040,7 @@ class App:
 
             now = time.time()
             dt = max(1e-3, min(0.05, now - self.last_t))
+            update_draw_shockwaves(img, dt)
             update_draw_flights(img, dt, self.particles)
             self.particles.update_draw(img, dt)
             self.last_t = now

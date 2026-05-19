@@ -351,6 +351,47 @@ const Flights = {
   },
 };
 
+// Concentric ring shockwave -- emitted at the drop point and at the receiving
+// cluster center on every dispatch. Pure visual polish, no input or state.
+const Shockwave = {
+  items: [],
+  push(x, y, color, opts = {}) {
+    this.items.push({
+      x, y, color,
+      startT: performance.now(),
+      life: opts.life || 520,
+      r0: opts.r0 || 6,
+      r1: opts.r1 || 90,
+      width: opts.width || 2.5,
+    });
+  },
+  update(_dt) {
+    const now = performance.now();
+    this.items = this.items.filter(s => now - s.startT < s.life);
+  },
+  render() {
+    const now = performance.now();
+    for (const s of this.items) {
+      const t = (now - s.startT) / s.life;
+      const r = s.r0 + (s.r1 - s.r0) * (1 - Math.pow(1 - t, 3));
+      const a = Math.max(0, 1 - t);
+      ctx.globalAlpha = a * 0.85;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width * (1 - 0.4 * t);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      // Inner faint rim for depth
+      ctx.globalAlpha = a * 0.35;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  },
+};
+
 // Persistent record of the last N successful ops, visible top-right under
 // the mode badges. Toasts fade fast; this feed sticks around for 30s so the
 // user can scan back through what just happened.
@@ -771,6 +812,7 @@ function updateTrash(hands) {
       fromCluster.files = fromCluster.files.filter(x => x !== f);
     }
     Particles.burst(W / 2, H / 2, dst.color, 40);
+    Shockwave.push(W / 2, H / 2, dst.color, { r1: 140, life: 620, width: 3 });
     flashCluster(dst);
     Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
                 dst.color);
@@ -942,17 +984,21 @@ const Files = {
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
+            Shockwave.push(this.grab.x, this.grab.y, dst.color);
             // Flight ghost: small card animates from release point to dst center
             let dstRect = null;
             for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
             if (!dstRect && dst.name === "source") dstRect = this.sourceRect();
             if (dstRect) {
+              const dcx = (dstRect.x1 + dstRect.x2) / 2;
+              const dcy = (dstRect.y1 + dstRect.y2) / 2;
               Flights.push({
                 file: fname, color: dst.color,
                 x: this.grab.x, y: this.grab.y,
-                tx: (dstRect.x1 + dstRect.x2) / 2,
-                ty: (dstRect.y1 + dstRect.y2) / 2,
+                tx: dcx, ty: dcy,
               });
+              Shockwave.push(dcx, dcy, dst.color,
+                             { r1: 60, life: 460, width: 2 });
             }
             flashCluster(dst);
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
@@ -1442,6 +1488,10 @@ const Orbit = {
             Particles.burst(this.grab.x, this.grab.y, dst.color,
                             16 + 6 * files.length, dir);
             const dp = this.project(dst.pos3);
+            Shockwave.push(this.grab.x, this.grab.y, dst.color,
+                           { r1: 80 + 8 * files.length });
+            Shockwave.push(dp.x, dp.y, dst.color,
+                           { r1: 64, life: 480, width: 2 });
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: dst.color,
@@ -1522,6 +1572,9 @@ const Orbit = {
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
             const dp = this.project(dst.pos3);
+            Shockwave.push(this.grab.x, this.grab.y, dst.color);
+            Shockwave.push(dp.x, dp.y, dst.color,
+                           { r1: 64, life: 480, width: 2 });
             Flights.push({
               file: fname, color: dst.color,
               x: this.grab.x, y: this.grab.y, tx: dp.x, ty: dp.y,
@@ -2236,6 +2289,10 @@ const Topo = {
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.node.x, this.grab.node.y, best.color,
                             16 + 6 * files.length, dir);
+            Shockwave.push(this.grab.node.x, this.grab.node.y, best.color,
+                           { r1: 80 + 8 * files.length });
+            Shockwave.push(best._x, best._y, best.color,
+                           { r1: 64, life: 480, width: 2 });
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: best.color,
@@ -3097,9 +3154,11 @@ async function loop() {
     }
   }
 
-  // Flight ghosts + particles
+  // Flight ghosts + particles + shockwave rings
   Flights.update(dt);
   Particles.update(dt);
+  Shockwave.update(dt);
+  Shockwave.render();      // rings under the cards/particles so they read clean
   Flights.render();
   Particles.render();
 
