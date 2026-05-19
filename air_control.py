@@ -2061,6 +2061,8 @@ class OrbitMode:
         self.drag_start_screen = None
         self.hover_node = None
         self.drill_index = None
+        self.drill_scroll = 0          # top row index inside drill
+        self.drill_scroll_f = 0.0      # continuous accumulator (sub-row)
         self.dwell = DwellClicker(dwell=0.7, radius=44)
         self.dwell_progress = 0.0
         self.dwell_target = None
@@ -2165,20 +2167,36 @@ class OrbitMode:
 
     DRILL_RECT = (W // 2 - 400, 110, W // 2 + 400, H - 60)
 
-    def _drill_row_rects(self):
-        """Return [(path, (x1, y1, x2, y2)), ...] for files visible in the
-        current drill modal. Layout must match _draw_drill exactly."""
-        if self.drill_index is None:
-            return []
+    def _drill_visible_window(self):
+        """Returns (files_slice, max_rows, top_index) consistent across hit
+        testing and drawing. Slices n["files"] with the current scroll offset."""
         n = self.nodes[self.drill_index]
         px1, py1, px2, py2 = self.DRILL_RECT
         y0 = py1 + 120
         row_h = 40
         max_rows = max(1, (py2 - y0 - 40) // row_h)
+        total = len(n["files"])
+        max_top = max(0, total - max_rows)
+        # Clamp here too in case the folder shrank after a refresh.
+        top = max(0, min(self.drill_scroll, max_top))
+        if top != self.drill_scroll:
+            self.drill_scroll = top
+            self.drill_scroll_f = float(top)
+        return n["files"][top:top + max_rows], max_rows, top
+
+    def _drill_row_rects(self):
+        """Return [(path, (x1, y1, x2, y2)), ...] for files visible in the
+        current drill modal. Layout must match _draw_drill exactly."""
+        if self.drill_index is None:
+            return []
+        files, _max_rows, _top = self._drill_visible_window()
+        px1, py1, _px2, _py2 = self.DRILL_RECT
+        y0 = py1 + 120
+        row_h = 40
         out = []
-        for i, f in enumerate(n["files"][:max_rows]):
+        for i, f in enumerate(files):
             y = y0 + i * row_h
-            out.append((f, (px1 + 32, y, px2 - 32, y + row_h - 6)))
+            out.append((f, (px1 + 32, y, self.DRILL_RECT[2] - 32, y + row_h - 6)))
         return out
 
     def _hit_drill_file(self, pos):
@@ -2260,8 +2278,40 @@ class OrbitMode:
             one file. Modal closes when the drag starts.
           - INDEX POINT + 0.5s dwell on a row = toggle that row's selection.
             (No tap-vs-drag ambiguity; pinch is never a tap.)
+          - INDEX POINT inside the top/bottom 12% of the drill panel scrolls
+            the file list (rate increases with proximity to the edge).
           - OPEN PALM rising edge = close drill, clear selection.
         """
+        # 0) Edge scroll. Driven by whichever hand is pointing closest to the
+        # vertical edges of the drill rect. Center band is dead zone.
+        if self.drill_index is not None:
+            n = self.nodes[self.drill_index]
+            px1, py1, px2, py2 = self.DRILL_RECT
+            y0 = py1 + 120
+            row_h = 40
+            max_rows = max(1, (py2 - y0 - 40) // row_h)
+            total = len(n["files"])
+            max_top = max(0, total - max_rows)
+            scroll_rate = 0.0
+            for h in ("Right", "Left"):
+                hh = hands[h]
+                if hh is None or not hh.is_point or pinch[h]:
+                    continue
+                fx, fy = hh.tip
+                if not (px1 <= fx <= px2 and py1 <= fy <= py2):
+                    continue
+                norm = (fy - py1) / max(1, (py2 - py1))   # 0..1
+                if norm < 0.12:
+                    # Top edge: scroll up, faster near the very top.
+                    scroll_rate = -(0.12 - norm) / 0.12 * 12.0  # rows/sec
+                    break
+                if norm > 0.88:
+                    scroll_rate = +(norm - 0.88) / 0.12 * 12.0
+                    break
+            # Apply continuously (dt approx 1/60s -- close enough for UI feel).
+            self.drill_scroll_f += scroll_rate * (1.0 / 60.0)
+            self.drill_scroll_f = max(0.0, min(float(max_top), self.drill_scroll_f))
+            self.drill_scroll = int(self.drill_scroll_f)
         # 1) Pinch on a row -> start drag
         for h in ("Right", "Left"):
             hand = hands[h]
@@ -2428,6 +2478,8 @@ class OrbitMode:
             idx = target_id[1]
             if self.nodes[idx].get("kind") != "trash":  # trash is not drillable
                 self.drill_index = idx
+                self.drill_scroll = 0
+                self.drill_scroll_f = 0.0
                 sx, sy, _, _ = self._project(self.nodes[idx]["pos"])
                 self.parts.burst((sx, sy), self.nodes[idx]["color"], n=40, speed=6)
                 self.idle_spin = False
@@ -2704,10 +2756,11 @@ class OrbitMode:
             text_center(img, "(empty folder)", ((px1 + px2) // 2, (py1 + py2) // 2),
                         0.7, C["muted"])
             return
+        files, max_rows, top = self._drill_visible_window()
         y = py1 + 120
         row_h = 40
-        max_rows = max(1, (py2 - y - 40) // row_h)
-        for f in n["files"][:max_rows]:
+        total = len(n["files"])
+        for f in files:
             selected = f in self.drill_selected
             row_bg = (78, 70, 110) if selected else (50, 46, 64)
             rounded_rect(img, (px1 + 32, y), (px2 - 32, y + row_h - 6),
@@ -2734,9 +2787,24 @@ class OrbitMode:
             text(img, f.name, (px1 + 130, y + 26), 0.55, C["fg"])
             text(img, file_size_str(f), (px2 - 150, y + 26), 0.45, C["muted"])
             y += row_h
-        if len(n["files"]) > max_rows:
-            text(img, f"+ {len(n['files']) - max_rows} more files",
-                 (px1 + 32, y + 16), 0.5, C["muted"])
+        # Scrollbar (only when there is overflow). Sits on the right edge.
+        if total > max_rows:
+            track_x = px2 - 18
+            track_y1 = py1 + 120
+            track_y2 = py1 + 120 + max_rows * row_h - 6
+            cv2.rectangle(img, (track_x, track_y1), (track_x + 4, track_y2),
+                          (50, 46, 64), -1)
+            frac_h = max_rows / total
+            thumb_h = int((track_y2 - track_y1) * frac_h)
+            thumb_h = max(18, thumb_h)
+            denom = max(1, total - max_rows)
+            thumb_y = track_y1 + int((track_y2 - track_y1 - thumb_h) * (top / denom))
+            cv2.rectangle(img, (track_x, thumb_y),
+                          (track_x + 4, thumb_y + thumb_h),
+                          n["color"], -1)
+            # Position label
+            label = f"{top + 1}-{min(top + max_rows, total)} / {total}"
+            text(img, label, (px2 - 200, py2 - 26), 0.42, C["muted"])
 
 
 # ============================================================
