@@ -465,8 +465,10 @@ async function undoLast() {
   const op = UndoStack.pop();
   if (!op) {
     Toasts.push("nothing to undo", "#888", 1200);
+    SFX.click();
     return;
   }
+  SFX.undo();
   if (op.kind === "trash") {
     // Visual: put back into source cluster. Disk: move from trash subdir back.
     for (const f of op.files) {
@@ -568,6 +570,85 @@ function classifyHands(lmsArr) {
   return out;
 }
 
+// ============================================================ sfx
+// Synthesized UI sounds via WebAudio -- zero external assets. AudioContext is
+// lazy-initialised on the first user gesture so browsers don't suspend it.
+// All sounds are short (<200ms) and routed through a master gain so the user
+// can mute with '/' (slash) at any time.
+const SFX = {
+  ctx: null,
+  master: null,
+  muted: false,
+  _ensure() {
+    if (this.ctx) return this.ctx;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      this.ctx = new Ctx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.18;
+      this.master.connect(this.ctx.destination);
+    } catch (e) { this.ctx = null; }
+    return this.ctx;
+  },
+  _tone({ freq = 440, dur = 0.12, vol = 0.3, type = "sine",
+          attack = 0.005, release = 0.08, slideTo = null }) {
+    if (this.muted) return;
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, ctx.currentTime);
+    if (slideTo != null) {
+      o.frequency.exponentialRampToValueAtTime(
+        Math.max(20, slideTo), ctx.currentTime + dur);
+    }
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.linearRampToValueAtTime(vol, ctx.currentTime + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur + release);
+    o.connect(g).connect(this.master);
+    o.start();
+    o.stop(ctx.currentTime + dur + release + 0.02);
+  },
+  _noise({ dur = 0.18, vol = 0.18, bandFreq = 900, q = 5, slideTo = null }) {
+    if (this.muted) return;
+    const ctx = this._ensure();
+    if (!ctx) return;
+    // Short noise buffer fed through a bandpass filter.
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(bandFreq, ctx.currentTime);
+    bp.Q.value = q;
+    if (slideTo != null) {
+      bp.frequency.exponentialRampToValueAtTime(
+        Math.max(80, slideTo), ctx.currentTime + dur);
+    }
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.linearRampToValueAtTime(vol, ctx.currentTime + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start();
+    src.stop(ctx.currentTime + dur + 0.02);
+  },
+  // Public effect API ------------------------------------------------
+  pinch() { this._tone({ freq: 720, dur: 0.04, vol: 0.18, type: "square", release: 0.04 }); },
+  drop()  { this._noise({ dur: 0.18, vol: 0.20, bandFreq: 1400, slideTo: 380 });
+            this._tone({ freq: 220, dur: 0.10, vol: 0.10, type: "sine", slideTo: 90, release: 0.10 }); },
+  click() { this._tone({ freq: 880, dur: 0.025, vol: 0.20, type: "triangle", release: 0.03 }); },
+  undo()  { this._tone({ freq: 520, dur: 0.07, vol: 0.18, type: "sine", release: 0.06 });
+            setTimeout(() => this._tone({ freq: 392, dur: 0.10, vol: 0.18, type: "sine", release: 0.10 }), 70); },
+  trash() { this._noise({ dur: 0.32, vol: 0.22, bandFreq: 600, slideTo: 110, q: 8 }); },
+  modeSwitch() { this._tone({ freq: 660, dur: 0.05, vol: 0.16, type: "triangle", slideTo: 880 }); },
+};
+
 // ============================================================ dwell util
 class Dwell {
   constructor(ms = 600, radius = 36) { this.ms = ms; this.r = radius;
@@ -636,7 +717,10 @@ function updateTabs(hands) {
   const { prog, fired } = tabDwell.update(pt, target);
   tabDwellProg = prog;
   tabDwellTarget = target;
-  if (fired && target != null) modeIdx = target;
+  if (fired && target != null) {
+    if (modeIdx !== target) SFX.modeSwitch();
+    modeIdx = target;
+  }
 }
 
 // ============================================================ workspace / FSA
@@ -828,6 +912,7 @@ function updateTrash(hands) {
     }
     Particles.burst(W / 2, H / 2, dst.color, 40);
     Shockwave.push(W / 2, H / 2, dst.color, { r1: 140, life: 620, width: 3 });
+    SFX.trash();
     flashCluster(dst);
     Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
                 dst.color);
@@ -1065,6 +1150,7 @@ const Files = {
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
             Shockwave.push(this.grab.x, this.grab.y, dst.color);
+            SFX.drop();
             // Flight ghost: small card animates from release point to dst center
             let dstRect = null;
             for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
@@ -1570,6 +1656,7 @@ const Orbit = {
                            { r1: 80 + 8 * files.length });
             Shockwave.push(dp.x, dp.y, dst.color,
                            { r1: 64, life: 480, width: 2 });
+            SFX.drop();
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: dst.color,
@@ -1653,6 +1740,7 @@ const Orbit = {
             Shockwave.push(this.grab.x, this.grab.y, dst.color);
             Shockwave.push(dp.x, dp.y, dst.color,
                            { r1: 64, life: 480, width: 2 });
+            SFX.drop();
             Flights.push({
               file: fname, color: dst.color,
               x: this.grab.x, y: this.grab.y, tx: dp.x, ty: dp.y,
@@ -2371,6 +2459,7 @@ const Topo = {
                            { r1: 80 + 8 * files.length });
             Shockwave.push(best._x, best._y, best.color,
                            { r1: 64, life: 480, width: 2 });
+            SFX.drop();
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: best.color,
@@ -2898,11 +2987,16 @@ addEventListener("keydown", async (e) => {
     await pickWorkspace();
   }
   else if (k === "z") { await undoLast(); }
-  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; }
-  else if (k === "1") modeIdx = 0;
-  else if (k === "2") modeIdx = 1;
-  else if (k === "3") modeIdx = 2;
-  else if (k === "4") modeIdx = 3;
+  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; SFX.modeSwitch(); }
+  else if (k === "1") { if (modeIdx !== 0) SFX.modeSwitch(); modeIdx = 0; }
+  else if (k === "2") { if (modeIdx !== 1) SFX.modeSwitch(); modeIdx = 1; }
+  else if (k === "3") { if (modeIdx !== 2) SFX.modeSwitch(); modeIdx = 2; }
+  else if (k === "4") { if (modeIdx !== 3) SFX.modeSwitch(); modeIdx = 3; }
+  else if (k === "/") {
+    SFX.muted = !SFX.muted;
+    Toasts.push(SFX.muted ? "sound: off" : "sound: on", "#7cd6ff", 900);
+    if (!SFX.muted) SFX.click();
+  }
 });
 
 // ============================================================ face overlay
