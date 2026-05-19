@@ -1012,6 +1012,49 @@ def draw_carry_stack(img, x, y, count, color, w=180, h=36, offset_y=24):
         cv2.addWeighted(overlay, a, img, 1 - a, 0, img)
 
 
+# Cluster-to-cluster pulses. Every successful move dispatch spawns one of
+# these; OrbitMode renders the persistent connection lines between cluster
+# centers and animates each pulse along its line. Pure visual; mirrors the
+# web Iter 26 effect so both tracks share the same data-flow aesthetic.
+_PULSES = []
+_PULSE_LIFE = 0.9
+_PULSE_CAP = 24
+
+
+def push_pulse(from_name, to_name, color):
+    if not from_name or not to_name or from_name == to_name:
+        return
+    _PULSES.append({
+        "from": str(from_name),
+        "to":   str(to_name),
+        "color": tuple(int(c) for c in color),
+        "start": time.time(),
+    })
+    del _PULSES[:max(0, len(_PULSES) - _PULSE_CAP)]
+
+
+def _pulse_age01(from_name, to_name):
+    """Best 0..1 age of any live pulse on the given pair (undirected),
+    or -1 if no live pulse. Used to brighten the connection line during
+    activity."""
+    now = time.time()
+    best = -1.0
+    for p in _PULSES:
+        if (p["from"] == from_name and p["to"] == to_name) or \
+           (p["from"] == to_name   and p["to"] == from_name):
+            t = (now - p["start"]) / _PULSE_LIFE
+            if t > 1.0:
+                continue
+            if best < 0 or t < best:
+                best = t
+    return best
+
+
+def prune_pulses():
+    now = time.time()
+    _PULSES[:] = [p for p in _PULSES if (now - p["start"]) < _PULSE_LIFE]
+
+
 def push_shockwave(pos, color, r0=6, r1=90, life=0.52, width=3):
     if pos is None:
         return
@@ -2257,6 +2300,77 @@ class OrbitMode:
             # darkening the underlying image where the overlay is black.
             cv2.add(img, overlay, dst=img)
 
+    def _draw_cluster_connections(self, img):
+        """Faint connection lines between non-trash cluster centers,
+        brighter during a live pulse on the pair. Mirrors web Iter 26."""
+        live = [n for n in self.nodes if n.get("kind") != "trash"]
+        if len(live) < 2:
+            return
+        overlay = np.zeros_like(img)
+        any_drawn = False
+        for i in range(len(live)):
+            for j in range(i + 1, len(live)):
+                a = self._project(live[i]["pos"])
+                b = self._project(live[j]["pos"])
+                age = _pulse_age01(live[i]["name"], live[j]["name"])
+                if age < 0:
+                    line_a = 0.18
+                else:
+                    line_a = min(1.0, 0.18 + (1.0 - age) * 0.55)
+                col = (255, 214, 124)  # accent cyan in BGR
+                tinted = tuple(int(c * line_a) for c in col)
+                cv2.line(overlay, (int(a[0]), int(a[1])),
+                         (int(b[0]), int(b[1])),
+                         tinted, 1 if age < 0 else 2, cv2.LINE_AA)
+                any_drawn = True
+        if any_drawn:
+            cv2.add(img, overlay, dst=img)
+
+    def _draw_cluster_pulses(self, img):
+        """Animated dot+trail traveling along each live pulse's connection
+        line. Called after folders so it draws on top."""
+        if not _PULSES:
+            return
+        # Look up node positions by name.
+        pos = {n["name"]: self._project(n["pos"]) for n in self.nodes}
+        now = time.time()
+        for p in _PULSES:
+            if p["from"] not in pos or p["to"] not in pos:
+                continue
+            t = (now - p["start"]) / _PULSE_LIFE
+            if t < 0 or t > 1:
+                continue
+            a = pos[p["from"]]
+            b = pos[p["to"]]
+            # Ease-out cubic
+            k = 1.0 - (1.0 - t) ** 2
+            x = int(a[0] + (b[0] - a[0]) * k)
+            y = int(a[1] + (b[1] - a[1]) * k)
+            # Trail tail in the direction of travel.
+            ux, uy = b[0] - a[0], b[1] - a[1]
+            mag = max(1.0, math.hypot(ux, uy))
+            tail_len = 22.0
+            tx = int(x - (ux / mag) * tail_len)
+            ty = int(y - (uy / mag) * tail_len)
+            # Render trail via gradient: blend a translucent line whose
+            # alpha fades from 0 (tail) to ~0.8 (head). Two segments do.
+            for seg in range(3):
+                f0 = seg / 3.0
+                f1 = (seg + 1) / 3.0
+                sx1 = int(tx + (x - tx) * f0)
+                sy1 = int(ty + (y - ty) * f0)
+                sx2 = int(tx + (x - tx) * f1)
+                sy2 = int(ty + (y - ty) * f1)
+                alpha = 0.25 + 0.55 * f1
+                overlay = img.copy()
+                cv2.line(overlay, (sx1, sy1), (sx2, sy2), p["color"],
+                         3 if seg == 2 else 2, cv2.LINE_AA)
+                cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0, img)
+            # Head dot
+            overlay = img.copy()
+            cv2.circle(overlay, (x, y), 4, p["color"], -1, cv2.LINE_AA)
+            cv2.addWeighted(overlay, 0.9, img, 0.1, 0, img)
+
     def _project(self, p):
         x, y, z = p
         cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
@@ -2378,6 +2492,7 @@ class OrbitMode:
             from_name = srcs[0].parent.name if srcs else "?"
             push_activity(from_name, dst_folder, moved_names, "move")
             push_undo(undo_pairs)
+            push_pulse(from_name, dst_folder, col)
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2773,6 +2888,9 @@ class OrbitMode:
 
         # Holographic grid floor first so folders sit on top.
         self._draw_holo_floor(img)
+        # Faint cluster-to-cluster connection lines (mid-layer).
+        prune_pulses()
+        self._draw_cluster_connections(img)
 
         # 3D folders (back-to-front)
         proj = [self._project(n["pos"]) for n in self.nodes]
@@ -2780,6 +2898,10 @@ class OrbitMode:
         for i in order:
             sx, sy, _, scale = proj[i]
             self._draw_folder(img, i, sx, sy, scale)
+
+        # Pulses travel along connection lines after folders, so they sit
+        # on top of the destination card edge.
+        self._draw_cluster_pulses(img)
 
         # Dwell ring on hover
         if (self.hover_node is not None and 0 <= self.hover_node < len(self.nodes)
