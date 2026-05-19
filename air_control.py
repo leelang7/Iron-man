@@ -1164,6 +1164,37 @@ _PULSE_LIFE = 0.9
 _PULSE_CAP = 24
 
 
+def draw_hover_tooltip(img, x, y, name, sub, color):
+    """Small floating nameplate -- rounded card with a wedge pointer on its
+    left edge, in the cluster's accent color. Mirrors the web Iter 45 chrome.
+    `color` is BGR."""
+    if not name:
+        return
+    # Measure text widths once with cv2.getTextSize
+    name_str = name.upper()
+    sub_str = sub or ""
+    (nw, _), _ = cv2.getTextSize(name_str, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+    (sw, _), _ = cv2.getTextSize(sub_str, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+    w = max(nw, sw) + 28
+    h = 40
+    tx, ty = int(x) + 32, int(y) - 22
+    # Card background
+    overlay = img.copy()
+    rounded_rect(overlay, (tx, ty), (tx + w, ty + h),
+                 (16, 10, 8), radius=6, thickness=-1)
+    cv2.addWeighted(overlay, 0.94, img, 0.06, 0, img)
+    cv2.rectangle(img, (tx, ty), (tx + w, ty + h), color, 1, cv2.LINE_AA)
+    # Pointer notch on the left edge
+    mid_y = ty + h // 2
+    notch = np.array([[tx, mid_y - 4], [tx - 6, mid_y], [tx, mid_y + 4]],
+                     dtype=np.int32)
+    cv2.fillPoly(img, [notch], (16, 10, 8))
+    cv2.polylines(img, [notch], False, color, 1, cv2.LINE_AA)
+    # Text
+    text(img, name_str, (tx + 12, ty + 16), 0.42, color, 1)
+    text(img, sub_str, (tx + 12, ty + 32), 0.40, (140, 140, 140), 1)
+
+
 # Floating +/- delta badges on dispatch. Each badge rises ~40 px and fades
 # out over 0.9 s above whichever cluster received or lost files. Resolver
 # is mode-specific (Files mode has zone rects, Orbit has projected 3D
@@ -3419,6 +3450,18 @@ class OrbitMode:
             r = int(self._folder_size(sc) * 0.55)
             end_deg = -90 + int(360 * self.dwell_progress)
             cv2.ellipse(img, (sx, sy), (r, r), 0, -90, end_deg, C["good"], 4, cv2.LINE_AA)
+
+        # Cluster hover nameplate -- only when actually pointing and not
+        # carrying. Reads the existing self.hover_node + the dwell hand.
+        if (self.hover_node is not None and 0 <= self.hover_node < len(self.nodes)
+                and not self.drag_files):
+            n = self.nodes[self.hover_node]
+            if n.get("kind") != "trash":
+                sx, sy, _, _ = proj[self.hover_node]
+                sub = ("drop -> two-hand confirm" if n.get("kind") == "trash"
+                       else f"{len(n.get('files', []))} file"
+                            + ("" if len(n.get('files', [])) == 1 else "s"))
+                draw_hover_tooltip(img, sx, sy, n["name"], sub, n["color"])
 
         # Legend (left)
         panel(img, (20, 90), (300, 252), alpha=0.72)
