@@ -1308,6 +1308,14 @@ const SFX = {
             setTimeout(() => this._tone({ freq: 392, dur: 0.10, vol: 0.18, type: "sine", release: 0.10 }), 70); },
   trash() { this._noise({ dur: 0.32, vol: 0.22, bandFreq: 600, slideTo: 110, q: 8 }); },
   modeSwitch() { this._tone({ freq: 660, dur: 0.05, vol: 0.16, type: "triangle", slideTo: 880 }); },
+  // Workspace armed: 3-note ascending arpeggio (C5 / E5 / G5).
+  // Played on a successful pickWorkspace so the user gets an unambiguous
+  // "real disk ops are now armed" confirmation.
+  armed() {
+    this._tone({ freq: 523, dur: 0.10, vol: 0.18, type: "triangle", release: 0.08 });
+    setTimeout(() => this._tone({ freq: 659, dur: 0.10, vol: 0.18, type: "triangle", release: 0.08 }), 90);
+    setTimeout(() => this._tone({ freq: 784, dur: 0.16, vol: 0.20, type: "triangle", release: 0.12 }), 180);
+  },
 };
 
 // ============================================================ dwell util
@@ -1439,6 +1447,8 @@ async function pickWorkspace() {
   }
   await refreshClustersFromDisk();
   statusEl.textContent = "ws: " + (WS.handle.name || "/");
+  SFX.armed();
+  Toasts.push("workspace armed: " + (WS.handle.name || "/"), "#a0ff7c", 1800);
 }
 
 // Cache: "<cluster.name>/<filename>" -> { size, mtime }.
