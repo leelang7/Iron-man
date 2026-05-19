@@ -968,6 +968,85 @@ _ACTIVITY = []
 _ACTIVITY_TTL = 30.0   # seconds visible
 _ACTIVITY_CAP = 6
 
+# Undo stack: only reversible MOVE ops are pushed. send2trash sends to the OS
+# Recycle Bin and reliable restore-from-Recycle-Bin needs Win32-specific code
+# (SHFileOperation), so trash dispatches are intentionally not undoable here.
+# Cap at 20 entries; each entry is the list of (new_path, original_path) pairs
+# from a single dispatch (so a multi-file move undoes atomically as one Z).
+_UNDO_STACK = []
+_UNDO_CAP = 20
+_UNDO_TOAST = {"msg": "", "ts": 0.0}   # transient feedback from Z key
+_UNDO_TOAST_TTL = 1.6
+
+
+def push_undo(pairs):
+    """pairs: iterable of (new_path: Path, original_path: Path)."""
+    plist = [(p1, p2) for (p1, p2) in pairs if p1 is not None and p2 is not None]
+    if not plist:
+        return
+    _UNDO_STACK.append(plist)
+    del _UNDO_STACK[:max(0, len(_UNDO_STACK) - _UNDO_CAP)]
+
+
+def _set_undo_toast(msg):
+    _UNDO_TOAST["msg"] = msg
+    _UNDO_TOAST["ts"] = time.time()
+
+
+def render_undo_toast(img):
+    msg = _UNDO_TOAST.get("msg")
+    if not msg:
+        return
+    age = time.time() - _UNDO_TOAST["ts"]
+    if age > _UNDO_TOAST_TTL:
+        return
+    alpha = max(0.0, 1.0 - age / _UNDO_TOAST_TTL)
+    # Centered just below the top HUD strip
+    cx, cy = W // 2, 110
+    sz, _ = cv2.getTextSize(msg, cv2.FONT_HERSHEY_DUPLEX, 0.55, 1)
+    pad_x, pad_y = 14, 8
+    bw = sz[0] + 2 * pad_x
+    bh = sz[1] + 2 * pad_y
+    overlay = img.copy()
+    rounded_rect(overlay, (cx - bw // 2, cy - bh // 2),
+                 (cx + bw // 2, cy + bh // 2),
+                 (16, 12, 8), radius=8, thickness=-1)
+    cv2.addWeighted(overlay, 0.82 * alpha, img, 1 - 0.82 * alpha, 0, img)
+    fg = tuple(int(c * alpha) for c in (220, 220, 220))
+    text_center(img, msg, (cx, cy + 2), 0.55, fg, 1, shadow=False)
+
+
+def undo_last_move():
+    """Pop the last move and reverse it on disk. Returns a status string."""
+    if not _UNDO_STACK:
+        return "nothing to undo"
+    pairs = _UNDO_STACK.pop()
+    restored = 0
+    last_err = None
+    from_names = set()
+    to_names = set()
+    for new_p, orig_p in pairs:
+        try:
+            if not new_p.exists():
+                continue
+            orig_p.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(new_p), str(orig_p))
+            from_names.add(new_p.parent.name)
+            to_names.add(orig_p.parent.name)
+            restored += 1
+        except OSError as e:
+            last_err = str(e)
+    if restored:
+        # Log the reversed direction in the activity feed.
+        files = [op.name for (_n, op) in pairs[:restored]]
+        push_activity(
+            next(iter(from_names), "?"),
+            next(iter(to_names), "?"),
+            files, "move",
+        )
+        return f"undo: restored {restored}"
+    return f"undo failed: {last_err or 'no files left'}"
+
 
 def push_activity(from_name, to_name, files, kind="move"):
     """files: iterable of file names (or one). kind: 'move' | 'trash'."""
@@ -1163,12 +1242,14 @@ class FilesMode:
             if src.parent.resolve() == dst_dir.resolve():
                 return
             dst = self._unique_dest(src, dst_dir)
+            original_src = src
             shutil.move(str(src), str(dst))
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=40, speed=7, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((dst_name, time.time()))
             push_activity(src.parent.name, dst_name, [src.name], "move")
+            push_undo([(dst, original_src)])
             self.refresh()
         except OSError as e:
             self.error_flash.append((f"move failed: {e}", time.time()))
@@ -2120,12 +2201,17 @@ class OrbitMode:
         """Move a list of files to dst_folder. Tolerates partial failure."""
         dst_dir = FILES_SOURCE if dst_folder == "source" else (FILES_WORKSPACE / dst_folder)
         moved = 0
+        undo_pairs = []
+        moved_names = []
         for src in srcs:
             try:
                 if src.parent.resolve() == dst_dir.resolve():
                     continue
                 dst = self._unique_dest(src, dst_dir)
+                original_src = src
                 shutil.move(str(src), str(dst))
+                undo_pairs.append((dst, original_src))
+                moved_names.append(src.name)
                 moved += 1
             except OSError as e:
                 self.error_flash.append((str(e), time.time()))
@@ -2139,8 +2225,8 @@ class OrbitMode:
                 push_flight(drop_pos, (cx, cy), col, label)
             self.success_flash.append((f"moved {moved} -> {dst_folder}", time.time()))
             from_name = srcs[0].parent.name if srcs else "?"
-            push_activity(from_name, dst_folder,
-                          [s.name for s in srcs[:moved]], "move")
+            push_activity(from_name, dst_folder, moved_names, "move")
+            push_undo(undo_pairs)
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2847,6 +2933,7 @@ class App:
 
             self._draw_hud(img)
             render_activity(img)
+            render_undo_toast(img)
             self._draw_hand_debug(img, hands)
             if tab_bar is not None:
                 x1, y1, x2, y2, prog = tab_bar
@@ -2883,6 +2970,13 @@ class App:
                     self.iron_man = False
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style
+            elif k in (ord('z'), ord('Z')):
+                status = undo_last_move()
+                _set_undo_toast(status)
+                # Refresh whichever mode is showing files so cards repopulate.
+                if hasattr(mode, "refresh"):
+                    try: mode.refresh()
+                    except Exception: pass
         self.cap.release()
         cv2.destroyAllWindows()
 
