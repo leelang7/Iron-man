@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+
+# Air Control runtime workspace (sample files + user-copied artifacts)
+air_workspace/
+
+# Claude / IDE session logs
+*.jsonl
+.vscode/
+.idea/
+
+# OS noise
+Thumbs.db
+.DS_Store

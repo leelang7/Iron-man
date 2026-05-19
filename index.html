@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>위험한 데이브 - Dangerous Dave Revision</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #111;
+    color: #fff;
+    font-family: 'Courier New', monospace;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    min-height: 100vh;
+    user-select: none;
+  }
+  h1 {
+    margin: 6px 0 10px;
+    font-size: 24px;
+    color: #ffcb05;
+    text-shadow: 2px 2px 0 #b00, 4px 4px 0 #500;
+    letter-spacing: 2px;
+  }
+  #game {
+    border: 4px solid #555;
+    box-shadow: 0 0 40px rgba(255,180,0,0.25);
+    image-rendering: pixelated;
+    background: #5C94FC;
+  }
+  .info {
+    margin-top: 10px;
+    font-size: 13px;
+    color: #bbb;
+    text-align: center;
+    line-height: 1.6;
+  }
+  kbd {
+    background: #333;
+    border: 1px solid #666;
+    border-radius: 3px;
+    padding: 1px 6px;
+    color: #ffd700;
+    font-family: inherit;
+  }
+</style>
+</head>
+<body>
+<h1>위험한 데이브 — DANGEROUS DAVE REVISION</h1>
+<canvas id="game" width="640" height="416"></canvas>
+<div class="info">
+  <kbd>←</kbd> <kbd>→</kbd> 이동 &nbsp;|&nbsp;
+  <kbd>↑</kbd>/<kbd>Space</kbd> 점프 &nbsp;|&nbsp;
+  <kbd>Z</kbd> 총 발사 &nbsp;|&nbsp;
+  <kbd>C</kbd> 제트팩 ON/OFF (제트팩 사용 중에는 <kbd>↑↓</kbd>로 비행) &nbsp;|&nbsp;
+  <kbd>R</kbd> 레벨 재시작 &nbsp;|&nbsp;
+  <kbd>Enter</kbd> 시작/계속
+</div>
+
+<script>
+"use strict";
+
+// ===================== 상수 =====================
+const TILE = 32;
+const COLS = 20;
+const ROWS = 13;
+const W = COLS * TILE;   // 640
+const H = ROWS * TILE;   // 416
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const T = {
+  EMPTY: 0, BRICK: 1, DIRT: 2, WATER: 3, FIRE: 4,
+  TROPHY: 5, JETPACK: 6, GUN: 7, GEM: 8, DOOR: 9,
+  PIPE: 10, SPIKE: 11, GRASS: 12
+};
+
+const SOLID = new Set([T.BRICK, T.DIRT, T.PIPE, T.GRASS]);
+const DEADLY = new Set([T.WATER, T.FIRE, T.SPIKE]);
+
+// ===================== 레벨 디자인 =====================
+// 'P' 플레이어 시작, 'E' 적, 숫자/문자는 T 값 매핑
+// . = 빈칸,  # = 벽돌, d = 흙, g = 잔디흙, p = 파이프,
+// w = 물, f = 불, s = 가시, T = 트로피, J = 제트팩,
+// G = 총, * = 보석, D = 문, P = 플레이어, E = 적
+
+const levelMaps = [
+  // ===== Level 1: 튜토리얼 =====
+  [
+    "....................",
+    "....................",
+    "....................",
+    ".......*............",
+    ".....###............",
+    "..................D.",
+    ".........T.....#####",
+    "......###...........",
+    "...*................",
+    ".####.........##....",
+    "....................",
+    "P..................E",
+    "gggggggggggggggggggg"
+  ],
+  // ===== Level 2: 제트팩 도전 =====
+  [
+    "....................",
+    "........*...........",
+    ".....###............",
+    "..............*.....",
+    "........f...####..D.",
+    "..J..######......##.",
+    "....................",
+    "....T...............",
+    "..####...E....####..",
+    "....................",
+    ".............*......",
+    "P.....####...####..E",
+    "gggggggggggggggggggg"
+  ],
+  // ===== Level 3: 위험천만 =====
+  [
+    ".........T..........",
+    ".......#####........",
+    "....................",
+    "..G..E...*.....*....",
+    ".####.#####..#####..",
+    "....................",
+    "........*.........D.",
+    "......####......####",
+    "..............s.....",
+    "...E.............*..",
+    ".####..wwwwww..####.",
+    "P..................E",
+    "gggggggggggggggggggg"
+  ]
+];
+
+function parseLevel(map) {
+  const grid = [];
+  const enemies = [];
+  let playerStart = { x: 1 * TILE, y: 1 * TILE };
+  for (let r = 0; r < ROWS; r++) {
+    const row = [];
+    const line = map[r] || "....................";
+    for (let c = 0; c < COLS; c++) {
+      const ch = line[c] || '.';
+      switch (ch) {
+        case '#': row.push(T.BRICK); break;
+        case 'd': row.push(T.DIRT); break;
+        case 'g': row.push(T.GRASS); break;
+        case 'p': row.push(T.PIPE); break;
+        case 'w': row.push(T.WATER); break;
+        case 'f': row.push(T.FIRE); break;
+        case 's': row.push(T.SPIKE); break;
+        case 'T': row.push(T.TROPHY); break;
+        case 'J': row.push(T.JETPACK); break;
+        case 'G': row.push(T.GUN); break;
+        case '*': row.push(T.GEM); break;
+        case 'D': row.push(T.DOOR); break;
+        case 'P':
+          row.push(T.EMPTY);
+          playerStart = { x: c * TILE, y: r * TILE };
+          break;
+        case 'E':
+          row.push(T.EMPTY);
+          enemies.push({
+            x: c * TILE, y: r * TILE,
+            vx: -1.2, vy: 0,
+            w: 28, h: 28,
+            alive: true, anim: 0, baseY: r * TILE
+          });
+          break;
+        default: row.push(T.EMPTY);
+      }
+    }
+    grid.push(row);
+  }
+  return { grid, enemies, playerStart };
+}
+
+// ===================== 게임 상태 =====================
+const game = {
+  state: 'title', // 'title' | 'playing' | 'dead' | 'levelclear' | 'gameover' | 'win'
+  levelIndex: 0,
+  level: null,
+  player: null,
+  bullets: [],
+  particles: [],
+  score: 0,
+  lives: 3,
+  flash: 0,
+  message: '',
+  messageTimer: 0,
+  frame: 0
+};
+
+function newPlayer(start) {
+  return {
+    x: start.x, y: start.y,
+    vx: 0, vy: 0,
+    w: 22, h: 28,
+    onGround: false,
+    facing: 1,
+    walking: 0,
+    hasJetpack: false,
+    jetpackOn: false,
+    jetpackFuel: 0,
+    hasGun: false,
+    hasTrophy: false,
+    invuln: 0,
+    shootCD: 0
+  };
+}
+
+function loadLevel(i) {
+  const parsed = parseLevel(levelMaps[i]);
+  game.level = parsed;
+  game.player = newPlayer(parsed.playerStart);
+  game.bullets = [];
+  game.particles = [];
+  game.message = `LEVEL ${i + 1}`;
+  game.messageTimer = 90;
+}
+
+// ===================== 입력 =====================
+const keys = {};
+const pressed = {};
+window.addEventListener('keydown', e => {
+  if (!keys[e.code]) pressed[e.code] = true;
+  keys[e.code] = true;
+  if ([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'Space', 'KeyZ', 'KeyC', 'KeyR', 'Enter'
+  ].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function consumePressed(code) {
+  if (pressed[code]) { pressed[code] = false; return true; }
+  return false;
+}
+
+// ===================== 충돌 =====================
+function tileAt(px, py) {
+  const c = Math.floor(px / TILE);
+  const r = Math.floor(py / TILE);
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return T.BRICK;
+  return game.level.grid[r][c];
+}
+
+function setTile(c, r, val) {
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+  game.level.grid[r][c] = val;
+}
+
+function rectVsSolid(x, y, w, h) {
+  const x0 = Math.floor(x / TILE);
+  const x1 = Math.floor((x + w - 1) / TILE);
+  const y0 = Math.floor(y / TILE);
+  const y1 = Math.floor((y + h - 1) / TILE);
+  for (let r = y0; r <= y1; r++) {
+    for (let c = x0; c <= x1; c++) {
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+      if (SOLID.has(game.level.grid[r][c])) return true;
+    }
+  }
+  return false;
+}
+
+function moveAndCollide(ent, dx, dy) {
+  // X축
+  const stepsX = Math.ceil(Math.abs(dx));
+  const sx = dx / Math.max(1, stepsX);
+  for (let i = 0; i < stepsX; i++) {
+    const nx = ent.x + sx;
+    if (!rectVsSolid(nx, ent.y, ent.w, ent.h)) {
+      ent.x = nx;
+    } else {
+      ent.vx = 0;
+      ent.blockedX = true;
+      break;
+    }
+  }
+  // Y축
+  ent.onGround = false;
+  const stepsY = Math.ceil(Math.abs(dy));
+  const sy = dy / Math.max(1, stepsY);
+  for (let i = 0; i < stepsY; i++) {
+    const ny = ent.y + sy;
+    if (!rectVsSolid(ent.x, ny, ent.w, ent.h)) {
+      ent.y = ny;
+    } else {
+      if (sy > 0) ent.onGround = true;
+      ent.vy = 0;
+      break;
+    }
+  }
+}
+
+// ===================== 플레이어 업데이트 =====================
+function updatePlayer() {
+  const p = game.player;
+  const SPD = 2.6;
+  const JUMP = -11;
+  const GRAV = 0.55;
+
+  // 좌우 이동
+  if (keys['ArrowLeft']) { p.vx = -SPD; p.facing = -1; p.walking++; }
+  else if (keys['ArrowRight']) { p.vx = SPD; p.facing = 1; p.walking++; }
+  else { p.vx = 0; p.walking = 0; }
+
+  // 제트팩 토글
+  if (consumePressed('KeyC') && p.hasJetpack && p.jetpackFuel > 0) {
+    p.jetpackOn = !p.jetpackOn;
+  }
+  if (p.jetpackFuel <= 0) p.jetpackOn = false;
+
+  // 점프 또는 제트팩 비행
+  if (p.jetpackOn) {
+    if (keys['ArrowUp']) p.vy = -SPD;
+    else if (keys['ArrowDown']) p.vy = SPD;
+    else p.vy = 0;
+    p.jetpackFuel -= 0.25;
+    if (game.frame % 4 === 0) {
+      game.particles.push({
+        x: p.x + p.w / 2 + (Math.random() - 0.5) * 6,
+        y: p.y + p.h,
+        vx: (Math.random() - 0.5) * 1.5,
+        vy: 1 + Math.random(),
+        life: 18, color: ['#fff', '#ffd700', '#ff8800'][Math.floor(Math.random() * 3)]
+      });
+    }
+  } else {
+    if ((consumePressed('Space') || consumePressed('ArrowUp')) && p.onGround) {
+      p.vy = JUMP;
+    }
+    p.vy += GRAV;
+    if (p.vy > 14) p.vy = 14;
+  }
+
+  // 총 발사
+  if (p.shootCD > 0) p.shootCD--;
+  if (keys['KeyZ'] && p.hasGun && p.shootCD <= 0) {
+    game.bullets.push({
+      x: p.x + p.w / 2,
+      y: p.y + p.h / 2 - 2,
+      vx: 7 * p.facing,
+      life: 60,
+      friendly: true
+    });
+    p.shootCD = 18;
+  }
+
+  ent_move(p);
+
+  // 화면 밖 (좌우)
+  if (p.x < 0) p.x = 0;
+  if (p.x + p.w > W) p.x = W - p.w;
+  // 떨어짐 사망
+  if (p.y > H) killPlayer();
+
+  // 무적 시간
+  if (p.invuln > 0) p.invuln--;
+
+  // 아이템/위험 충돌 (격자 검사)
+  const cx0 = Math.floor(p.x / TILE);
+  const cx1 = Math.floor((p.x + p.w - 1) / TILE);
+  const cy0 = Math.floor(p.y / TILE);
+  const cy1 = Math.floor((p.y + p.h - 1) / TILE);
+  for (let r = cy0; r <= cy1; r++) {
+    for (let c = cx0; c <= cx1; c++) {
+      if (r < 0 || c < 0 || r >= ROWS || c >= COLS) continue;
+      const t = game.level.grid[r][c];
+      if (DEADLY.has(t) && p.invuln <= 0) {
+        killPlayer(); return;
+      }
+      switch (t) {
+        case T.TROPHY:
+          setTile(c, r, T.EMPTY);
+          p.hasTrophy = true;
+          game.score += 1000;
+          showMessage('★ 트로피 획득! 문으로 가라! ★', 120);
+          spawnSparkle(c * TILE + 16, r * TILE + 16, '#ffd700');
+          break;
+        case T.JETPACK:
+          setTile(c, r, T.EMPTY);
+          p.hasJetpack = true;
+          p.jetpackFuel = 200;
+          game.score += 500;
+          showMessage('제트팩 획득! C 키로 사용', 120);
+          spawnSparkle(c * TILE + 16, r * TILE + 16, '#00e6ff');
+          break;
+        case T.GUN:
+          setTile(c, r, T.EMPTY);
+          p.hasGun = true;
+          game.score += 500;
+          showMessage('총 획득! Z 키로 발사', 120);
+          spawnSparkle(c * TILE + 16, r * TILE + 16, '#ff5050');
+          break;
+        case T.GEM:
+          setTile(c, r, T.EMPTY);
+          game.score += 100;
+          spawnSparkle(c * TILE + 16, r * TILE + 16, '#a0f');
+          break;
+        case T.DOOR:
+          if (p.hasTrophy) {
+            game.state = 'levelclear';
+            game.messageTimer = 140;
+            game.score += 2000;
+          }
+          break;
+      }
+    }
+  }
+}
+
+function ent_move(ent) {
+  ent.blockedX = false;
+  moveAndCollide(ent, ent.vx, 0);
+  moveAndCollide(ent, 0, ent.vy);
+}
+
+function killPlayer() {
+  if (game.player.invuln > 0) return;
+  game.lives--;
+  spawnExplosion(game.player.x + game.player.w / 2, game.player.y + game.player.h / 2, '#ff3030');
+  game.flash = 12;
+  if (game.lives < 0) {
+    game.state = 'gameover';
+  } else {
+    game.state = 'dead';
+    game.messageTimer = 70;
+  }
+}
+
+// ===================== 적 =====================
+function updateEnemies() {
+  for (const e of game.level.enemies) {
+    if (!e.alive) continue;
+    e.anim++;
+    e.vy += 0.5;
+    if (e.vy > 10) e.vy = 10;
+    ent_move(e);
+    // 절벽이나 벽 만나면 방향 전환
+    const aheadX = e.vx < 0 ? e.x - 2 : e.x + e.w + 2;
+    const footY = e.y + e.h + 2;
+    if (e.blockedX || !rectVsSolid(aheadX, footY, 2, 2)) {
+      e.vx = -e.vx;
+    }
+    // 플레이어와 충돌
+    if (rectsOverlap(e, game.player) && game.player.invuln <= 0) {
+      killPlayer();
+    }
+    // 총알과 충돌
+    for (const b of game.bullets) {
+      if (b.dead) continue;
+      if (b.x > e.x && b.x < e.x + e.w && b.y > e.y && b.y < e.y + e.h) {
+        e.alive = false;
+        b.dead = true;
+        game.score += 300;
+        spawnExplosion(e.x + e.w / 2, e.y + e.h / 2, '#ff8800');
+      }
+    }
+  }
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// ===================== 총알 / 파티클 =====================
+function updateBullets() {
+  for (const b of game.bullets) {
+    if (b.dead) continue;
+    b.x += b.vx;
+    b.life--;
+    if (b.life <= 0) b.dead = true;
+    if (rectVsSolid(b.x - 2, b.y - 2, 4, 4)) {
+      b.dead = true;
+      spawnSparkle(b.x, b.y, '#fff');
+    }
+  }
+  game.bullets = game.bullets.filter(b => !b.dead);
+}
+
+function updateParticles() {
+  for (const p of game.particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.gravity) p.vy += p.gravity;
+    p.life--;
+  }
+  game.particles = game.particles.filter(p => p.life > 0);
+}
+
+function spawnExplosion(x, y, color) {
+  for (let i = 0; i < 20; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = 1 + Math.random() * 3;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s,
+      gravity: 0.15,
+      life: 25 + Math.random() * 15,
+      color
+    });
+  }
+}
+
+function spawnSparkle(x, y, color) {
+  for (let i = 0; i < 10; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = 0.5 + Math.random() * 1.5;
+    game.particles.push({
+      x, y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s - 1,
+      gravity: 0.08,
+      life: 30,
+      color
+    });
+  }
+}
+
+function showMessage(msg, frames) {
+  game.message = msg;
+  game.messageTimer = frames;
+}
+
+// ===================== 드로잉 =====================
+function draw() {
+  // 하늘
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+  skyGrad.addColorStop(0, '#5C94FC');
+  skyGrad.addColorStop(1, '#a4d6ff');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // 배경 구름
+  drawClouds();
+
+  // 타일
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const t = game.level.grid[r][c];
+      if (t === T.EMPTY) continue;
+      drawTile(c * TILE, r * TILE, t);
+    }
+  }
+
+  // 적
+  for (const e of game.level.enemies) {
+    if (e.alive) drawEnemy(e);
+  }
+
+  // 총알
+  for (const b of game.bullets) {
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(b.x - 4, b.y - 1, 8, 3);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(b.x - 2, b.y - 0.5, 4, 1.5);
+  }
+
+  // 플레이어
+  drawPlayer();
+
+  // 파티클
+  for (const p of game.particles) {
+    ctx.fillStyle = p.color;
+    const sz = Math.max(1, Math.floor(p.life / 8));
+    ctx.fillRect(Math.floor(p.x - sz / 2), Math.floor(p.y - sz / 2), sz, sz);
+  }
+
+  // HUD
+  drawHUD();
+
+  // 메시지
+  if (game.messageTimer > 0) {
+    drawMessage();
+    game.messageTimer--;
+  }
+
+  // 플래시
+  if (game.flash > 0) {
+    ctx.fillStyle = `rgba(255,80,80,${game.flash / 12})`;
+    ctx.fillRect(0, 0, W, H);
+    game.flash--;
+  }
+
+  // 상태별 오버레이
+  if (game.state === 'title') drawTitleScreen();
+  else if (game.state === 'gameover') drawGameOver();
+  else if (game.state === 'win') drawWinScreen();
+  else if (game.state === 'levelclear') drawLevelClear();
+}
+
+function drawClouds() {
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  const offset = (game.frame * 0.15) % W;
+  const clouds = [[60, 40], [200, 70], [380, 50], [500, 30]];
+  for (const [cx, cy] of clouds) {
+    const x = ((cx - offset) % W + W) % W;
+    ctx.beginPath();
+    ctx.arc(x, cy, 14, 0, Math.PI * 2);
+    ctx.arc(x + 14, cy - 4, 16, 0, Math.PI * 2);
+    ctx.arc(x + 30, cy, 13, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawTile(x, y, t) {
+  switch (t) {
+    case T.BRICK: {
+      ctx.fillStyle = '#a8341c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.strokeStyle = '#5a1a0d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+      // 벽돌 패턴
+      ctx.beginPath();
+      ctx.moveTo(x, y + 16); ctx.lineTo(x + TILE, y + 16);
+      ctx.moveTo(x + 16, y); ctx.lineTo(x + 16, y + 16);
+      ctx.moveTo(x + 8, y + 16); ctx.lineTo(x + 8, y + TILE);
+      ctx.moveTo(x + 24, y + 16); ctx.lineTo(x + 24, y + TILE);
+      ctx.stroke();
+      // 하이라이트
+      ctx.fillStyle = 'rgba(255,200,150,0.25)';
+      ctx.fillRect(x + 2, y + 2, TILE - 4, 2);
+      break;
+    }
+    case T.DIRT: {
+      ctx.fillStyle = '#7a4a1c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#5a3614';
+      for (let i = 0; i < 5; i++) {
+        const px = x + ((i * 7 + (y / 4 | 0)) % TILE);
+        const py = y + ((i * 11 + (x / 4 | 0)) % TILE);
+        ctx.fillRect(px, py, 2, 2);
+      }
+      break;
+    }
+    case T.GRASS: {
+      ctx.fillStyle = '#7a4a1c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#3aaa3a';
+      ctx.fillRect(x, y, TILE, 6);
+      ctx.fillStyle = '#2d8a2d';
+      for (let i = 0; i < TILE; i += 4) {
+        ctx.fillRect(x + i, y + 6, 2, 2);
+      }
+      break;
+    }
+    case T.WATER: {
+      const wave = Math.sin((game.frame + x) * 0.1) * 2;
+      ctx.fillStyle = '#1060d0';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#3090f0';
+      ctx.fillRect(x, y + wave, TILE, 4);
+      ctx.fillStyle = '#80c0ff';
+      ctx.fillRect(x + 4, y + wave + 1, 6, 1);
+      ctx.fillRect(x + 18, y + wave + 1, 8, 1);
+      break;
+    }
+    case T.FIRE: {
+      const f = (game.frame * 0.3 + x) % 6;
+      ctx.fillStyle = '#ff3300';
+      ctx.beginPath();
+      ctx.moveTo(x, y + TILE);
+      ctx.lineTo(x + 6, y + 8 + f);
+      ctx.lineTo(x + 16, y + 2);
+      ctx.lineTo(x + 26, y + 8 - f);
+      ctx.lineTo(x + TILE, y + TILE);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffcc00';
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y + TILE);
+      ctx.lineTo(x + 16, y + 10);
+      ctx.lineTo(x + 24, y + TILE);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case T.SPIKE: {
+      ctx.fillStyle = '#888';
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x + i * 8, y + TILE);
+        ctx.lineTo(x + i * 8 + 4, y + 8);
+        ctx.lineTo(x + i * 8 + 8, y + TILE);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ccc';
+      for (let i = 0; i < 4; i++) {
+        ctx.fillRect(x + i * 8 + 3, y + 12, 1, 12);
+      }
+      break;
+    }
+    case T.TROPHY: {
+      const yo = Math.sin(game.frame * 0.1) * 2;
+      ctx.fillStyle = '#ffd700';
+      ctx.fillRect(x + 8, y + 6 + yo, 16, 14);
+      ctx.fillRect(x + 4, y + 6 + yo, 4, 8);
+      ctx.fillRect(x + 24, y + 6 + yo, 4, 8);
+      ctx.fillRect(x + 10, y + 20 + yo, 12, 4);
+      ctx.fillRect(x + 6, y + 24 + yo, 20, 3);
+      ctx.fillStyle = '#fff7a0';
+      ctx.fillRect(x + 10, y + 8 + yo, 3, 8);
+      // 반짝임
+      if ((game.frame >> 2) % 8 < 2) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x + 14, y + 2 + yo, 2, 2);
+        ctx.fillRect(x + 13, y + 3 + yo, 4, 1);
+      }
+      break;
+    }
+    case T.JETPACK: {
+      ctx.fillStyle = '#888';
+      ctx.fillRect(x + 8, y + 8, 16, 16);
+      ctx.fillStyle = '#444';
+      ctx.fillRect(x + 6, y + 22, 6, 4);
+      ctx.fillRect(x + 20, y + 22, 6, 4);
+      ctx.fillStyle = '#00e6ff';
+      ctx.fillRect(x + 12, y + 10, 8, 10);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x + 14, y + 11, 2, 4);
+      break;
+    }
+    case T.GUN: {
+      ctx.fillStyle = '#333';
+      ctx.fillRect(x + 6, y + 14, 20, 6);
+      ctx.fillRect(x + 22, y + 12, 6, 10);
+      ctx.fillStyle = '#666';
+      ctx.fillRect(x + 8, y + 15, 14, 1);
+      ctx.fillStyle = '#a52';
+      ctx.fillRect(x + 10, y + 20, 6, 4);
+      break;
+    }
+    case T.GEM: {
+      const yo = Math.sin(game.frame * 0.15 + x) * 1.5;
+      ctx.fillStyle = '#a020f0';
+      ctx.beginPath();
+      ctx.moveTo(x + 16, y + 4 + yo);
+      ctx.lineTo(x + 26, y + 16 + yo);
+      ctx.lineTo(x + 16, y + 28 + yo);
+      ctx.lineTo(x + 6, y + 16 + yo);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#e060ff';
+      ctx.beginPath();
+      ctx.moveTo(x + 16, y + 6 + yo);
+      ctx.lineTo(x + 22, y + 14 + yo);
+      ctx.lineTo(x + 16, y + 16 + yo);
+      ctx.lineTo(x + 10, y + 14 + yo);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x + 12, y + 10 + yo, 2, 2);
+      break;
+    }
+    case T.DOOR: {
+      ctx.fillStyle = '#3a2a1a';
+      ctx.fillRect(x + 4, y + 2, 24, 30);
+      ctx.fillStyle = '#8a5a2a';
+      ctx.fillRect(x + 6, y + 4, 20, 26);
+      // 문 패널
+      ctx.strokeStyle = '#3a2a1a';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 9, y + 7, 14, 10);
+      ctx.strokeRect(x + 9, y + 19, 14, 9);
+      // 손잡이
+      ctx.fillStyle = game.player && game.player.hasTrophy ? '#ffd700' : '#888';
+      ctx.beginPath();
+      ctx.arc(x + 20, y + 18, 2, 0, Math.PI * 2);
+      ctx.fill();
+      if (game.player && game.player.hasTrophy) {
+        // 빛나는 효과
+        ctx.fillStyle = 'rgba(255,215,0,0.3)';
+        ctx.fillRect(x - 2, y - 2, 36, 36);
+      }
+      break;
+    }
+  }
+}
+
+function drawPlayer() {
+  const p = game.player;
+  if (p.invuln > 0 && (p.invuln >> 1) % 2 === 0) return;
+
+  const x = Math.floor(p.x);
+  const y = Math.floor(p.y);
+  const step = Math.floor(p.walking / 6) % 2;
+
+  // 다리
+  ctx.fillStyle = '#5050d0';
+  if (p.onGround && p.walking > 0) {
+    if (step === 0) {
+      ctx.fillRect(x + 4, y + 22, 6, 6);
+      ctx.fillRect(x + 14, y + 20, 6, 8);
+    } else {
+      ctx.fillRect(x + 4, y + 20, 6, 8);
+      ctx.fillRect(x + 14, y + 22, 6, 6);
+    }
+  } else {
+    ctx.fillRect(x + 4, y + 20, 6, 8);
+    ctx.fillRect(x + 14, y + 20, 6, 8);
+  }
+  // 신발
+  ctx.fillStyle = '#222';
+  ctx.fillRect(x + 3, y + 27, 8, 2);
+  ctx.fillRect(x + 13, y + 27, 8, 2);
+
+  // 몸통(파란 셔츠)
+  ctx.fillStyle = '#3060e0';
+  ctx.fillRect(x + 3, y + 12, 18, 10);
+  // 셔츠 무늬
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + 11, y + 14, 2, 6);
+
+  // 팔
+  ctx.fillStyle = '#3060e0';
+  if (p.hasGun && p.facing === 1) {
+    ctx.fillRect(x + 18, y + 14, 6, 3);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(x + 22, y + 13, 4, 5);
+  } else if (p.hasGun && p.facing === -1) {
+    ctx.fillRect(x - 2, y + 14, 6, 3);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(x - 4, y + 13, 4, 5);
+  } else {
+    ctx.fillRect(x - 1, y + 13, 4, 7);
+    ctx.fillRect(x + 19, y + 13, 4, 7);
+  }
+
+  // 얼굴 (살색)
+  ctx.fillStyle = '#ffcc99';
+  ctx.fillRect(x + 5, y + 4, 14, 10);
+  // 입
+  ctx.fillStyle = '#a04030';
+  ctx.fillRect(x + 9 + (p.facing > 0 ? 2 : 0), y + 11, 4, 1);
+  // 눈
+  ctx.fillStyle = '#000';
+  if (p.facing > 0) {
+    ctx.fillRect(x + 13, y + 7, 2, 2);
+    ctx.fillRect(x + 9, y + 7, 2, 2);
+  } else {
+    ctx.fillRect(x + 8, y + 7, 2, 2);
+    ctx.fillRect(x + 12, y + 7, 2, 2);
+  }
+  // 모자(빨간색)
+  ctx.fillStyle = '#d02020';
+  ctx.fillRect(x + 3, y, 18, 5);
+  ctx.fillRect(x + (p.facing > 0 ? 18 : -3), y + 3, 7, 3);
+  // 모자 띠
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + 3, y + 4, 18, 1);
+
+  // 제트팩
+  if (p.hasJetpack) {
+    ctx.fillStyle = '#aaa';
+    ctx.fillRect(x + (p.facing > 0 ? -3 : 21), y + 12, 4, 10);
+    ctx.fillStyle = '#00e6ff';
+    ctx.fillRect(x + (p.facing > 0 ? -2 : 22), y + 14, 2, 4);
+    if (p.jetpackOn) {
+      ctx.fillStyle = '#ff8800';
+      ctx.fillRect(x + (p.facing > 0 ? -3 : 21), y + 22, 4, 3 + Math.random() * 4);
+    }
+  }
+}
+
+function drawEnemy(e) {
+  const x = Math.floor(e.x);
+  const y = Math.floor(e.y);
+  const bob = Math.sin(e.anim * 0.1) * 1.5;
+
+  // 몸체 (보라색 외계인)
+  ctx.fillStyle = '#7028a0';
+  ctx.fillRect(x + 4, y + 6 + bob, 20, 18);
+  // 머리/뿔
+  ctx.fillStyle = '#9038c0';
+  ctx.fillRect(x + 6, y + 2 + bob, 16, 6);
+  ctx.fillRect(x + 8, y + bob, 3, 3);
+  ctx.fillRect(x + 17, y + bob, 3, 3);
+  // 눈
+  const eyeOpen = (e.anim >> 4) % 8 !== 0;
+  ctx.fillStyle = '#ff3030';
+  if (eyeOpen) {
+    ctx.fillRect(x + 8, y + 10 + bob, 4, 4);
+    ctx.fillRect(x + 16, y + 10 + bob, 4, 4);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x + 9, y + 11 + bob, 1, 1);
+    ctx.fillRect(x + 17, y + 11 + bob, 1, 1);
+  } else {
+    ctx.fillRect(x + 8, y + 12 + bob, 4, 1);
+    ctx.fillRect(x + 16, y + 12 + bob, 4, 1);
+  }
+  // 입(이빨)
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + 10, y + 17 + bob, 2, 3);
+  ctx.fillRect(x + 14, y + 17 + bob, 2, 3);
+  ctx.fillRect(x + 18, y + 17 + bob, 2, 3);
+  // 다리
+  ctx.fillStyle = '#5018a0';
+  const step = Math.floor(e.anim / 8) % 2;
+  if (step === 0) {
+    ctx.fillRect(x + 5, y + 24, 5, 4);
+    ctx.fillRect(x + 18, y + 22, 5, 6);
+  } else {
+    ctx.fillRect(x + 5, y + 22, 5, 6);
+    ctx.fillRect(x + 18, y + 24, 5, 4);
+  }
+}
+
+function drawHUD() {
+  // 상단 바
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, W, 24);
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 14px Courier New';
+  ctx.textAlign = 'left';
+  ctx.fillText(`SCORE: ${String(game.score).padStart(6, '0')}`, 8, 17);
+  ctx.fillText(`LEVEL: ${game.levelIndex + 1}`, 200, 17);
+  ctx.fillStyle = '#ff6060';
+  ctx.fillText(`LIVES: ${'♥'.repeat(Math.max(0, game.lives))}`, 320, 17);
+
+  const p = game.player;
+  if (p) {
+    let rightX = 480;
+    if (p.hasTrophy) { ctx.fillStyle = '#ffd700'; ctx.fillText('★ TROPHY', rightX, 17); rightX += 90; }
+    if (p.hasGun) { ctx.fillStyle = '#fff'; ctx.fillText('GUN', rightX, 17); rightX += 40; }
+    if (p.hasJetpack) {
+      const pct = Math.floor(p.jetpackFuel / 2);
+      ctx.fillStyle = '#00e6ff';
+      ctx.fillText(`JET:${pct}%`, rightX, 17);
+    }
+  }
+}
+
+function drawMessage() {
+  ctx.textAlign = 'center';
+  const a = Math.min(1, game.messageTimer / 30);
+  ctx.fillStyle = `rgba(0,0,0,${0.6 * a})`;
+  ctx.fillRect(W / 2 - 200, H / 2 - 24, 400, 40);
+  ctx.fillStyle = `rgba(255,215,0,${a})`;
+  ctx.font = 'bold 18px Courier New';
+  ctx.fillText(game.message, W / 2, H / 2 + 4);
+}
+
+function drawTitleScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 36px Courier New';
+  ctx.fillText('위험한 데이브', W / 2, 110);
+  ctx.fillStyle = '#ff5050';
+  ctx.font = 'bold 22px Courier New';
+  ctx.fillText('DANGEROUS DAVE: REVISION', W / 2, 150);
+  ctx.fillStyle = '#fff';
+  ctx.font = '14px Courier New';
+  ctx.fillText('★ 트로피를 모아서 문을 통과하라! ★', W / 2, 200);
+  ctx.fillText('적과 함정을 피하고, 제트팩과 총을 활용하라.', W / 2, 224);
+  ctx.fillStyle = '#aaff80';
+  ctx.font = 'bold 18px Courier New';
+  if ((game.frame >> 4) % 2 === 0) {
+    ctx.fillText('▶  Press ENTER to Start  ◀', W / 2, 290);
+  }
+  ctx.fillStyle = '#888';
+  ctx.font = '11px Courier New';
+  ctx.fillText('Original by John Romero (1988) — Revision by Claude', W / 2, 360);
+  ctx.fillText('Total levels: 3', W / 2, 376);
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(80,0,0,0.85)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff5050';
+  ctx.font = 'bold 42px Courier New';
+  ctx.fillText('GAME OVER', W / 2, 180);
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px Courier New';
+  ctx.fillText(`최종 점수: ${game.score}`, W / 2, 220);
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 16px Courier New';
+  if ((game.frame >> 4) % 2 === 0) {
+    ctx.fillText('Press ENTER to restart', W / 2, 280);
+  }
+}
+
+function drawWinScreen() {
+  ctx.fillStyle = 'rgba(0,40,0,0.85)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 38px Courier New';
+  ctx.fillText('★ CONGRATULATIONS! ★', W / 2, 140);
+  ctx.fillStyle = '#aaff80';
+  ctx.font = 'bold 22px Courier New';
+  ctx.fillText('데이브가 모든 위험을 극복했다!', W / 2, 190);
+  ctx.fillStyle = '#fff';
+  ctx.font = '18px Courier New';
+  ctx.fillText(`최종 점수: ${game.score}`, W / 2, 240);
+  ctx.font = '14px Courier New';
+  ctx.fillStyle = '#ffd700';
+  if ((game.frame >> 4) % 2 === 0) {
+    ctx.fillText('Press ENTER to play again', W / 2, 300);
+  }
+}
+
+function drawLevelClear() {
+  ctx.fillStyle = 'rgba(0,0,80,0.7)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 32px Courier New';
+  ctx.fillText(`LEVEL ${game.levelIndex + 1} CLEAR!`, W / 2, 170);
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px Courier New';
+  ctx.fillText(`+2000 보너스 점수`, W / 2, 210);
+}
+
+// ===================== 메인 루프 =====================
+function update() {
+  game.frame++;
+
+  if (game.state === 'title') {
+    if (consumePressed('Enter')) {
+      game.score = 0;
+      game.lives = 3;
+      game.levelIndex = 0;
+      loadLevel(0);
+      game.state = 'playing';
+    }
+    return;
+  }
+
+  if (game.state === 'gameover' || game.state === 'win') {
+    if (consumePressed('Enter')) {
+      game.state = 'title';
+    }
+    return;
+  }
+
+  if (game.state === 'dead') {
+    updateParticles();
+    if (game.messageTimer <= 0) {
+      loadLevel(game.levelIndex);
+      game.state = 'playing';
+    } else {
+      game.messageTimer--;
+    }
+    return;
+  }
+
+  if (game.state === 'levelclear') {
+    updateParticles();
+    if (game.messageTimer <= 0) {
+      game.levelIndex++;
+      if (game.levelIndex >= levelMaps.length) {
+        game.state = 'win';
+      } else {
+        loadLevel(game.levelIndex);
+        game.state = 'playing';
+      }
+    } else {
+      game.messageTimer--;
+    }
+    return;
+  }
+
+  if (game.state === 'playing') {
+    if (consumePressed('KeyR')) {
+      loadLevel(game.levelIndex);
+      return;
+    }
+    updatePlayer();
+    if (game.state !== 'playing') return; // 죽음 처리됐을 수도 있음
+    updateEnemies();
+    updateBullets();
+    updateParticles();
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// 시작
+loadLevel(0); // 타이틀 배경용으로 첫 레벨 로드
+game.state = 'title';
+loop();
+</script>
+</body>
+</html>
