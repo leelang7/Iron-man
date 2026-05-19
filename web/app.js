@@ -793,6 +793,55 @@ const Pulses = {
   },
 };
 
+// Live FPS sparkline. Reads the smoothed `fps` from the main loop into a
+// 60-sample ring; renders an 80x14 chart in the top HUD strip with color
+// coded by health (green > 50, yellow > 30, red below).
+const FpsChart = {
+  samples: new Array(60).fill(0),
+  idx: 0,
+  push(v) {
+    this.samples[this.idx] = v;
+    this.idx = (this.idx + 1) % this.samples.length;
+  },
+  _color(v) {
+    if (v >= 50) return "#a0ff7c";
+    if (v >= 30) return "#ffd07c";
+    return "#ff7c8a";
+  },
+  render() {
+    // Place to the right of the Stats pill, same row (y=102).
+    const x = 240, y = 102, w = 96, h = 22;
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    fillRound(x, y, w, h, 5);
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.25)";
+    ctx.lineWidth = 1;
+    strokeRound(x + 0.5, y + 0.5, w - 1, h - 1, 5);
+    // Latest sample for the numeric readout
+    const latest = this.samples[(this.idx - 1 + this.samples.length) % this.samples.length] || 0;
+    const col = this._color(latest);
+    ctx.fillStyle = col;
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.fillText("FPS", x + 8, y + 14);
+    ctx.fillStyle = "#dcdcdc";
+    ctx.fillText(latest.toFixed(0).padStart(2, " "),
+                 x + 30, y + 14);
+    // Sparkline area: right 60% of the pill.
+    const sx = x + 50, sy = y + 4, sw = w - 56, sh = h - 8;
+    const peak = 60; // y scale, 60fps is full height
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < this.samples.length; i++) {
+      const j = (this.idx + i) % this.samples.length;
+      const v = Math.max(0, Math.min(peak, this.samples[j]));
+      const px = sx + (i / (this.samples.length - 1)) * sw;
+      const py = sy + sh - (v / peak) * sh;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  },
+};
+
 // Session stats: live counters of what the user has done since the page
 // loaded. Tucked under the top HUD bar, just inside the top-left tactical
 // bracket. Reads like a situational-awareness display.
@@ -4046,6 +4095,7 @@ async function loop() {
   lastT = now;
   fps = fps * 0.9 + (1000 / Math.max(1, dt)) * 0.1;
   fpsEl.textContent = fps.toFixed(0) + " fps";
+  FpsChart.push(fps);
 
   let hands = { L: null, R: null };
   if (video.readyState >= 2 && handLm) {
@@ -4127,6 +4177,7 @@ async function loop() {
   drawModeBadges();
   drawWorkspaceBanner();
   Stats.render();
+  FpsChart.render();
   ActivityLog.render();
   drawPinchRings(hands);
   drawHandDebug(hands);

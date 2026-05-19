@@ -1164,6 +1164,53 @@ _PULSE_LIFE = 0.9
 _PULSE_CAP = 24
 
 
+# Live FPS sparkline. 60-sample ring buffer of the smoothed self.fps from
+# App.run(); renders an 96x22 chart in the top HUD strip alongside the
+# session stats pill. Color-coded by health (green > 50, yellow > 30, red).
+_FPS_RING = [0.0] * 60
+_FPS_IDX = 0
+
+
+def fps_push(v):
+    global _FPS_IDX
+    _FPS_RING[_FPS_IDX] = float(v)
+    _FPS_IDX = (_FPS_IDX + 1) % len(_FPS_RING)
+
+
+def _fps_color(v):
+    # BGR
+    if v >= 50: return (124, 255, 160)
+    if v >= 30: return (124, 208, 255)
+    return (138, 124, 255)
+
+
+def render_fps_chart(img):
+    # Same row as the stats pill (y=102). Sits right after it (stats is ~225 wide).
+    x, y, w, h = 240, 102, 96, 22
+    overlay = img.copy()
+    rounded_rect(overlay, (x, y), (x + w, y + h),
+                 (0, 0, 0), radius=5, thickness=-1)
+    cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
+    cv2.rectangle(img, (x, y), (x + w, y + h), (124, 214, 255), 1, cv2.LINE_AA)
+    latest = _FPS_RING[(_FPS_IDX - 1) % len(_FPS_RING)]
+    col = _fps_color(latest)
+    text(img, "FPS", (x + 8, y + 16), 0.40, col, 1, shadow=False)
+    text(img, f"{latest:>2.0f}", (x + 30, y + 16), 0.40,
+         (220, 220, 220), 1, shadow=False)
+    sx, sy, sw, sh = x + 50, y + 4, w - 56, h - 8
+    peak = 60.0
+    pts = []
+    for i in range(len(_FPS_RING)):
+        j = (_FPS_IDX + i) % len(_FPS_RING)
+        v = max(0.0, min(peak, _FPS_RING[j]))
+        px = int(sx + (i / (len(_FPS_RING) - 1)) * sw)
+        py = int(sy + sh - (v / peak) * sh)
+        pts.append((px, py))
+    if len(pts) > 1:
+        pts_arr = np.array(pts, dtype=np.int32)
+        cv2.polylines(img, [pts_arr], False, col, 1, cv2.LINE_AA)
+
+
 # Session stats: live counters of dispatches/trashes/undos since launch.
 # Tucked under the top HUD bar as an ambient situational-awareness display.
 # Mirrors the web Iter 36 panel.
@@ -3778,6 +3825,7 @@ class App:
             self.particles.update_draw(img, dt)
             self.last_t = now
             self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt)
+            fps_push(self.fps)
 
             # Style overlay (vignette + scanline) goes on AFTER scene/hands but
             # BEFORE the HUD so HUD chrome reads clearly.
@@ -3787,6 +3835,7 @@ class App:
             draw_hud_frame(img)
             self._draw_hud(img)
             render_stats(img)
+            render_fps_chart(img)
             render_activity(img)
             render_undo_toast(img)
             self._draw_hand_debug(img, hands)
