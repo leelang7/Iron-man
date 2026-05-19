@@ -1880,6 +1880,48 @@ class FilesMode:
         return ((hand.tip[0] + hand.thumb[0]) // 2,
                 (hand.tip[1] + hand.thumb[1]) // 2)
 
+    def _flick_target(self, drop_pos, vel, from_name):
+        """Pick a cluster along the release-velocity vector when the drop
+        landed in dead space. Mirrors web Iter 50 flick logic.
+
+        Returns the matching (name, col, kind, rect) tuple or None.
+        Skips the from-cluster so a back-flick is a no-op."""
+        if drop_pos is None or vel is None:
+            return None
+        vx, vy = vel
+        speed = math.hypot(vx, vy)
+        if speed < 6:                          # too slow
+            return None
+        nvx, nvy = vx / speed, vy / speed
+        # Candidates: zone targets + the source rect (when grabbing from a zone)
+        cands = []
+        for (name, col, kind, (zx1, zy1, zx2, zy2)) in self._target_rects():
+            cands.append((name, col, kind, (zx1, zy1, zx2, zy2),
+                          (zx1 + zx2) // 2, (zy1 + zy2) // 2))
+        if from_name not in (None, "source"):
+            sx1, sy1, sx2, sy2 = self.SOURCE_RECT
+            cands.append(("source", C["accent"], "move",
+                          (sx1, sy1, sx2, sy2),
+                          (sx1 + sx2) // 2, (sy1 + sy2) // 2))
+        best = None
+        best_score = -1e9
+        for (name, col, kind, rect, cx, cy) in cands:
+            if name == from_name:
+                continue
+            dx = cx - drop_pos[0]
+            dy = cy - drop_pos[1]
+            dist_ = math.hypot(dx, dy)
+            if dist_ < 1:
+                continue
+            cos_a = (dx * nvx + dy * nvy) / dist_
+            if cos_a < 0.7:                    # > 45 deg off
+                continue
+            score = cos_a * 2 - dist_ / 1000
+            if score > best_score:
+                best_score = score
+                best = (name, col, kind, rect)
+        return best
+
     def update(self, hands, pinch_state):
         # PinchState already keys hysteresis state per hand label; call once per hand.
         pinch = {"Left": pinch_state.update(hands["Left"]),
@@ -1978,6 +2020,22 @@ class FilesMode:
                                         and self.grabbed_from not in (None, "source")):
                                     self._execute_move(self.grabbed_path, "source",
                                                        C["accent"], self.SOURCE_RECT)
+                                    handled = True
+                                # Flick fallback: release with momentum throws
+                                # toward whichever cluster lies along the velocity
+                                # vector, even when the drop landed in dead space.
+                                if not handled:
+                                    flicked = self._flick_target(drop, self.drag_vel,
+                                                                 self.grabbed_from)
+                                    if flicked is not None:
+                                        fname, fcol, fkind, frect = flicked
+                                        if fkind == "trash":
+                                            self.pending_trash = (self.grabbed_path,
+                                                                  (fname, fcol, fkind, frect),
+                                                                  time.time(), confirm_hand)
+                                        else:
+                                            self._execute_move(self.grabbed_path, fname,
+                                                               fcol, frect)
                             self.grabbed_path = None
                             self.grabbed_from = None
                             self.grabbed_by = None
