@@ -1,12 +1,14 @@
 # air-control / web
 
-Visual-only track. Separate from `air_control.py`. Same gesture vocabulary,
-different aesthetic (data-viz network on pure black, monospace), and runs
-entirely in the browser with MediaPipe Tasks Vision (GPU).
+Browser-native gesture file control. Same vocabulary as `air_control.py`,
+different aesthetic — pure black canvas, JetBrains Mono, four viz modes,
+holographic grid floor — and runs entirely in Chrome / Edge with
+MediaPipe Tasks Vision (GPU).
 
-No real file operations — files are nodes in a force-directed graph and
-"move" only on screen. The Python track stays the canonical one for actual
-disk control.
+Real disk operations are wired in via the File System Access API. Press
+`O`, pick a workspace folder, and every move / trash / undo hits the
+real filesystem. Without a workspace it stays in pure-demo mode and
+nothing on disk changes.
 
 ## Run
 
@@ -20,37 +22,105 @@ Then open <http://localhost:8000> in Chrome or Edge.
 
 (Why a server? Browser ES modules + MediaPipe WASM both fail under `file://`.)
 
-Grant the page camera permission when prompted.
+Grant the page camera permission when prompted. Press `?` in-app for the
+full reference card.
 
-## Controls
+## Modes
 
-| Key  | Effect                                                    |
-| ---- | --------------------------------------------------------- |
-| `M`  | Toggle face mesh tesselation wireframe                    |
-| `F`  | Toggle face mosaic mask (privacy)                         |
-| `R`  | Re-scatter the layout                                     |
+Tabs at the top, switched by index-finger dwell, `TAB`, or `1`-`4`:
 
-Pinch (either hand) + drag a file node onto a different cluster center to
-visually move it. Open the pinch to drop. The cluster the node lands
-nearest becomes its new parent.
+- **FILES** — fixed left/right panels. Source list on the left, target
+  zones on the right. Pinch + drag a file chip across. Flick-release
+  throws it along the velocity vector even when the cursor isn't over
+  a zone.
+- **ORBIT** — 3D folders floating in space on a holographic grid floor.
+  Palm to pan, both palms to zoom, fist (0.7 s) to reset, point + dwell
+  to drill in.
+- **TOPO** — 3D force-directed network of files orbiting their cluster
+  centers. Same camera gestures as Orbit. Drag a node to a new cluster
+  to move the underlying file.
+- **PAINT** — variable-width brush driven by pinch ratio, neon glow,
+  fist undo, palm clear.
+
+Every dispatch fires shockwave rings, connection-line pulses, +/-
+delta badges over the affected clusters, a stacked-card carry visual
+when multi-file, a synthesized "drop" tone, and an activity-feed entry
+that lingers for 30 s.
+
+## Gestures
+
+| Gesture              | Effect                                                  |
+| -------------------- | ------------------------------------------------------- |
+| pinch                | grab a file / folder                                    |
+| pinch + drag         | carry a file to a cluster                               |
+| release pinch        | drop on the hovered cluster                             |
+| release with motion  | flick — throws toward the cluster the velocity aims at  |
+| palm (any hand)      | pan camera (Orbit / Topo) or clear (Paint)              |
+| both palms           | zoom (Orbit / Topo)                                     |
+| fist (held 0.7 s)    | reset 3D view (Orbit / Topo) or undo stroke (Paint)     |
+| point + dwell 0.6 s  | drill into a folder or switch tab                       |
+| point at top/bottom edge | scroll long file lists                              |
+
+The trash cluster requires a two-hand fist confirm within 3 seconds —
+the rim and countdown bar saturate red in the final 30 % of the window
+so it's hard to miss.
+
+## Keys
+
+| Key       | Effect                                                  |
+| --------- | ------------------------------------------------------- |
+| `O`       | open a real workspace folder (Chrome / Edge FSA)        |
+| `Z`       | undo last move (also restores from trash)               |
+| `Shift+Z` | undo every op on the stack                              |
+| `I`       | iron-man helmet overlay (mutually exclusive with `P`)   |
+| `P`       | privacy mosaic over your face                           |
+| `S`       | style overlay (scanlines + vignette)                    |
+| `M`       | face-mesh tesselation wireframe                         |
+| `R`       | reset / re-scatter the current mode                     |
+| `/`       | toggle UI sound effects                                 |
+| `?` / `H` | in-app help overlay                                     |
+| `1`/`2`/`3`/`4` | jump to Files / Orbit / Topo / Paint              |
+| `TAB`     | next mode                                               |
+| `ESC`     | close the browser tab / window                          |
+
+## Mouse fallback
+
+If MediaPipe doesn't detect hands (no webcam, no light, you're behind
+the camera): left-drag = pinch + drag, right-drag = rotate camera,
+wheel = zoom.
 
 ## What's where
 
-- `index.html` — DOM scaffolding (video, canvas, HUD)
-- `style.css`  — pure black, JetBrains Mono, thin-rule HUD
-- `app.js`     — MediaPipe Tasks (hands + lazy face mesh) + canvas render
-                 + cluster layout + pinch detection (hand-span ratio)
+- `index.html` — DOM scaffolding (video, canvas, HUD bars, sounds)
+- `style.css`  — pure black, JetBrains Mono, thin-rule HUD chrome
+- `app.js`     — MediaPipe Tasks (hands + lazy face mesh) + canvas
+                 render + four mode classes + dispatch / undo /
+                 audio / shockwaves / pulses / boot sequence
 
 ## Models
 
 Pulled from Google's MediaPipe CDN on first load. No bundling needed.
 
 - `hand_landmarker.task` — 21 landmarks × up to 2 hands
-- `face_landmarker.task` — 478 landmarks (only loaded if `M` or `F`)
+- `face_landmarker.task` — 478 landmarks (only loaded if `M` / `I` /
+  `P` / `S` toggles need it)
 
-## Next, if you want it for real
+## Real disk ops
 
-To make moves actually hit disk: keep this frontend, add a tiny
-FastAPI/Flask backend that exposes `POST /move` and `POST /trash`,
-connect via `fetch()` on drop. The browser stays the renderer; Python
-does the side effects (like air_control.py already does).
+Press `O` to pick a workspace folder. The page will:
+
+1. Create `source/`, `archive/`, `keep/`, and `trash/` subfolders if
+   they're missing.
+2. List each subfolder's contents and cache `(size, mtime)` per file
+   so cluster subtitles can show "12.3 MB · 8 files · 3m".
+3. Every move dispatch calls `moveFile()` via FSA on a serialised
+   queue. Trash goes to `workspace/trash/` rather than the OS recycle
+   bin (the browser has no path to the OS bin).
+4. `Z` is fully reversible: it pulls trashed files back to their
+   original cluster from `workspace/trash/` and reverses moves with a
+   normal `moveFile`.
+
+The cv2 track (`../air_control.py`) is the heavyweight twin — it uses
+`shutil.move` and `send2trash` for real OS-level Recycle Bin support,
+and adds Iron-Man helmet rendering, hand-bloom glow, idle attractor
+camera spin, and a winsound SFX layer.
