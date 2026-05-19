@@ -352,6 +352,54 @@ function drawScrollbar(x, y, h, total, visible, top, color) {
   ctx.globalAlpha = 1;
 }
 
+// Boot sweep: ~1.1s startup intro that plays once. Black overlay fades out
+// while "AIR/CTL ONLINE" pulses in the center, then everything disappears
+// and the render becomes a no-op. Pure intro chrome.
+const Boot = {
+  startT: 0,
+  dur1: 600,             // ms -- overlay fade-out
+  dur2: 520,             // ms -- text pulse in/out
+  active: true,
+  begin() {
+    this.startT = performance.now();
+    this.active = true;
+  },
+  render() {
+    if (!this.active) return;
+    const elapsed = performance.now() - this.startT;
+    if (elapsed >= this.dur1 + this.dur2) { this.active = false; return; }
+    // Phase 1: alpha-blocked overlay fades out.
+    if (elapsed < this.dur1) {
+      const t = elapsed / this.dur1;
+      const a = 0.92 * (1 - t * t);
+      ctx.fillStyle = `rgba(0, 0, 0, ${a.toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // Phase 2 (overlaps phase 1 by ~150ms): text appears mid-fade.
+    const tStart = Math.max(0, elapsed - 150);
+    if (tStart > 0 && tStart < this.dur2) {
+      const t = tStart / this.dur2;
+      // Triangle envelope: 0 -> 1 over first half, 1 -> 0 over second half.
+      const a = t < 0.5 ? t * 2 : (1 - t) * 2;
+      const scale = 0.94 + 0.16 * (1 - Math.pow(1 - t, 2));
+      ctx.save();
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(scale, scale);
+      ctx.shadowColor = "rgba(124, 214, 255, 0.85)";
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = `rgba(124, 214, 255, ${a.toFixed(3)})`;
+      ctx.font = "600 32px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("AIR/CTL  ONLINE", 0, 8);
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillStyle = `rgba(220, 220, 220, ${(a * 0.85).toFixed(3)})`;
+      ctx.fillText("vision: mediapipe   gpu", 0, 32);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
+  },
+};
+
 // Mode transition wipe: a brief diagonal sweep across the canvas whenever
 // modeIdx changes. Pure ambient polish so the mode change feels like a
 // system transition rather than a content swap.
@@ -4086,6 +4134,7 @@ async function loop() {
   drawTrashModal();
   ModeWipe.render();
   Help.render();
+  Boot.render();
 
   requestAnimationFrame(loop);
 }
@@ -4098,6 +4147,7 @@ async function loop() {
     Topo.layoutClusters(true);
     Orbit.layout(true);
     loading.classList.add("hidden");
+    Boot.begin();
     requestAnimationFrame(loop);
   } catch (e) {
     loading.textContent = "boot failed: " + (e.message || e);

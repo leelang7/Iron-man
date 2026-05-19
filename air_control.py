@@ -1170,6 +1170,57 @@ _PULSE_CAP = 24
 _STATS = {"moves": 0, "trash": 0, "undos": 0, "start_t": time.time()}
 
 
+# Boot sweep: ~1.1s one-shot intro overlay that plays at app launch.
+# Black fade-out + centered "AIR/CTL ONLINE" text pulse. Pure intro chrome;
+# after the duration the renderer becomes a no-op.
+_BOOT = {"start_t": None, "dur1": 0.6, "dur2": 0.52}
+
+
+def boot_begin():
+    _BOOT["start_t"] = time.time()
+
+
+def render_boot(img):
+    st = _BOOT["start_t"]
+    if st is None:
+        return
+    elapsed = time.time() - st
+    if elapsed >= _BOOT["dur1"] + _BOOT["dur2"]:
+        _BOOT["start_t"] = None
+        return
+    # Phase 1: black overlay fading out.
+    if elapsed < _BOOT["dur1"]:
+        t = elapsed / _BOOT["dur1"]
+        a = 0.92 * (1 - t * t)
+        overlay = img.copy()
+        cv2.rectangle(overlay, (0, 0), (W, H), (0, 0, 0), -1)
+        cv2.addWeighted(overlay, a, img, 1 - a, 0, img)
+    # Phase 2: text pulses in/out (starts ~150ms after phase 1 begins).
+    t_start = max(0.0, elapsed - 0.15)
+    if 0 < t_start < _BOOT["dur2"]:
+        t = t_start / _BOOT["dur2"]
+        a = (t * 2) if t < 0.5 else ((1 - t) * 2)
+        a = max(0.0, min(1.0, a))
+        # Color tinted by alpha (cv2.putText has no alpha; we tint the value).
+        col = (255, 214, 124)
+        col = tuple(int(c * a) for c in col)
+        # Centered "AIR/CTL ONLINE" with a soft drop-shadow.
+        scale = 0.94 + 0.16 * (1 - (1 - t) ** 2)
+        main = "AIR/CTL  ONLINE"
+        sz, _ = cv2.getTextSize(main, cv2.FONT_HERSHEY_DUPLEX, 1.0 * scale, 2)
+        x = W // 2 - sz[0] // 2
+        y = H // 2 + 8
+        cv2.putText(img, main, (x, y), cv2.FONT_HERSHEY_DUPLEX,
+                    1.0 * scale, col, 2, cv2.LINE_AA)
+        sub = "vision: mediapipe  gpu"
+        sz2, _ = cv2.getTextSize(sub, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+        cv2.putText(img, sub,
+                    (W // 2 - sz2[0] // 2, y + 30),
+                    cv2.FONT_HERSHEY_DUPLEX, 0.42,
+                    tuple(int(c * a * 0.85) for c in (220, 220, 220)),
+                    1, cv2.LINE_AA)
+
+
 # Mode-transition wipe: a brief diagonal sweep across the canvas whenever
 # the active mode index changes. Pure ambient polish so the mode change
 # feels like a system transition. Mirrors web Iter 37.
@@ -3668,6 +3719,7 @@ class App:
     def run(self):
         cv2.namedWindow("Air Control", cv2.WINDOW_NORMAL)
         cv2.resizeWindow("Air Control", W, H)
+        boot_begin()
         while True:
             ok, frame = self.cap.read()
             if not ok:
@@ -3745,6 +3797,7 @@ class App:
 
             render_mode_wipe(img)
             self._draw_help(img)
+            render_boot(img)
             flush_text(img)
             cv2.imshow("Air Control", img)
             k = cv2.waitKey(1) & 0xFF
