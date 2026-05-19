@@ -220,6 +220,40 @@ const Toasts = {
   },
 };
 
+// Animated dashed aim beam + pulse ring on a target. Drawn from the carrying
+// fingertip toward whichever cluster the file would currently land on, so the
+// user can see the predicted drop point before they release.
+function drawAim(from, to, color, opacity = 1) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 8) return;
+  const t = performance.now();
+  ctx.save();
+  ctx.globalAlpha = 0.75 * opacity;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([7, 7]);
+  ctx.lineDashOffset = -((t / 28) % 14);
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Pulsing ring at target
+  const p = 0.5 + 0.5 * Math.sin(t / 220);
+  ctx.globalAlpha = (0.4 + 0.4 * p) * opacity;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(to.x, to.y, 14 + 5 * p, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = (0.15 + 0.15 * p) * opacity;
+  ctx.beginPath();
+  ctx.arc(to.x, to.y, 24 + 9 * p, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 // Cluster flash registry — set when something just landed there.
 const ClusterFlash = new Map();   // cluster -> expire-at ms
 function flashCluster(c, ms = 700) { ClusterFlash.set(c, performance.now() + ms); }
@@ -821,6 +855,25 @@ const Files = {
       }
     }
 
+    // Aim beam from cursor to nearest valid drop target (zone or source).
+    if (this.grab) {
+      let best = null, bestD = Infinity;
+      for (const z of this.zoneRects()) {
+        if (z.cluster === this.grab.from) continue;
+        const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2;
+        const d = Math.hypot(cx - this.grab.x, cy - this.grab.y);
+        if (d < bestD) { bestD = d; best = { x: cx, y: cy, color: z.cluster.color }; }
+      }
+      // Source acts as a target only when carrying from a non-source folder.
+      if (this.grab.from && this.grab.from.name !== "source") {
+        const r = this.sourceRect();
+        const cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2;
+        const d = Math.hypot(cx - this.grab.x, cy - this.grab.y);
+        if (d < bestD) { bestD = d; best = { x: cx, y: cy, color: "#7cd6ff" }; }
+      }
+      if (best) drawAim({ x: this.grab.x, y: this.grab.y }, best, best.color);
+    }
+
     // Drag bubble — rounded with accent + type badge
     if (this.grab) {
       const x = this.grab.x, y = this.grab.y;
@@ -1378,6 +1431,24 @@ const Orbit = {
     ];
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 124 + i * 18);
 
+    // Aim beam: predict the drop target while carrying anything.
+    if (this.grab && (this.grab.files || this.grab.node)) {
+      const fromC = this.grab.fromCluster ||
+                    (this.grab.node && this.grab.node.cluster);
+      let best = null, bestD = Infinity;
+      for (const c of CLUSTER_DEFS) {
+        if (c === fromC) continue;
+        const cp = this.project(c.pos3);
+        const d = Math.hypot(cp.x - this.grab.x, cp.y - this.grab.y);
+        if (d < bestD) { bestD = d; best = { c, p: cp }; }
+      }
+      if (best) {
+        const a = Math.max(0.25, Math.min(1, 1 - (bestD - 80) / 400));
+        drawAim({ x: this.grab.x, y: this.grab.y },
+                { x: best.p.x, y: best.p.y }, best.c.color, a);
+      }
+    }
+
     // Carried-files drag bubble
     if (this.grab && this.grab.files) {
       const x = this.grab.x, y = this.grab.y;
@@ -1900,6 +1971,22 @@ const Topo = {
       ctx.fillStyle = grabbed ? "#fff" : "rgba(220,220,220,0.85)";
       ctx.fillText(n.label, n.x + 9, n.y + 4);
     }
+    // Aim beam from the grabbed node toward its predicted drop cluster
+    if (this.grab && this.grab.node) {
+      const fromC = this.grab.fromCluster || this.grab.node.cluster;
+      const sx = this.grab.node.x, sy = this.grab.node.y;
+      let best = null, bestD = Infinity;
+      for (const c of CLUSTER_DEFS) {
+        if (c === fromC) continue;
+        const d = Math.hypot(c._x - sx, c._y - sy);
+        if (d < bestD) { bestD = d; best = c; }
+      }
+      if (best) {
+        const a = Math.max(0.25, Math.min(1, 1 - (bestD - 80) / 400));
+        drawAim({ x: sx, y: sy }, { x: best._x, y: best._y }, best.color, a);
+      }
+    }
+
     // Carried multi indicator
     if (this.grab && this.grab.files && this.grab.files.length > 1) {
       ctx.fillStyle = "#fff";
