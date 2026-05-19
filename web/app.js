@@ -149,14 +149,28 @@ function panelWithShadow(x, y, w, h, r, fill, stroke) {
 // immediate visual feedback. Also a flash flag on the destination cluster.
 const Particles = {
   items: [],
-  burst(x, y, color, n = 28) {
+  // `dir`: optional {x, y} pixels-per-frame motion vector. When given, the
+  // burst sprays in a ~120° cone aligned with motion, with speed boosted by
+  // |dir|, so a fast-thrown drop visibly "splashes" forward.
+  burst(x, y, color, n = 28, dir = null) {
+    let baseAng = null, mag = 0;
+    if (dir) {
+      mag = Math.hypot(dir.x, dir.y);
+      if (mag > 2) baseAng = Math.atan2(dir.y, dir.x);
+    }
+    const boost = Math.min(6, mag * 0.4);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = 2 + Math.random() * 5;
+      let ang;
+      if (baseAng != null) {
+        ang = baseAng + (Math.random() - 0.5) * (Math.PI * 0.66);
+      } else {
+        ang = Math.random() * Math.PI * 2;
+      }
+      const sp = 2 + Math.random() * 5 + boost * Math.random();
       this.items.push({
         x, y,
-        vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp - 1,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp + (baseAng == null ? -1 : 0),
         age: 0, life: 0.55 + Math.random() * 0.5,
         color,
         r: 2 + Math.random() * 2.5,
@@ -778,6 +792,11 @@ const Files = {
 
       const stillPinching = pinchRatio(best.lms) < 0.62;
       if (stillPinching) {
+        // EMA-smoothed motion vector — drives velocity-biased drop burst.
+        const ndx = best.pos.x - this.grab.x;
+        const ndy = best.pos.y - this.grab.y;
+        this.grab._vx = (this.grab._vx || 0) * 0.7 + ndx * 0.3;
+        this.grab._vy = (this.grab._vy || 0) * 0.7 + ndy * 0.3;
         this.grab.x = best.pos.x;
         this.grab.y = best.pos.y;
       } else {
@@ -790,7 +809,9 @@ const Files = {
             const from = this.grab.from, fname = this.grab.file;
             from.files = from.files.filter(f => f !== fname);
             dst.files.push(fname);
-            Particles.burst(this.grab.x, this.grab.y, dst.color);
+            const dir = (this.grab._vx != null)
+              ? { x: this.grab._vx, y: this.grab._vy } : null;
+            Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
             // Flight ghost: small card animates from release point to dst center
             let dstRect = null;
             for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
@@ -1254,6 +1275,10 @@ const Orbit = {
       this.lostFrames = 0;
       this.grab.byHand = best.lab;
       if (pinchRatio(best.lms) < 0.62) {
+        const ndx = best.pos.x - this.grab.x;
+        const ndy = best.pos.y - this.grab.y;
+        this.grab._vx = (this.grab._vx || 0) * 0.7 + ndx * 0.3;
+        this.grab._vy = (this.grab._vy || 0) * 0.7 + ndy * 0.3;
         this.grab.x = best.pos.x; this.grab.y = best.pos.y;
       } else {
         // Release -> drop on nearest cluster
@@ -1271,7 +1296,10 @@ const Orbit = {
               if (!dst.files.includes(f)) dst.files.push(f);
             }
             this.rebuildNodes();
-            Particles.burst(this.grab.x, this.grab.y, dst.color, 16 + 6 * files.length);
+            const dir = (this.grab._vx != null)
+              ? { x: this.grab._vx, y: this.grab._vy } : null;
+            Particles.burst(this.grab.x, this.grab.y, dst.color,
+                            16 + 6 * files.length, dir);
             const dp = this.project(dst.pos3);
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
@@ -1317,6 +1345,10 @@ const Orbit = {
       this.lostFrames = 0;
       this.grab.byHand = best.lab;
       if (pinchRatio(best.lms) < 0.62) {
+        const ndx = best.pos.x - this.grab.x;
+        const ndy = best.pos.y - this.grab.y;
+        this.grab._vx = (this.grab._vx || 0) * 0.7 + ndx * 0.3;
+        this.grab._vy = (this.grab._vy || 0) * 0.7 + ndy * 0.3;
         this.grab.x = best.pos.x; this.grab.y = best.pos.y;
         // also drag the node in 3D screen-aligned plane
         if (this.grab.node) {
@@ -1343,7 +1375,9 @@ const Orbit = {
             from.files = from.files.filter(f => f !== fname);
             if (!dst.files.includes(fname)) dst.files.push(fname);
             this.rebuildNodes();
-            Particles.burst(this.grab.x, this.grab.y, dst.color);
+            const dir = (this.grab._vx != null)
+              ? { x: this.grab._vx, y: this.grab._vy } : null;
+            Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
             const dp = this.project(dst.pos3);
             Flights.push({
               file: fname, color: dst.color,
@@ -2015,6 +2049,10 @@ const Topo = {
         const x = x1 * cy - z1 * sy_;
         const z = x1 * sy_ + z1 * cy;
         this.grab.node.pos[0] = x; this.grab.node.pos[1] = y; this.grab.node.pos[2] = z;
+        const ndx = pos.x - this.grab.node.x;
+        const ndy = pos.y - this.grab.node.y;
+        this.grab._vx = (this.grab._vx || 0) * 0.7 + ndx * 0.3;
+        this.grab._vy = (this.grab._vy || 0) * 0.7 + ndy * 0.3;
         this.grab.node.x = pos.x; this.grab.node.y = pos.y;
       } else if (!isP && this.grab && this.grab.byHand === lab) {
         // Drop: find nearest cluster
@@ -2039,8 +2077,10 @@ const Topo = {
               if (!best.files.includes(f)) best.files.push(f);
             }
             this.rebuildNodes();
+            const dir = (this.grab._vx != null)
+              ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.node.x, this.grab.node.y, best.color,
-                            16 + 6 * files.length);
+                            16 + 6 * files.length, dir);
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: best.color,
