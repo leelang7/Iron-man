@@ -1602,16 +1602,36 @@ function drawTrashModal() {
   const elapsed = performance.now() - pendingTrash.startT;
   const frac = Math.max(0, 1 - elapsed / TRASH_CONFIRM_MS);
   const cyc = H / 2;
+  // Urgency: final 30% pulses the rim + outer glow in increasing intensity.
+  // Pulse rate quickens as time runs out (period 480ms -> 220ms).
+  const urgency = frac < 0.3 ? (1 - frac / 0.3) : 0;
+  const period = 480 - 260 * urgency;
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / (period / 6.28));
   // Backdrop
   ctx.fillStyle = "rgba(0,0,0,0.55)";
   ctx.fillRect(0, 0, W, H);
   // Modal
   const mw = 520, mh = 150;
   const mx = W / 2 - mw / 2, my = cyc - mh / 2;
+  // Outer glow during urgency phase (drawn under the modal so it bleeds
+  // around the perimeter).
+  if (urgency > 0) {
+    ctx.save();
+    ctx.shadowColor = "#ff5566";
+    ctx.shadowBlur = 18 + 22 * urgency * pulse;
+    ctx.fillStyle = "rgba(255, 80, 100, " + (0.18 * urgency).toFixed(3) + ")";
+    ctx.fillRect(mx - 4, my - 4, mw + 8, mh + 8);
+    ctx.restore();
+  }
   ctx.fillStyle = "rgba(20,8,12,0.94)";
   ctx.fillRect(mx, my, mw, mh);
-  ctx.strokeStyle = "#ff7c8a";
-  ctx.lineWidth = 2;
+  // Rim color brightens / saturates with urgency
+  const rim = urgency > 0
+    ? "rgba(255, " + Math.round(124 - 70 * urgency * pulse) + ", "
+                   + Math.round(138 - 90 * urgency * pulse) + ", 1)"
+    : "#ff7c8a";
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2 + 2 * urgency * pulse;
   ctx.strokeRect(mx, my, mw, mh);
   ctx.textAlign = "center";
   ctx.fillStyle = "#ff7c8a";

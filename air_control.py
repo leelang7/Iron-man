@@ -2242,15 +2242,25 @@ class FilesMode:
             path, (name, col, kind, (x1, y1, x2, y2)), start_t, confirm_hand = self.pending_trash
             elapsed = time.time() - start_t
             frac = max(0.0, 1.0 - elapsed / TRASH_CONFIRM_SEC)
-            pulse = (math.sin(elapsed * 9) + 1) * 0.5
-            t_border = 4 + int(pulse * 3)
+            # Final 30% pulses faster + saturates red. Telegraph that the
+            # confirm window is closing before it actually does.
+            urgency = (1.0 - frac / 0.3) if frac < 0.3 else 0.0
+            pulse_rate = 9 + 12 * urgency
+            pulse = (math.sin(elapsed * pulse_rate) + 1) * 0.5
+            t_border = 4 + int((pulse + urgency) * 3)
+            # BGR ramp: cool purple (80,80,250) -> hot red (50,80,255)
+            rim_col = (
+                int(80 - 30 * urgency * pulse),
+                int(80),
+                int(250 + 5 * urgency * pulse),
+            )
             rounded_rect(img, (x1 - 5, y1 - 5), (x2 + 5, y2 + 5),
-                         (80, 80, 250), radius=16, thickness=t_border)
+                         rim_col, radius=16, thickness=t_border)
             bx1, bx2 = x1 + 10, x2 - 10
             by = y2 + 10
             cv2.rectangle(img, (bx1, by), (bx2, by + 6), (40, 40, 80), -1)
             cv2.rectangle(img, (bx1, by), (bx1 + int((bx2 - bx1) * frac), by + 6),
-                          (90, 90, 250), -1)
+                          rim_col, -1)
             cyc = H // 2
             panel(img, (W // 2 - 290, cyc - 70), (W // 2 + 290, cyc + 70), alpha=0.88)
             text(img, f"{confirm_hand.upper()} FIST = CONFIRM TRASH",
@@ -3789,9 +3799,19 @@ class OrbitMode:
             elapsed = time.time() - start_t
             frac = max(0.0, 1.0 - elapsed / TRASH_CONFIRM_SEC)
             cyc = H // 2
+            # Final 30% pulses faster + saturates red, matching FilesMode.
+            urgency = (1.0 - frac / 0.3) if frac < 0.3 else 0.0
+            pulse_rate = 6 + 14 * urgency
+            pulse = (math.sin(elapsed * pulse_rate) + 1) * 0.5
+            rim_col = (
+                int(90 - 40 * urgency * pulse),
+                int(90 - 40 * urgency * pulse),
+                int(250 + 5 * urgency * pulse),
+            )
+            rim_thick = 3 + int(urgency * pulse * 3)
             panel(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90), alpha=0.92)
             rounded_rect(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90),
-                         (90, 90, 250), radius=16, thickness=3)
+                         rim_col, radius=16, thickness=rim_thick)
             text(img, f"TRASH {len(files)} FILES",
                  (W // 2 - 300, cyc - 38), 0.8, (90, 90, 250), 2)
             text(img, f"{confirm_hand.upper()} FIST = confirm   |   PALM/WAIT = cancel",
@@ -3799,7 +3819,7 @@ class OrbitMode:
             bx1, bx2 = W // 2 - 300, W // 2 + 300
             cv2.rectangle(img, (bx1, cyc + 40), (bx2, cyc + 50), (40, 40, 80), -1)
             cv2.rectangle(img, (bx1, cyc + 40), (bx1 + int((bx2 - bx1) * frac), cyc + 50),
-                          (90, 90, 250), -1)
+                          rim_col, -1)
 
         # Success / error toasts
         now = time.time()
