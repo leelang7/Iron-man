@@ -1488,6 +1488,8 @@ async function refreshClustersFromDisk() {
     const h = WS.subs[c.name];
     if (h) c.files = await listDir(h, c.name);
   }
+  // Re-apply the current sort mode now that metadata for size/mtime exists.
+  Files.applySort();
   if (Orbit.initialized) Orbit.rebuildNodes();
   if (Topo.initialized)  Topo.rebuildNodes();
 }
@@ -1660,6 +1662,43 @@ const Files = {
   // _scrollF is the float accumulator so edge-scroll has sub-row velocity.
   scroll: new Map(),
   scrollF: new Map(),
+  // Sort mode for the visible file lists. Cycles via the X key.
+  // Mutates underlying cluster.files in place so hit-tests + render stay
+  // in sync without needing a separate sorted view.
+  sortMode: "name",                    // "name" | "size" | "mtime"
+  applySort() {
+    const key = this.sortMode;
+    const cmpName = (a, b) => a.localeCompare(b);
+    for (const c of CLUSTER_DEFS) {
+      if (!c.files) continue;
+      if (key === "name") {
+        c.files.sort(cmpName);
+      } else if (key === "size") {
+        c.files.sort((a, b) => {
+          const ma = _META.get(c.name + "/" + a);
+          const mb = _META.get(c.name + "/" + b);
+          const sa = (ma && ma.size) || 0;
+          const sb = (mb && mb.size) || 0;
+          if (sa !== sb) return sb - sa;       // largest first
+          return cmpName(a, b);
+        });
+      } else if (key === "mtime") {
+        c.files.sort((a, b) => {
+          const ma = _META.get(c.name + "/" + a);
+          const mb = _META.get(c.name + "/" + b);
+          const ta = (ma && ma.mtime) || 0;
+          const tb = (mb && mb.mtime) || 0;
+          if (ta !== tb) return tb - ta;       // newest first
+          return cmpName(a, b);
+        });
+      }
+    }
+  },
+  cycleSort() {
+    const order = ["name", "size", "mtime"];
+    this.sortMode = order[(order.indexOf(this.sortMode) + 1) % order.length];
+    this.applySort();
+  },
   sourceRect: () => ({ x1: 30, y1: 90, x2: 300, y2: H - 40 }),
   zoneRects() {
     const x1 = W - 320, x2 = W - 30;
@@ -1994,8 +2033,13 @@ const Files = {
     ctx.fillStyle = "#7cd6ff";
     ctx.font = "600 13px 'JetBrains Mono', monospace";
     ctx.fillText("source", r.x1 + 18, r.y1 + 26);
-    ctx.fillStyle = "#888";
+    // Sort mode badge on the right of the header.
+    ctx.fillStyle = "#ffd07c";
     ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.textAlign = "right";
+    ctx.fillText("sort " + this.sortMode, r.x2 - 14, r.y1 + 26);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#888";
     ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);
     if (returning) {
       ctx.fillStyle = "#7cd6ff";
@@ -4083,6 +4127,7 @@ const Help = {
         ["P", "privacy mosaic over your face"],
         ["S", "style overlay (scanlines + vignette)"],
         ["R", "reset / re-scatter current mode"],
+        ["X", "cycle Files sort (name / size / mtime)"],
         ["/", "toggle UI sound"],
         ["? or H", "this overlay"],
       ],
@@ -4210,6 +4255,11 @@ addEventListener("keydown", async (e) => {
     SFX.muted = !SFX.muted;
     Toasts.push(SFX.muted ? "sound: off" : "sound: on", "#7cd6ff", 900);
     if (!SFX.muted) SFX.click();
+  }
+  else if (k === "x") {
+    Files.cycleSort();
+    Toasts.push("sort: " + Files.sortMode, "#ffd07c", 1100);
+    SFX.click();
   }
 });
 
