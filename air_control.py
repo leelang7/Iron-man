@@ -226,6 +226,47 @@ def panel(img, p1, p2, alpha=0.78, color=None, radius=14):
     rounded_rect(img, p1, p2, C["panelHi"], radius=radius, thickness=1)
 
 
+# --- Aim beam + target ping (cv2 ports of the web track helpers) -----------
+def _draw_dashed_line(img, p1, p2, color, thick=1, dash_len=7, gap=7, offset=0):
+    dx = p2[0] - p1[0]; dy = p2[1] - p1[1]
+    length = math.hypot(dx, dy)
+    if length < 1:
+        return
+    ux, uy = dx / length, dy / length
+    step = dash_len + gap
+    d = (-offset) % step
+    while d < length:
+        ax = int(p1[0] + ux * d)
+        ay = int(p1[1] + uy * d)
+        b_end = min(d + dash_len, length)
+        bx = int(p1[0] + ux * b_end)
+        by = int(p1[1] + uy * b_end)
+        cv2.line(img, (ax, ay), (bx, by), color, thick, cv2.LINE_AA)
+        d += step
+
+
+def draw_aim(img, from_xy, to_xy, color):
+    """Animated dashed beam from cursor to predicted drop target."""
+    t = time.time()
+    offset = int(t * 60) % 14
+    _draw_dashed_line(img, from_xy, to_xy, color, thick=1, offset=offset)
+    pulse = 0.5 + 0.5 * math.sin(t * 4.5)
+    r1 = 14 + int(pulse * 5)
+    r2 = 24 + int(pulse * 9)
+    cv2.circle(img, (int(to_xy[0]), int(to_xy[1])), r1, color, 2, cv2.LINE_AA)
+    cv2.circle(img, (int(to_xy[0]), int(to_xy[1])), r2, color, 1, cv2.LINE_AA)
+
+
+def draw_target_ping(img, center, color):
+    """Subtle dashed pulse ring marking a candidate drop target."""
+    t = time.time()
+    pulse = 0.5 + 0.5 * math.sin(t * 3.2 + center[0] * 0.01)
+    r1 = 22 + int(pulse * 5)
+    r2 = 34 + int(pulse * 8)
+    cv2.circle(img, (int(center[0]), int(center[1])), r1, color, 1, cv2.LINE_AA)
+    cv2.circle(img, (int(center[0]), int(center[1])), r2, color, 1, cv2.LINE_AA)
+
+
 # --- Text rendering: PIL Segoe UI with a per-label bitmap LRU cache ---------
 # Naive PIL per frame is ~30 ms (BGR<->RGB roundtrip + truetype raster).
 # Most labels are static, so we cache rendered RGBA bitmaps per
@@ -1178,6 +1219,31 @@ class FilesMode:
             else:
                 text(img, "DROP HERE", (x2 - 110, y2 - 16), 0.5, col, 2)
         self.success_flash = [(n, t) for (n, t) in self.success_flash if time.time() - t < 0.7]
+
+        # Aim beam + ghost target pings while carrying (cinematic prediction)
+        if self.grabbed_path is not None and self.drag_pos is not None:
+            candidates = []
+            for name, col, kind, (x1, y1, x2, y2) in self._target_rects():
+                if name == self.grabbed_from:
+                    continue
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                candidates.append((cx, cy, col))
+            if self.grabbed_from not in (None, "source"):
+                sx1, sy1, sx2, sy2 = self.SOURCE_RECT
+                candidates.append(((sx1 + sx2) // 2, (sy1 + sy2) // 2, C["accent"]))
+            # Background pings on every target
+            for cx, cy, col in candidates:
+                draw_target_ping(img, (cx, cy), col)
+            # Foreground aim beam to the nearest
+            best = None
+            best_d = float("inf")
+            for cx, cy, col in candidates:
+                d = math.hypot(cx - self.drag_pos[0], cy - self.drag_pos[1])
+                if d < best_d:
+                    best_d = d
+                    best = (cx, cy, col)
+            if best is not None:
+                draw_aim(img, self.drag_pos, (best[0], best[1]), best[2])
 
         # Pending trash confirmation overlay (dynamic confirm-hand label)
         if self.pending_trash is not None:
