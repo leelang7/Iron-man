@@ -18,6 +18,21 @@ const fpsEl    = document.getElementById("fps");
 const undoCountEl = document.getElementById("undo-count");
 const loading  = document.getElementById("loading");
 
+// Tiny localStorage wrapper that swallows quota / sandbox errors so a
+// disabled-storage browser doesn't break the app. Keys are namespaced
+// to "aircontrol." so they don't collide with other page state.
+const Prefs = {
+  get(key, fallback) {
+    try {
+      const v = localStorage.getItem("aircontrol." + key);
+      return v == null ? fallback : v;
+    } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem("aircontrol." + key, String(value)); } catch {}
+  },
+};
+
 let W = innerWidth, H = innerHeight;
 function resize() {
   W = innerWidth; H = innerHeight;
@@ -1239,7 +1254,7 @@ function classifyHands(lmsArr) {
 const SFX = {
   ctx: null,
   master: null,
-  muted: false,
+  muted: Prefs.get("muted", "false") === "true",
   _ensure() {
     if (this.ctx) return this.ctx;
     try {
@@ -1705,7 +1720,7 @@ const Files = {
   // Sort mode for the visible file lists. Cycles via the X key.
   // Mutates underlying cluster.files in place so hit-tests + render stay
   // in sync without needing a separate sorted view.
-  sortMode: "name",                    // "name" | "size" | "mtime"
+  sortMode: Prefs.get("sortMode", "name"),  // "name" | "size" | "mtime"
   applySort() {
     const key = this.sortMode;
     const cmpName = (a, b) => a.localeCompare(b);
@@ -1738,6 +1753,7 @@ const Files = {
     const order = ["name", "size", "mtime"];
     this.sortMode = order[(order.indexOf(this.sortMode) + 1) % order.length];
     this.applySort();
+    Prefs.set("sortMode", this.sortMode);
   },
   sourceRect: () => ({ x1: 30, y1: 90, x2: 300, y2: H - 40 }),
   zoneRects() {
@@ -4294,6 +4310,7 @@ addEventListener("keydown", async (e) => {
   else if (k === "4") { if (modeIdx !== 3) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 3; }
   else if (k === "/") {
     SFX.muted = !SFX.muted;
+    Prefs.set("muted", SFX.muted);
     Toasts.push(SFX.muted ? "sound: off" : "sound: on", "#7cd6ff", 900);
     if (!SFX.muted) SFX.click();
   }
