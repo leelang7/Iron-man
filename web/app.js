@@ -1124,14 +1124,42 @@ const Stats = {
 // the mode badges. Toasts fade fast; this feed sticks around for 30s so the
 // user can scan back through what just happened.
 const ActivityLog = {
+  // The live "render" cap stays at 6 so the on-screen panel is unchanged
+  // (Iter 14). The persisted history holds up to LOG_CAP items in
+  // localStorage so a fresh page load can still surface what happened
+  // last session.
+  RENDER_CAP: 6,
+  LOG_CAP: 50,
   items: [],            // {fromName, toName, files, ts, kind}
+  init() {
+    try {
+      const raw = Prefs.get("activityLog", null);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        this.items = parsed.slice(0, this.LOG_CAP);
+      }
+    } catch {}
+  },
+  _persist() {
+    try {
+      // Keep up to LOG_CAP entries on disk. Render still slices to 6.
+      Prefs.set("activityLog",
+                JSON.stringify(this.items.slice(0, this.LOG_CAP)));
+    } catch {}
+  },
   push(fromName, toName, files, kind = "move") {
     this.items.unshift({ fromName, toName, files, ts: Date.now(), kind });
-    if (this.items.length > 6) this.items.length = 6;
+    if (this.items.length > this.LOG_CAP) this.items.length = this.LOG_CAP;
+    this._persist();
   },
   render() {
     const now = Date.now();
-    const live = this.items.filter(it => (now - it.ts) < 30000);
+    // Cap the on-screen rows so a deep persisted history doesn't paint
+    // dozens of items at once.
+    const live = this.items
+      .filter(it => (now - it.ts) < 30000)
+      .slice(0, this.RENDER_CAP);
     const x2 = W - 28, y0 = 78, rowH = 22, gap = 4, width = 280;
     for (let i = 0; i < live.length; i++) {
       const it = live[i];
@@ -4891,6 +4919,7 @@ async function loop() {
     await initVision();
     Topo.layoutClusters(true);
     Orbit.layout(true);
+    ActivityLog.init();
     loading.classList.add("hidden");
     Boot.begin();
     requestAnimationFrame(loop);
