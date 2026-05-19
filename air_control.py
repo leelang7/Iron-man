@@ -864,13 +864,29 @@ class Particles:
     def __init__(self):
         self.parts = []
 
-    def burst(self, pos, color, n=24, speed=6, life=0.7):
+    def burst(self, pos, color, n=24, speed=6, life=0.7, direction=None):
+        """Optional `direction` = (dx, dy) px/frame motion vector. When given,
+        particles spray in a ~120 deg cone aligned with motion and pick up a
+        speed boost scaled by |direction|, so a fast-thrown release visibly
+        splashes forward. Without direction, original radial fountain."""
+        base_ang = None
+        mag = 0.0
+        if direction is not None:
+            mag = math.hypot(direction[0], direction[1])
+            if mag > 2.0:
+                base_ang = math.atan2(direction[1], direction[0])
+        boost = min(6.0, mag * 0.4)
         for _ in range(n):
-            a = random.random() * math.tau
-            s = speed * (0.4 + random.random())
+            if base_ang is not None:
+                a = base_ang + (random.random() - 0.5) * (math.pi * 0.66)
+            else:
+                a = random.random() * math.tau
+            s = (speed + boost * random.random()) * (0.4 + random.random())
+            vx = math.cos(a) * s
+            vy = math.sin(a) * s - (0.0 if base_ang is not None else 1.2)
             self.parts.append({
                 "x": pos[0], "y": pos[1],
-                "vx": math.cos(a) * s, "vy": math.sin(a) * s - 1.2,
+                "vx": vx, "vy": vy,
                 "life": life, "age": 0.0, "color": color, "r": random.randint(2, 4),
             })
 
@@ -992,6 +1008,7 @@ class FilesMode:
         self.grabbed_from = None   # "source" or target name
         self.grabbed_by = None     # "Left" or "Right"
         self.drag_pos = None
+        self.drag_vel = None       # EMA-smoothed (dx, dy) px/frame motion vector
         self.lost_frames = 0       # consecutive frames the grabbing hand is gone
         self.last_pinch = {"Left": False, "Right": False}
         self.success_flash = []    # (target_name, ts)
@@ -1077,7 +1094,7 @@ class FilesMode:
             dst = self._unique_dest(src, dst_dir)
             shutil.move(str(src), str(dst))
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            self.parts.burst((cx, cy), col, n=40, speed=7)
+            self.parts.burst((cx, cy), col, n=40, speed=7, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((dst_name, time.time()))
             self.refresh()
@@ -1089,7 +1106,7 @@ class FilesMode:
         try:
             send2trash.send2trash(str(src))
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            self.parts.burst((cx, cy), col, n=60, speed=9)
+            self.parts.burst((cx, cy), col, n=60, speed=9, direction=self.drag_vel)
             push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((name, time.time()))
             self.refresh()
@@ -1135,6 +1152,7 @@ class FilesMode:
                         self.grabbed_from = origin
                         self.grabbed_by = h
                         self.drag_pos = pos[h]
+                        self.drag_vel = None
                         break
 
         # --- still grabbing: identity-track the grab hand by proximity ---
@@ -1170,7 +1188,12 @@ class FilesMode:
                     # tracked hand is on now (so HUD stays honest).
                     self.grabbed_by = grab_hand.label
                     if grab_hand.pinch_ratio < pinch_state.off:
-                        # still pinching -> continue dragging
+                        # still pinching -> continue dragging + track motion vector
+                        if self.drag_pos is not None:
+                            ndx = gpos[0] - self.drag_pos[0]
+                            ndy = gpos[1] - self.drag_pos[1]
+                            vx, vy = self.drag_vel or (0.0, 0.0)
+                            self.drag_vel = (vx * 0.7 + ndx * 0.3, vy * 0.7 + ndy * 0.3)
                         self.drag_pos = gpos
                         self.parts.trail(gpos, C["accent"], n=1)
                     else:
