@@ -793,6 +793,55 @@ const Pulses = {
   },
 };
 
+// Small floating nameplate that appears next to whichever cluster the
+// active hand is pointing at. Closes the info gap in Orbit / Topo where
+// a cluster is an abstract sphere with no quick "what's inside" preview.
+function drawClusterTooltip(x, y, cluster, opts = {}) {
+  if (!cluster) return;
+  const offsetX = opts.offsetX ?? 32;
+  const offsetY = opts.offsetY ?? -22;
+  const tx = x + offsetX, ty = y + offsetY;
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  const nameStr = cluster.name.toUpperCase();
+  const subStr = (cluster.kind === "trash")
+    ? "drop -> two-hand confirm"
+    : cluster.files.length + " file" + (cluster.files.length === 1 ? "" : "s");
+  const nameW = ctx.measureText(nameStr).width;
+  const subW = ctx.measureText(subStr).width;
+  const w = Math.max(nameW, subW) + 28;
+  const h = 40;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.6)";
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = "rgba(8, 10, 16, 0.94)";
+  fillRound(tx, ty, w, h, 6);
+  ctx.restore();
+  ctx.strokeStyle = cluster.color;
+  ctx.lineWidth = 1.2;
+  strokeRound(tx + 0.5, ty + 0.5, w - 1, h - 1, 6);
+  // Pointer notch on the left edge so the eye reads which cluster this points to.
+  ctx.fillStyle = "rgba(8, 10, 16, 0.94)";
+  ctx.beginPath();
+  ctx.moveTo(tx, ty + h * 0.5 - 4);
+  ctx.lineTo(tx - 6, ty + h * 0.5);
+  ctx.lineTo(tx, ty + h * 0.5 + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = cluster.color;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty + h * 0.5 - 4);
+  ctx.lineTo(tx - 6, ty + h * 0.5);
+  ctx.lineTo(tx, ty + h * 0.5 + 4);
+  ctx.stroke();
+  // Text
+  ctx.fillStyle = cluster.color;
+  ctx.font = "600 11px 'JetBrains Mono', monospace";
+  ctx.fillText(nameStr, tx + 12, ty + 16);
+  ctx.fillStyle = "#888";
+  ctx.font = "10px 'JetBrains Mono', monospace";
+  ctx.fillText(subStr, tx + 12, ty + 32);
+}
+
 // Floating +/- delta badges on dispatch. When a file lands at a cluster a
 // "+N" rises above the cluster center and fades; when it leaves the source,
 // a "-N" does the same. Reads like a balance change in a sci-fi readout.
@@ -2424,6 +2473,8 @@ const Orbit = {
       const lms = hands[lab];
       if (lms && isPoint(lms) && !isP[lab]) { pt = lmToScreen(lms, 8); break; }
     }
+    // Cluster hover nameplate read this each frame.
+    this._hoverHands = pt;
     let id = null;
     if (pt) {
       const idx = this._hitCluster(pt);
@@ -2581,6 +2632,18 @@ const Orbit = {
 
     // Pulses travelling along cluster connection lines.
     Pulses.renderPulses((p) => this.project(p), (c) => c.pos3);
+
+    // Cluster hover nameplate. Only shows when NOT grabbing AND a hand is
+    // actively pointing; the tooltip never blocks dispatch flow.
+    if (!this.grab && this._hoverHands) {
+      const ptr = this._hoverHands;
+      const idx = this._hitCluster(ptr);
+      if (idx >= 0) {
+        const c = CLUSTER_DEFS[idx];
+        const p = this.project(c.pos3);
+        drawClusterTooltip(p.x, p.y, c);
+      }
+    }
 
     // Ghost ping on every valid cluster + aim beam to the nearest one.
     if (this.grab && (this.grab.files || this.grab.node)) {
@@ -3136,15 +3199,19 @@ const Topo = {
       const lms = hands[lab];
       if (lms && isPoint(lms) && !pinch[lab]) { pt = lmToScreen(lms, 8); break; }
     }
+    // Cluster hover nameplate reads this each frame.
+    this._hoverHands = pt;
     let id = null;
+    let hoverIdx = -1;
     if (pt && !this.grab) {
       for (let i = 0; i < CLUSTER_DEFS.length; i++) {
         const c = CLUSTER_DEFS[i];
         if (c.kind === "trash") continue;
         const d = Math.hypot(c._x - pt.x, c._y - pt.y);
-        if (d < 30) { id = "cluster:" + i; break; }
+        if (d < 30) { id = "cluster:" + i; hoverIdx = i; break; }
       }
     }
+    this._hoverIdx = hoverIdx;
     const { prog, fired } = this.drillDwell.update(pt, id);
     this.rowDwellProg = id ? prog : 0;
     this.rowDwellPt = pt;
@@ -3234,6 +3301,14 @@ const Topo = {
 
     // Pulses travelling along cluster connection lines.
     Pulses.renderPulses((p) => this.project(p), (c) => c._topo3);
+
+    // Cluster hover nameplate. Topo's hit-test already wrote _hoverIdx.
+    if (!this.grab && this._hoverIdx != null && this._hoverIdx >= 0) {
+      const c = CLUSTER_DEFS[this._hoverIdx];
+      if (c && c.kind !== "trash") {
+        drawClusterTooltip(c._x, c._y, c);
+      }
+    }
 
     // Carried multi indicator: fanned-out card stack trailing the dragged node
     if (this.grab && this.grab.files && this.grab.files.length > 1) {
