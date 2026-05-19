@@ -32,9 +32,18 @@ import shutil
 import random
 import heapq
 import send2trash
+import threading
+import queue as _queue
 from collections import deque, OrderedDict
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+# winsound is Windows-only and stdlib. Import is best-effort so non-Windows
+# environments still run; on those platforms SFX silently no-ops.
+try:
+    import winsound as _winsound
+except Exception:
+    _winsound = None
 
 # ============================================================
 # Config
@@ -265,6 +274,55 @@ def draw_target_ping(img, center, color):
     r2 = 34 + int(pulse * 8)
     cv2.circle(img, (int(center[0]), int(center[1])), r1, color, 1, cv2.LINE_AA)
     cv2.circle(img, (int(center[0]), int(center[1])), r2, color, 1, cv2.LINE_AA)
+
+
+# Synthesized UI sounds via winsound.Beep. Beep is synchronous (blocks the
+# calling thread) so we feed events to a single daemon worker thread that
+# consumes them in order; the render loop never stalls.
+#
+# winsound.Beep produces a single tone -- no envelope, no filters. The
+# resulting "drop" / "trash" / "undo" sounds are sequences of tones. Crude
+# vs. the web's WebAudio synthesis, but enough audible weight that the
+# gesture feels acknowledged on cv2 too. Mirrors web Iter 21 vocabulary.
+class _CV2_SFX:
+    def __init__(self):
+        self.muted = False
+        self._q = _queue.Queue(maxsize=16)
+        if _winsound is not None:
+            t = threading.Thread(target=self._worker, daemon=True)
+            t.start()
+
+    def _worker(self):
+        while True:
+            note = self._q.get()
+            if note is None:
+                continue
+            freq, dur_ms = note
+            try:
+                # winsound.Beep clamps freq to [37, 32767] on Win32.
+                _winsound.Beep(max(37, min(32767, int(freq))), max(1, int(dur_ms)))
+            except Exception:
+                pass
+
+    def _enqueue(self, *notes):
+        if self.muted or _winsound is None:
+            return
+        for n in notes:
+            try:
+                self._q.put_nowait(n)
+            except _queue.Full:
+                # Drop tones if the worker is backlogged -- audio is non-critical.
+                return
+
+    # Public API mirrors web SFX names.
+    def drop(self):       self._enqueue((1400, 35), (700, 35), (350, 50))
+    def trash(self):      self._enqueue((220, 50), (160, 80), (110, 140))
+    def undo(self):       self._enqueue((520, 70), (392, 100))
+    def click(self):      self._enqueue((880, 25))
+    def mode_switch(self): self._enqueue((660, 35), (880, 40))
+
+
+SFX = _CV2_SFX()
 
 
 def draw_hud_frame(img):
@@ -1353,6 +1411,7 @@ def undo_last_move():
             files, "move",
         )
         stats_bump("undo")
+        SFX.undo()
         return f"undo: restored {restored}"
     return f"undo failed: {last_err or 'no files left'}"
 
@@ -1562,6 +1621,7 @@ class FilesMode:
             push_activity(src.parent.name, dst_name, [src.name], "move")
             push_undo([(dst, original_src)])
             stats_bump("move")
+            SFX.drop()
             self.refresh()
         except OSError as e:
             self.error_flash.append((f"move failed: {e}", time.time()))
@@ -1578,6 +1638,7 @@ class FilesMode:
             self.success_flash.append((name, time.time()))
             push_activity(src.parent.name, "trash", [src.name], "trash")
             stats_bump("trash")
+            SFX.trash()
             self.refresh()
         except Exception as e:
             self.error_flash.append((f"trash failed: {e}", time.time()))
@@ -2754,6 +2815,7 @@ class OrbitMode:
             push_undo(undo_pairs)
             push_pulse(from_name, dst_folder, col)
             stats_bump("move", moved)
+            SFX.drop()
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2783,6 +2845,7 @@ class OrbitMode:
             push_activity(from_name, "trash",
                           [s.name for s in srcs[:trashed]], "trash")
             stats_bump("trash", trashed)
+            SFX.trash()
         self.refresh()
 
     def _update_drill(self, hands, pinch):
@@ -3391,6 +3454,7 @@ class App:
         if fired and target and target[0] == "tab":
             if self.mode_i != target[1]:
                 fire_mode_wipe()
+                SFX.mode_switch()
             self.mode_i = target[1]
         if target and target[0] == "tab" and prog > 0:
             _, (x1, y1, x2, y2) = self._tab_rects()[target[1]]
@@ -3668,12 +3732,20 @@ class App:
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
                 self.mode_i = (self.mode_i + 1) % len(self.modes)
                 fire_mode_wipe()
+                SFX.mode_switch()
             elif ord('1') <= k <= ord('9'):
                 idx = k - ord('1')
                 if idx < len(self.modes):
                     if self.mode_i != idx:
                         fire_mode_wipe()
+                        SFX.mode_switch()
                     self.mode_i = idx
+            elif k in (ord('\\'), ord('|')):
+                # Mute toggle. '/' is already taken for help on cv2.
+                SFX.muted = not SFX.muted
+                _set_undo_toast("sound: off" if SFX.muted else "sound: on")
+                if not SFX.muted:
+                    SFX.click()
             elif k in (ord('r'), ord('R')):
                 if isinstance(mode, GraphMode):
                     mode.reset_or_wipe()
