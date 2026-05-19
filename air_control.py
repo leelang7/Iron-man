@@ -2359,6 +2359,27 @@ class OrbitMode:
         text(img, f"yaw {math.degrees(self.yaw):+5.0f} deg    pitch {math.degrees(self.pitch):+5.0f} deg    zoom {self.zoom:.2f}x",
              (W // 2 - 200, H - 48), 0.45, C["muted"])
 
+        # Aim beam + ghost target pings while carrying file(s)
+        if self.drag_files and self.drag_file_pos is not None:
+            from_name = self.drag_file_from
+            candidates = []
+            for idx, n in enumerate(self.nodes):
+                if n["name"] == from_name:
+                    continue
+                p = proj[idx]
+                candidates.append((p[0], p[1], n["color"]))
+            for cx, cy, col in candidates:
+                draw_target_ping(img, (cx, cy), col)
+            best = None
+            best_d = float("inf")
+            for cx, cy, col in candidates:
+                d = math.hypot(cx - self.drag_file_pos[0], cy - self.drag_file_pos[1])
+                if d < best_d:
+                    best_d = d
+                    best = (cx, cy, col)
+            if best is not None:
+                draw_aim(img, self.drag_file_pos, (best[0], best[1]), best[2])
+
         # Carried-files drag bubble
         if self.drag_files and self.drag_file_pos is not None:
             x, y = self.drag_file_pos
