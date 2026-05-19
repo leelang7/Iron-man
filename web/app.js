@@ -352,6 +352,40 @@ function drawScrollbar(x, y, h, total, visible, top, color) {
   ctx.globalAlpha = 1;
 }
 
+// Proximity halo -- intensifies as the cursor approaches a target. Pairs with
+// drawTargetPing (ambient pulse) to add a continuous distance-driven response
+// so targeting feels magnetic rather than just decorative.
+function drawProximityHalo(x, y, cursor, color, opts = {}) {
+  if (!cursor) return;
+  const reach = opts.reach ?? 240;
+  const d = Math.hypot(cursor.x - x, cursor.y - y);
+  if (d >= reach) return;
+  // Eased proximity: tighter response near the target, softer at the edge.
+  const lin = 1 - d / reach;
+  const f = lin * lin;
+  const baseR = opts.baseR ?? 26;
+  const r = baseR + 22 * f;
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 24 * f;
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.20 + 0.65 * f;
+  ctx.lineWidth = 1.2 + 1.6 * f;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  // Inner faint ring for depth -- only when nearly there.
+  if (f > 0.45) {
+    ctx.globalAlpha = (f - 0.45) * 0.9;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.66, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 function drawTargetPing(x, y, color, opacity = 0.35) {
   const t = performance.now();
   // Phase-offset by x so adjacent rings don't pulse in lockstep
@@ -1550,8 +1584,12 @@ const Files = {
           x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2, color: "#7cd6ff",
         });
       }
-      // Background pings on every target
-      for (const t of candidates) drawTargetPing(t.x, t.y, t.color);
+      // Background pings on every target + proximity halo
+      const cursor = { x: this.grab.x, y: this.grab.y };
+      for (const t of candidates) {
+        drawTargetPing(t.x, t.y, t.color);
+        drawProximityHalo(t.x, t.y, cursor, t.color);
+      }
       // Foreground beam to the nearest
       let best = null, bestD = Infinity;
       for (const t of candidates) {
@@ -2187,8 +2225,11 @@ const Orbit = {
         const cp = this.project(c.pos3);
         candidates.push({ c, p: cp });
       }
-      for (const cand of candidates)
+      const cursor = { x: this.grab.x, y: this.grab.y };
+      for (const cand of candidates) {
         drawTargetPing(cand.p.x, cand.p.y, cand.c.color);
+        drawProximityHalo(cand.p.x, cand.p.y, cursor, cand.c.color);
+      }
       let best = null, bestD = Infinity;
       for (const cand of candidates) {
         const d = Math.hypot(cand.p.x - this.grab.x, cand.p.y - this.grab.y);
@@ -2769,9 +2810,11 @@ const Topo = {
     if (this.grab && this.grab.node) {
       const fromC = this.grab.fromCluster || this.grab.node.cluster;
       const sx = this.grab.node.x, sy = this.grab.node.y;
+      const cursor = { x: sx, y: sy };
       for (const c of CLUSTER_DEFS) {
         if (c === fromC) continue;
         drawTargetPing(c._x, c._y, c.color);
+        drawProximityHalo(c._x, c._y, cursor, c.color);
       }
       let best = null, bestD = Infinity;
       for (const c of CLUSTER_DEFS) {
