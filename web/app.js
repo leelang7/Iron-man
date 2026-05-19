@@ -3586,8 +3586,34 @@ function drawTabs() {
 }
 
 // ============================================================ hand draw
+// Per-hand index-tip trail (last 14 samples). Drives the fading "scanning
+// beam" line behind each pointing index. Parity port from cv2's tip_trail.
+const _TIP_TRAIL = { L: [], R: [] };
+const _TIP_TRAIL_MAX = 14;
+
 function drawHand(lms, label) {
-  if (!lms) return;
+  if (!lms) {
+    // Decay the trail when the hand disappears so it doesn't snap from old
+    // positions to new on the next detection.
+    if (_TIP_TRAIL[label].length) _TIP_TRAIL[label].shift();
+    return;
+  }
+  // Append index-tip + cull.
+  const tip = lmToScreen(lms, 8);
+  const trail = _TIP_TRAIL[label];
+  trail.push(tip);
+  if (trail.length > _TIP_TRAIL_MAX) trail.shift();
+  // Render trail FIRST so the hand skeleton sits on top of its own tail.
+  for (let i = 1; i < trail.length; i++) {
+    const a = i / trail.length;
+    ctx.strokeStyle = `rgba(124, 214, 255, ${(0.6 * a).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1, 5 * a);
+    ctx.beginPath();
+    ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+    ctx.lineTo(trail[i].x, trail[i].y);
+    ctx.stroke();
+  }
+
   ctx.strokeStyle = "rgba(124, 214, 255, 0.55)";
   ctx.lineWidth = 1;
   ctx.beginPath();
