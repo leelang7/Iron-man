@@ -353,6 +353,36 @@ function drawScrollbar(x, y, h, total, visible, top, color) {
   ctx.globalAlpha = 1;
 }
 
+// Idle "standing by" hint. After 8s with no hand and no mouse input, a faint
+// centered message pulses in to confirm the system is alive and waiting.
+// Hides the moment any input returns.
+const IdleHint = {
+  lastInputT: performance.now(),
+  IDLE_MS: 8000,
+  mark() { this.lastInputT = performance.now(); },
+  render() {
+    const idle = performance.now() - this.lastInputT;
+    if (idle < this.IDLE_MS) return;
+    // Fade in over 800ms, then breathe.
+    const fadeIn = Math.min(1, (idle - this.IDLE_MS) / 800);
+    const breath = 0.7 + 0.3 * Math.sin(performance.now() / 1100);
+    const a = fadeIn * breath * 0.6;
+    if (a <= 0.02) return;
+    ctx.save();
+    ctx.shadowColor = "rgba(124, 214, 255, 0.7)";
+    ctx.shadowBlur = 20;
+    ctx.fillStyle = `rgba(124, 214, 255, ${a.toFixed(3)})`;
+    ctx.font = "600 24px 'JetBrains Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("AIR/CTL  ·  STANDING BY", W / 2, H / 2 - 8);
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillStyle = `rgba(220, 220, 220, ${(a * 0.7).toFixed(3)})`;
+    ctx.fillText("raise a hand or move the mouse to wake", W / 2, H / 2 + 18);
+    ctx.textAlign = "left";
+    ctx.restore();
+  },
+};
+
 // Boot sweep: ~1.1s startup intro that plays once. Black overlay fades out
 // while "AIR/CTL ONLINE" pulses in the center, then everything disappears
 // and the render becomes a no-op. Pure intro chrome.
@@ -4015,6 +4045,7 @@ canvas.addEventListener("mousedown", (e) => {
 });
 addEventListener("mousemove", (e) => {
   Mouse.pos = { x: e.clientX, y: e.clientY };
+  IdleHint.mark();
   if (Mouse.rmb && Mouse.rmbStart && Mouse.rmbStartYP) {
     const m = _currentCameraMode();
     if (m) {
@@ -4578,6 +4609,7 @@ async function loop() {
     const res = handLm.detectForVideo(video, now);
     hands = classifyHands(res.landmarks);
   }
+  if (hands.L || hands.R) IdleHint.mark();
   // Mouse fallback: synth a right-hand pinch at the cursor when LMB is held.
   // Overrides whatever the camera saw on the right so the user can test
   // without a webcam or while no one is in view.
@@ -4686,6 +4718,7 @@ async function loop() {
   Toasts.render();
   drawTrashModal();
   ModeWipe.render();
+  IdleHint.render();
   Help.render();
   Boot.render();
 
