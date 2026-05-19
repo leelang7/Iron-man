@@ -544,10 +544,40 @@ async function pickWorkspace() {
   statusEl.textContent = "ws: " + (WS.handle.name || "/");
 }
 
-async function listDir(dir) {
+// Cache: "<cluster.name>/<filename>" -> { size, mtime }.
+// Populated as a side-effect of listDir so the row renderers can show
+// "12 KB · 3m ago" without an extra async pass per frame.
+const _META = new Map();
+
+function formatSize(n) {
+  if (n == null) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+  return (n / 1024 / 1024 / 1024).toFixed(1) + " GB";
+}
+function formatTimeAgo(t) {
+  if (!t) return "";
+  const sec = (Date.now() - t) / 1000;
+  if (sec < 5) return "now";
+  if (sec < 60) return Math.floor(sec) + "s";
+  if (sec < 3600) return Math.floor(sec / 60) + "m";
+  if (sec < 86400) return Math.floor(sec / 3600) + "h";
+  return Math.floor(sec / 86400) + "d";
+}
+
+async function listDir(dir, clusterName = null) {
   const out = [];
   for await (const e of dir.values()) {
-    if (e.kind === "file") out.push(e.name);
+    if (e.kind !== "file") continue;
+    out.push(e.name);
+    if (clusterName) {
+      try {
+        const f = await e.getFile();
+        _META.set(clusterName + "/" + e.name,
+                  { size: f.size, mtime: f.lastModified });
+      } catch {}
+    }
   }
   out.sort();
   return out;
@@ -557,7 +587,7 @@ async function refreshClustersFromDisk() {
   if (!WS.handle) return;
   for (const c of CLUSTER_DEFS) {
     const h = WS.subs[c.name];
-    if (h) c.files = await listDir(h);
+    if (h) c.files = await listDir(h, c.name);
   }
   if (Orbit.initialized) Orbit.rebuildNodes();
   if (Topo.initialized)  Topo.rebuildNodes();
@@ -873,6 +903,17 @@ const Files = {
     ctx.fillStyle = isDrag ? "#fff" : "#dcdcdc";
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.fillText(file, bx + badgeW + 8, y + rowH / 2 + 4);
+    // Right-aligned metadata: "size · time-ago"
+    const meta = _META.get(c.name + "/" + file);
+    if (meta) {
+      const right = formatSize(meta.size) +
+                    (meta.mtime ? "  " + formatTimeAgo(meta.mtime) : "");
+      ctx.fillStyle = "#666";
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(right, x2 - 8, y + rowH / 2 + 4);
+      ctx.textAlign = "left";
+    }
   },
 
   render() {
@@ -1716,6 +1757,16 @@ const Orbit = {
       ctx.fillStyle = "#ddd";
       ctx.font = "12px 'JetBrains Mono', monospace";
       ctx.fillText(row.file, row.x1 + 52, row.y1 + 21);
+      const meta = _META.get(row.cluster.name + "/" + row.file);
+      if (meta) {
+        ctx.fillStyle = "#777";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(formatSize(meta.size) +
+                     (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : ""),
+                     row.x2 - 12, row.y1 + 21);
+        ctx.textAlign = "left";
+      }
     }
     if (this.rowDwellPt && this.rowDwellProg > 0.01) {
       const p = this.rowDwellPt;
@@ -2269,6 +2320,16 @@ const Topo = {
       ctx.fillStyle = "#ddd";
       ctx.font = "12px 'JetBrains Mono', monospace";
       ctx.fillText(row.file, row.x1 + 52, row.y1 + 21);
+      const meta = _META.get(row.cluster.name + "/" + row.file);
+      if (meta) {
+        ctx.fillStyle = "#777";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(formatSize(meta.size) +
+                     (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : ""),
+                     row.x2 - 12, row.y1 + 21);
+        ctx.textAlign = "left";
+      }
     }
     // Dwell ring on fingertip
     if (this.rowDwellPt && this.rowDwellProg > 0.01) {
