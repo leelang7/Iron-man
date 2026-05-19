@@ -494,6 +494,100 @@ const Shockwave = {
   },
 };
 
+// Cluster-to-cluster pulses. Every successful move dispatch spawns one of
+// these; it travels along the line between source and destination cluster
+// in whichever 3D mode is active, leaving a glowing trail. The faint
+// persistent lines between cluster pairs (drawn by drawClusterPulses) read
+// like a network/data-flow diagram.
+const Pulses = {
+  items: [],            // {from, to, startT, life}
+  push(fromCluster, toCluster) {
+    if (!fromCluster || !toCluster || fromCluster === toCluster) return;
+    if (fromCluster.kind === "trash" || toCluster.kind === "trash") return;
+    this.items.push({
+      from: fromCluster, to: toCluster,
+      startT: performance.now(), life: 900,
+    });
+    if (this.items.length > 24) this.items.shift();
+  },
+  // age01 for a (from,to) pair: 0 = just fired, 1 = expired. -1 = no active.
+  activityAge(a, b) {
+    let best = -1;
+    const now = performance.now();
+    for (const p of this.items) {
+      if ((p.from === a && p.to === b) || (p.from === b && p.to === a)) {
+        const t = (now - p.startT) / p.life;
+        if (t > 1) continue;
+        if (best < 0 || t < best) best = t;
+      }
+    }
+    return best;
+  },
+  update(_dt) {
+    const now = performance.now();
+    this.items = this.items.filter(p => now - p.startT < p.life);
+  },
+  // Render. project: function([x,y,z]) -> {x,y,...} (Orbit or Topo project).
+  // posFor: function(cluster) -> [x,y,z]. Different per mode.
+  renderConnections(project, posFor) {
+    // Pairs (non-trash). Drawn once each with brightness boosted by any
+    // active pulse on that pair.
+    const live = CLUSTER_DEFS.filter(c => c.kind !== "trash");
+    ctx.save();
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = project(posFor(live[i]));
+        const b = project(posFor(live[j]));
+        const age = this.activityAge(live[i], live[j]);
+        const baseAlpha = 0.18;
+        const boost = (age < 0) ? 0 : (1 - age) * 0.55;
+        ctx.strokeStyle = "rgba(124, 214, 255," + (baseAlpha + boost).toFixed(3) + ")";
+        ctx.lineWidth = (age < 0) ? 0.6 : 1.2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  },
+  renderPulses(project, posFor) {
+    const now = performance.now();
+    for (const p of this.items) {
+      const t = (now - p.startT) / p.life;
+      if (t < 0 || t > 1) continue;
+      const a = project(posFor(p.from));
+      const b = project(posFor(p.to));
+      // Ease-out so the pulse decelerates as it lands.
+      const k = 1 - Math.pow(1 - t, 2);
+      const x = a.x + (b.x - a.x) * k;
+      const y = a.y + (b.y - a.y) * k;
+      // Trail: a short tail behind the dot.
+      const tailLen = 22;
+      const ux = b.x - a.x, uy = b.y - a.y;
+      const mag = Math.hypot(ux, uy) || 1;
+      const tx = x - (ux / mag) * tailLen;
+      const ty = y - (uy / mag) * tailLen;
+      const grad = ctx.createLinearGradient(tx, ty, x, y);
+      grad.addColorStop(0, "rgba(124, 214, 255, 0.0)");
+      grad.addColorStop(1, p.to.color);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      // Head dot
+      ctx.fillStyle = p.to.color;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.lineCap = "butt";
+  },
+};
+
 // Persistent record of the last N successful ops, visible top-right under
 // the mode badges. Toasts fade fast; this feed sticks around for 30s so the
 // user can scan back through what just happened.
@@ -1233,6 +1327,7 @@ const Files = {
             dst.files.push(fname);
             ActivityLog.push(from.name, dst.name, [fname], "move");
             UndoStack.push(from, dst, [fname], "move");
+            Pulses.push(from, dst);
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
@@ -1759,6 +1854,7 @@ const Orbit = {
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
             ActivityLog.push(from.name, dst.name, files, "move");
             UndoStack.push(from, dst, files, "move");
+            Pulses.push(from, dst);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, dst.name, f);
             });
@@ -1842,6 +1938,7 @@ const Orbit = {
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
             ActivityLog.push(from.name, dst.name, [fname], "move");
             UndoStack.push(from, dst, [fname], "move");
+            Pulses.push(from, dst);
             if (WS.handle)
               enqueueOp("move", () => realMove(from.name, dst.name, fname));
             else
@@ -1937,6 +2034,8 @@ const Orbit = {
   render() {
     // Holographic grid floor first so folders / nodes sit on top of it.
     this._drawHoloFloor();
+    // Faint cluster-to-cluster connection lines.
+    Pulses.renderConnections((p) => this.project(p), (c) => c.pos3);
     // Sort clusters back-to-front
     const proj = CLUSTER_DEFS.map(c => ({ c, p: this.project(c.pos3) }));
     proj.sort((a, b) => b.p.z - a.p.z);
@@ -2074,6 +2173,9 @@ const Orbit = {
       "pinch folder     drag 3D",
     ];
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 124 + i * 18);
+
+    // Pulses travelling along cluster connection lines.
+    Pulses.renderPulses((p) => this.project(p), (c) => c.pos3);
 
     // Ghost ping on every valid cluster + aim beam to the nearest one.
     if (this.grab && (this.grab.files || this.grab.node)) {
@@ -2569,6 +2671,7 @@ const Topo = {
                         "  ->  " + best.name, best.color);
             ActivityLog.push(from.name, best.name, files, "move");
             UndoStack.push(from, best, files, "move");
+            Pulses.push(from, best);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, best.name, f);
             });
@@ -2612,6 +2715,8 @@ const Topo = {
   render() {
     // Holographic grid floor first so nodes / clusters sit on top of it.
     drawHoloFloor((p) => this.project(p), { color: "rgba(160, 220, 255," });
+    // Faint cluster-to-cluster connection lines (mid-layer).
+    Pulses.renderConnections((p) => this.project(p), (c) => c._topo3);
     // Cluster spokes
     ctx.strokeStyle = "rgba(255,255,255,0.10)";
     ctx.lineWidth = 0.5;
@@ -2679,6 +2784,9 @@ const Topo = {
         drawAim({ x: sx, y: sy }, { x: best._x, y: best._y }, best.color, a);
       }
     }
+
+    // Pulses travelling along cluster connection lines.
+    Pulses.renderPulses((p) => this.project(p), (c) => c._topo3);
 
     // Carried multi indicator: fanned-out card stack trailing the dragged node
     if (this.grab && this.grab.files && this.grab.files.length > 1) {
@@ -3431,10 +3539,11 @@ async function loop() {
     }
   }
 
-  // Flight ghosts + particles + shockwave rings
+  // Flight ghosts + particles + shockwave rings + cluster pulses
   Flights.update(dt);
   Particles.update(dt);
   Shockwave.update(dt);
+  Pulses.update(dt);
   Shockwave.render();      // rings under the cards/particles so they read clean
   Flights.render();
   Particles.render();
