@@ -2070,17 +2070,51 @@ class PaintMode:
         self.current = None
         self.color = C["accent"]
         self.thickness = 6
+        self.cursor_w = 6
+        self.cursor_pos = None
         self.palette = [C["accent"], C["good"], C["bad"], (255, 255, 255), C["accent2"], (250, 200, 90)]
         self._last_palm = False
         self._last_fist = False
+
+    def _stamp_segment(self, p1, p2, color, width):
+        """Bake one stroke segment onto self.canvas with a glow halo
+        (wider, dimmer pass) then a crisp foreground pass. Uses local
+        bounding-box overlays so the cost stays proportional to segment
+        length, not full-frame size."""
+        x1, y1 = p1
+        x2, y2 = p2
+        pad = width + 12
+        bx1 = max(0, min(x1, x2) - pad)
+        by1 = max(0, min(y1, y2) - pad)
+        bx2 = min(W, max(x1, x2) + pad)
+        by2 = min(H, max(y1, y2) + pad)
+        if bx2 <= bx1 or by2 <= by1:
+            return
+        # Local overlay for the glow halo pass (alpha blended).
+        sub = self.canvas[by1:by2, bx1:bx2]
+        ov = sub.copy()
+        cv2.line(ov, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
+                 color, width + 6, cv2.LINE_AA)
+        cv2.addWeighted(ov, 0.35, sub, 0.65, 0, sub)
+        # Crisp foreground line on top.
+        cv2.line(sub, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
+                 color, width, cv2.LINE_AA)
+        self.canvas[by1:by2, bx1:bx2] = sub
 
     def update(self, hands, pinch_state):
         rh = hands["Right"]
         if rh is None:
             self.current = None
+            self.cursor_pos = None
             self._last_palm = False
             self._last_fist = False
             return None
+        # Brush width from pinch ratio. Open hand -> thick; near-pinch -> thin.
+        r = rh.pinch_ratio
+        wt = max(0.0, min(1.0, (r - 0.55) / 0.85))
+        self.cursor_w = int(2 + 10 * wt)
+        self.thickness = self.cursor_w
+        self.cursor_pos = rh.tip
         if rh.is_palm:
             if not self._last_palm:
                 self.canvas[:] = 0
@@ -2115,7 +2149,7 @@ class PaintMode:
             else:
                 last = self.current[-1][0]
                 if dist(last, p) > 2:
-                    cv2.line(self.canvas, last, p, self.color, self.thickness, cv2.LINE_AA)
+                    self._stamp_segment(last, p, self.color, self.thickness)
                     self.current.append((p, self.color, self.thickness))
             self.parts.trail(p, self.color, n=1)
             return rh.tip
@@ -2126,18 +2160,39 @@ class PaintMode:
         self.canvas[:] = 0
         for stroke in self.strokes:
             for i in range(1, len(stroke)):
-                cv2.line(self.canvas, stroke[i - 1][0], stroke[i][0], stroke[i][1], stroke[i][2], cv2.LINE_AA)
+                self._stamp_segment(stroke[i - 1][0], stroke[i][0],
+                                    stroke[i][1], stroke[i][2])
 
     def draw(self, img, hands, pinch_pos):
         mask = self.canvas.any(axis=2)
         img[mask] = self.canvas[mask]
+        # Palette: selected swatch gets a glow halo for instant readability.
         for i, col in enumerate(self.palette):
             cx = 360 + i * 60; cy = 50; r = 22
+            if col == self.color:
+                overlay = img.copy()
+                cv2.circle(overlay, (cx, cy), r + 8, col, -1, cv2.LINE_AA)
+                cv2.addWeighted(overlay, 0.35, img, 0.65, 0, img)
             cv2.circle(img, (cx, cy), r, col, -1, cv2.LINE_AA)
             if col == self.color:
                 cv2.circle(img, (cx, cy), r + 4, C["fg"], 2, cv2.LINE_AA)
-        text(img, "PAINT - index draws, two fingers hover, fist undo, palm clear; hover top palette to change color",
-             (350, H - 50), 0.45, C["muted"])
+        # Cursor preview: filled disc + outer ring sized to current width.
+        if self.cursor_pos is not None:
+            cx, cy = self.cursor_pos
+            overlay = img.copy()
+            cv2.circle(overlay, (cx, cy), max(1, self.cursor_w // 2),
+                       self.color, -1, cv2.LINE_AA)
+            cv2.addWeighted(overlay, 0.55, img, 0.45, 0, img)
+            cv2.circle(img, (cx, cy), self.cursor_w + 4, self.color, 1,
+                       cv2.LINE_AA)
+        # Legend panel (left). Matches the rest of the HUD chrome.
+        panel(img, (20, 130), (260, 252), alpha=0.72)
+        text(img, "PAINT",          (32, 152), 0.4, C["muted"])
+        text(img, "index           draw",       (32, 174), 0.42, C["fg"])
+        text(img, "two fingers     new stroke", (32, 192), 0.42, C["fg"])
+        text(img, "fist            undo",       (32, 210), 0.42, C["fg"])
+        text(img, "palm            clear all",  (32, 228), 0.42, C["fg"])
+        text(img, "pinch tighter = thinner",    (32, 246), 0.40, C["muted"])
 
 
 # ============================================================
