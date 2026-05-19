@@ -4297,6 +4297,79 @@ function applyMouseFallback(hands) {
 // ============================================================ help overlay
 // A single in-app reference panel toggled by '?' (or 'h'). Replaces the need
 // to dig through the README to remember the gesture vocabulary.
+// Full ActivityLog audit-trail overlay. Toggled by L. Renders up to ~22 of
+// the most recent entries from the persisted log (Iter 68) -- effectively
+// the full visible history because LOG_CAP is 50 but real-world sessions
+// rarely hit that.
+const History = {
+  visible: false,
+  render() {
+    if (!this.visible) return;
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillRect(0, 0, W, H);
+    const cardW = Math.min(720, W - 80);
+    const cardH = Math.min(680, H - 80);
+    const x = (W - cardW) / 2;
+    const y = (H - cardH) / 2;
+    ctx.save();
+    ctx.shadowColor = "rgba(124, 214, 255, 0.4)";
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = "rgba(8, 10, 16, 0.96)";
+    fillRound(x, y, cardW, cardH, 14);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.6)";
+    ctx.lineWidth = 1.5;
+    strokeRound(x + 0.5, y + 0.5, cardW - 1, cardH - 1, 14);
+    // Title
+    ctx.fillStyle = "#7cd6ff";
+    ctx.font = "600 20px 'JetBrains Mono', monospace";
+    ctx.fillText("activity history", x + 28, y + 38);
+    ctx.fillStyle = "#666";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText("press L or ? to close", x + cardW - 200, y + 38);
+
+    const items = ActivityLog.items;
+    if (!items.length) {
+      ctx.fillStyle = "#888";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText("no recorded activity yet", x + 28, y + 80);
+      return;
+    }
+    const rowH = 26;
+    const maxRows = Math.floor((cardH - 78) / rowH);
+    const now = Date.now();
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    for (let i = 0; i < Math.min(items.length, maxRows); i++) {
+      const it = items[i];
+      const ry = y + 72 + i * rowH;
+      // Zebra rows for readability
+      if (i % 2 === 0) {
+        ctx.fillStyle = "rgba(255,255,255,0.025)";
+        ctx.fillRect(x + 16, ry - 14, cardW - 32, rowH - 2);
+      }
+      const trash = it.kind === "trash";
+      ctx.fillStyle = trash ? "#ff9aa3" : "#dcdcdc";
+      const fLabel = (it.files.length > 1
+        ? it.files.length + " files"
+        : (it.files[0] || ""));
+      ctx.fillText(fLabel.slice(0, 28), x + 28, ry);
+      ctx.fillStyle = "#888";
+      const arrow = trash ? "-> trash" : "-> " + it.toName;
+      ctx.fillText(arrow, x + 320, ry);
+      ctx.fillStyle = "#666";
+      ctx.textAlign = "right";
+      const age = formatTimeAgo(it.ts);
+      ctx.fillText(age, x + cardW - 24, ry);
+      ctx.textAlign = "left";
+    }
+    if (items.length > maxRows) {
+      ctx.fillStyle = "#666";
+      ctx.fillText("+ " + (items.length - maxRows) + " older entries",
+                   x + 28, y + cardH - 22);
+    }
+  },
+};
+
 const Help = {
   visible: false,
   sections: [
@@ -4345,6 +4418,7 @@ const Help = {
         ["X", "cycle Files sort (name / size / mtime)"],
         ["/", "toggle UI sound"],
         ["? or H", "this overlay"],
+        ["L", "full activity history (persisted)"],
       ],
     },
     {
@@ -4421,6 +4495,13 @@ addEventListener("keydown", async (e) => {
   // '?' is Shift+/ -- match e.key directly for the shifted form.
   if (e.key === "?" || k === "h") {
     Help.visible = !Help.visible;
+    if (Help.visible) History.visible = false;
+    SFX.click();
+    return;
+  }
+  if (k === "l") {
+    History.visible = !History.visible;
+    if (History.visible) Help.visible = false;
     SFX.click();
     return;
   }
@@ -4907,6 +4988,7 @@ async function loop() {
   ModeWipe.render();
   IdleHint.render();
   Help.render();
+  History.render();
   Boot.render();
 
   requestAnimationFrame(loop);
