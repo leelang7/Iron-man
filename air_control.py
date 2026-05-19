@@ -3032,6 +3032,35 @@ class OrbitMode:
                     best = i
         return best
 
+    def _flick_node(self, drop_pos, vel, from_name):
+        """Pick a folder along the release-velocity vector. Mirrors web
+        Orbit._flickCluster (Iter 52). Returns node index or -1."""
+        if drop_pos is None or vel is None or not self.nodes:
+            return -1
+        vx, vy = vel
+        speed = math.hypot(vx, vy)
+        if speed < 6:
+            return -1
+        nvx, nvy = vx / speed, vy / speed
+        best, best_score = -1, -1e9
+        for i, n in enumerate(self.nodes):
+            if n["name"] == from_name:
+                continue
+            sx, sy, _, _ = self._project(n["pos"])
+            dx = sx - drop_pos[0]
+            dy = sy - drop_pos[1]
+            dist_ = math.hypot(dx, dy)
+            if dist_ < 1:
+                continue
+            cos_a = (dx * nvx + dy * nvy) / dist_
+            if cos_a < 0.7:
+                continue
+            score = cos_a * 2 - dist_ / 1000
+            if score > best_score:
+                best_score = score
+                best = i
+        return best
+
     @staticmethod
     def _pinch_mid(h):
         return ((h.tip[0] + h.thumb[0]) // 2, (h.tip[1] + h.thumb[1]) // 2)
@@ -3285,6 +3314,7 @@ class OrbitMode:
                     self.drag_file_from = None
                     self.drag_file_by = None
                     self.drag_file_pos = None
+                    self.drag_file_vel = None
                     self.drop_target = None
                     self.drag_lost = 0
             else:
@@ -3303,7 +3333,13 @@ class OrbitMode:
                         self.drop_target = None
                         self.drag_lost = 0
                 elif gh.pinch_ratio < pinch_state.off:
-                    # still pinching -> continue dragging
+                    # still pinching -> continue dragging; track velocity for flick
+                    if self.drag_file_pos is not None:
+                        ndx = gpos[0] - self.drag_file_pos[0]
+                        ndy = gpos[1] - self.drag_file_pos[1]
+                        vx, vy = getattr(self, "drag_file_vel", None) or (0.0, 0.0)
+                        self.drag_file_vel = (vx * 0.7 + ndx * 0.3,
+                                              vy * 0.7 + ndy * 0.3)
                     self.drag_file_pos = gpos
                     self.drag_file_by = gh.label
                     self.drop_target = self._hit_node(gpos)
@@ -3313,6 +3349,14 @@ class OrbitMode:
                     # confirmed release (passed PinchState's release dwell)
                     drop = self.drag_file_pos
                     target = self._hit_node(drop) if drop else -1
+                    # Flick fallback: off-target release with momentum throws
+                    # toward whichever node lies along the velocity vector.
+                    if (target < 0 or self.nodes[target]["name"] == self.drag_file_from):
+                        flicked = self._flick_node(drop,
+                                                   getattr(self, "drag_file_vel", None),
+                                                   self.drag_file_from)
+                        if flicked >= 0:
+                            target = flicked
                     if target >= 0 and self.nodes[target]["name"] != self.drag_file_from:
                         tn = self.nodes[target]
                         if tn.get("kind") == "trash":
@@ -3327,6 +3371,7 @@ class OrbitMode:
                     self.drag_file_from = None
                     self.drag_file_by = None
                     self.drag_file_pos = None
+                    self.drag_file_vel = None
                     self.drop_target = None
                     self.drag_lost = 0
             for h in ("Left", "Right"):

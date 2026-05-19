@@ -2200,6 +2200,29 @@ const Orbit = {
     return best;
   },
 
+  // Flick-to-dispatch: cluster index whose projected center lies along the
+  // release-velocity vector. Mirrors web Files.flickTarget (Iter 50).
+  // Returns -1 when no flick is appropriate (low speed or no aligned target).
+  _flickCluster(x, y, vx, vy, fromCluster) {
+    const speed = Math.hypot(vx || 0, vy || 0);
+    if (speed < 6) return -1;
+    const nvx = vx / speed, nvy = vy / speed;
+    const proj = CLUSTER_DEFS.map(c => this.project(c.pos3));
+    let best = -1, bestScore = -Infinity;
+    for (let i = 0; i < CLUSTER_DEFS.length; i++) {
+      const c = CLUSTER_DEFS[i];
+      if (c === fromCluster) continue;
+      const dx = proj[i].x - x, dy = proj[i].y - y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) continue;
+      const cosA = (dx * nvx + dy * nvy) / dist;
+      if (cosA < 0.7) continue;
+      const score = cosA * 2 - dist / 1000;
+      if (score > bestScore) { bestScore = score; best = i; }
+    }
+    return best;
+  },
+
   _hitNode(screen) {
     if (!screen) return null;
     let best = null, bestD = 30;
@@ -2335,8 +2358,14 @@ const Orbit = {
         this.grab._vy = (this.grab._vy || 0) * 0.7 + ndy * 0.3;
         this.grab.x = best.pos.x; this.grab.y = best.pos.y;
       } else {
-        // Release -> drop on nearest cluster
-        const idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        // Release -> drop on nearest cluster, or flick along velocity.
+        let idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        if (idx < 0 || CLUSTER_DEFS[idx] === this.grab.fromCluster) {
+          const fi = this._flickCluster(this.grab.x, this.grab.y,
+                                        this.grab._vx || 0, this.grab._vy || 0,
+                                        this.grab.fromCluster);
+          if (fi >= 0) idx = fi;
+        }
         if (idx >= 0 && CLUSTER_DEFS[idx] !== this.grab.fromCluster) {
           const dst = CLUSTER_DEFS[idx];
           if (dst.kind === "trash") {
@@ -2427,8 +2456,15 @@ const Orbit = {
           this.grab.node.pos[2] = this.grab.startWorld[2] + sy * dxs;
         }
       } else {
-        // Release -> drop on cluster
-        const idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        // Release -> drop on cluster, or flick along velocity.
+        let idx = this._hitCluster({ x: this.grab.x, y: this.grab.y });
+        const fromCl = this.grab.node && this.grab.node.cluster;
+        if (idx < 0 || CLUSTER_DEFS[idx] === fromCl) {
+          const fi = this._flickCluster(this.grab.x, this.grab.y,
+                                        this.grab._vx || 0, this.grab._vy || 0,
+                                        fromCl);
+          if (fi >= 0) idx = fi;
+        }
         if (idx >= 0 && this.grab.node && CLUSTER_DEFS[idx] !== this.grab.node.cluster) {
           const dst = CLUSTER_DEFS[idx];
           const from = this.grab.node.cluster;
