@@ -1331,6 +1331,46 @@ def render_fps_chart(img):
 _STATS = {"moves": 0, "trash": 0, "undos": 0, "start_t": time.time()}
 
 
+# Idle "standing by" hint. After 8s with no hand detected, a faint centered
+# message pulses in to confirm the system is alive and waiting. Mirrors the
+# web Iter 60 hint; coexists with the cv2 idle camera spin (Iter 40).
+_IDLE_HINT = {"last_hands_t": 0.0, "IDLE_SEC": 8.0}
+
+
+def idle_hint_mark():
+    _IDLE_HINT["last_hands_t"] = time.time()
+
+
+def render_idle_hint(img):
+    if not _IDLE_HINT["last_hands_t"]:
+        # Never seen a hand yet; treat boot time as the reference so the
+        # hint doesn't pop instantly on cold start.
+        _IDLE_HINT["last_hands_t"] = time.time()
+        return
+    idle = time.time() - _IDLE_HINT["last_hands_t"]
+    if idle < _IDLE_HINT["IDLE_SEC"]:
+        return
+    fade_in = max(0.0, min(1.0, (idle - _IDLE_HINT["IDLE_SEC"]) / 0.8))
+    breath = 0.7 + 0.3 * math.sin(time.time() * 5.7)
+    a = fade_in * breath * 0.7
+    if a < 0.05:
+        return
+    # Centered headline + subtitle. Tinted by alpha (no native alpha in cv2).
+    main = "AIR/CTL  *  STANDING BY"
+    sub = "raise a hand or press a key to wake"
+    main_col = tuple(int(c * a) for c in (255, 214, 124))
+    sub_col = tuple(int(c * a * 0.85) for c in (220, 220, 220))
+    # Use cv2.getTextSize to center.
+    sz, _ = cv2.getTextSize(main, cv2.FONT_HERSHEY_DUPLEX, 0.92, 2)
+    cv2.putText(img, main,
+                (W // 2 - sz[0] // 2, H // 2 - 8),
+                cv2.FONT_HERSHEY_DUPLEX, 0.92, main_col, 2, cv2.LINE_AA)
+    sz2, _ = cv2.getTextSize(sub, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+    cv2.putText(img, sub,
+                (W // 2 - sz2[0] // 2, H // 2 + 22),
+                cv2.FONT_HERSHEY_DUPLEX, 0.42, sub_col, 1, cv2.LINE_AA)
+
+
 # Boot sweep: ~1.1s one-shot intro overlay that plays at app launch.
 # Black fade-out + centered "AIR/CTL ONLINE" text pulse. Pure intro chrome;
 # after the duration the renderer becomes a no-op.
@@ -4236,6 +4276,8 @@ class App:
             for lab in ("Left", "Right"):
                 if hands[lab] is None and self.tip_trail[lab]:
                     self.tip_trail[lab].clear()
+            if hands["Left"] is not None or hands["Right"] is not None:
+                idle_hint_mark()
 
             tab_bar = self._update_tabs(hands)
 
@@ -4286,12 +4328,17 @@ class App:
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
+            render_idle_hint(img)
             render_mode_wipe(img)
             self._draw_help(img)
             render_boot(img)
             flush_text(img)
             cv2.imshow("Air Control", img)
             k = cv2.waitKey(1) & 0xFF
+            if k != 0xFF:
+                # Any real keypress also counts as "user is here", so the
+                # idle hint hides while the user is configuring overlays.
+                idle_hint_mark()
             if k == 27:  # ESC
                 break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
