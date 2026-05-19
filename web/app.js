@@ -1673,6 +1673,44 @@ const Files = {
     }
     return null;
   },
+  // Flick-to-dispatch: when release happens off-target but with momentum,
+  // throw the file toward whichever cluster lies along the velocity vector.
+  // Returns the chosen cluster or null. Excludes `fromCluster` so a flick
+  // back to where you came from is a no-op.
+  flickTarget(pos, vx, vy, fromCluster) {
+    const speed = Math.hypot(vx || 0, vy || 0);
+    if (speed < 6) return null;             // too slow -- not a flick
+    const nvx = vx / speed, nvy = vy / speed;
+    const candidates = [];
+    for (const z of this.zoneRects()) {
+      candidates.push({
+        cluster: z.cluster,
+        cx: (z.x1 + z.x2) / 2, cy: (z.y1 + z.y2) / 2,
+      });
+    }
+    // Include source as a return target when the user is carrying from a zone.
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    if (src && fromCluster !== src) {
+      const r = this.sourceRect();
+      candidates.push({
+        cluster: src, cx: (r.x1 + r.x2) / 2, cy: (r.y1 + r.y2) / 2,
+      });
+    }
+    let best = null, bestScore = -Infinity;
+    for (const c of candidates) {
+      if (c.cluster === fromCluster) continue;
+      const dx = c.cx - pos.x, dy = c.cy - pos.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1) continue;
+      // Cosine angle between velocity and direction-to-cluster.
+      const cosA = (dx * nvx + dy * nvy) / dist;
+      if (cosA < 0.7) continue;             // > 45 deg off -- ignore
+      // Score: prefer well-aligned AND nearby. Weight cosA high.
+      const score = cosA * 2 - dist / 1000;
+      if (score > bestScore) { bestScore = score; best = c.cluster; }
+    }
+    return best;
+  },
   lostFrames: 0,
 
   update(hands) {
@@ -1742,7 +1780,17 @@ const Files = {
         this.grab.x = best.pos.x;
         this.grab.y = best.pos.y;
       } else {
-        const dst = this.dropTarget({ x: this.grab.x, y: this.grab.y });
+        let dst = this.dropTarget({ x: this.grab.x, y: this.grab.y });
+        // If the release happened off-target but with momentum, throw the
+        // file toward whichever cluster lies along the velocity vector.
+        if (!dst || dst === this.grab.from) {
+          const flicked = this.flickTarget(
+            { x: this.grab.x, y: this.grab.y },
+            this.grab._vx || 0, this.grab._vy || 0,
+            this.grab.from,
+          );
+          if (flicked) dst = flicked;
+        }
         if (dst && dst !== this.grab.from) {
           if (dst.kind === "trash") {
             armTrash([this.grab.file], { from: this.grab.from, to: dst },
@@ -3823,6 +3871,7 @@ const Help = {
         ["pinch", "grab a file / folder"],
         ["pinch + drag", "carry a file to a cluster"],
         ["release pinch", "drop on the hovered cluster"],
+        ["release with motion", "flick — throws toward the aimed cluster"],
         ["palm (any hand)", "pan / clear paint"],
         ["both palms", "zoom (Orbit / Topo)"],
         ["fist (held 0.7s)", "reset 3D view (Orbit / Topo)"],
