@@ -18,6 +18,44 @@ const fpsEl    = document.getElementById("fps");
 const undoCountEl = document.getElementById("undo-count");
 const loading  = document.getElementById("loading");
 
+// IndexedDB key/value store. Used to persist the FSA workspace handle
+// across reloads -- FileSystemDirectoryHandle is structured-clonable so we
+// can save it directly. localStorage can't hold it (only strings).
+// All ops fail-soft: a disabled-storage browser keeps working in pure-
+// demo mode, the user just has to re-pick the workspace each session.
+const IDB = {
+  _db: null,
+  _open() {
+    if (this._db) return Promise.resolve(this._db);
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("aircontrol", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => { this._db = req.result; resolve(this._db); };
+    });
+  },
+  async get(key) {
+    try {
+      const db = await this._open();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("kv", "readonly").objectStore("kv").get(key);
+        tx.onsuccess = () => resolve(tx.result);
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch { return undefined; }
+  },
+  async set(key, value) {
+    try {
+      const db = await this._open();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("kv", "readwrite").objectStore("kv").put(value, key);
+        tx.onsuccess = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+  },
+};
+
 // Tiny localStorage wrapper that swallows quota / sandbox errors so a
 // disabled-storage browser doesn't break the app. Keys are namespaced
 // to "aircontrol." so they don't collide with other page state.
@@ -1482,6 +1520,32 @@ async function pickWorkspace() {
   statusEl.textContent = "ws: " + (WS.handle.name || "/");
   SFX.armed();
   Toasts.push("workspace armed: " + (WS.handle.name || "/"), "#a0ff7c", 1800);
+  // Persist for auto-restore on next page load. Best effort; fail-soft.
+  IDB.set("ws_handle", WS.handle);
+}
+
+// Attempt to silently re-attach to the last-used workspace. Requires that
+// the user previously granted persistent permission AND the OS still trusts
+// us. queryPermission returns "granted" / "prompt" / "denied"; we only
+// auto-restore on "granted". Otherwise the user re-picks via O.
+async function tryRestoreWorkspace() {
+  try {
+    const handle = await IDB.get("ws_handle");
+    if (!handle) return false;
+    if (typeof handle.queryPermission !== "function") return false;
+    const perm = await handle.queryPermission({ mode: "readwrite" });
+    if (perm !== "granted") return false;
+    WS.handle = handle;
+    for (const name of ["source", "archive", "keep", "trash"]) {
+      try {
+        WS.subs[name] = await WS.handle.getDirectoryHandle(name, { create: true });
+      } catch { return false; }
+    }
+    await refreshClustersFromDisk();
+    statusEl.textContent = "ws: " + (WS.handle.name || "/");
+    Toasts.push("restored: " + (WS.handle.name || "/"), "#a0ff7c", 1500);
+    return true;
+  } catch { return false; }
 }
 
 // Cache: "<cluster.name>/<filename>" -> { size, mtime }.
@@ -4791,6 +4855,10 @@ async function loop() {
     loading.classList.add("hidden");
     Boot.begin();
     requestAnimationFrame(loop);
+    // Best-effort: silently re-attach to the last-used workspace if the
+    // user previously granted persistent permission. Runs after the boot
+    // animation kicks in so it doesn't delay first paint.
+    tryRestoreWorkspace().catch(() => {});
   } catch (e) {
     loading.textContent = "boot failed: " + (e.message || e);
     console.error(e);
