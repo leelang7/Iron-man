@@ -1758,13 +1758,59 @@ def cluster_total_bytes(files):
     return result
 
 
+_CLUSTER_MTIME_CACHE = {}
+
+
+def cluster_latest_mtime(files):
+    """Max st_mtime across a list of Path objects (cached on the same
+    file-name-tuple signature as cluster_total_bytes). Returns None if
+    no file mtime is available."""
+    if not files:
+        return None
+    key = tuple(p.name for p in files)
+    cached = _CLUSTER_MTIME_CACHE.get(key)
+    if cached is not None:
+        return cached
+    best = 0.0
+    for p in files:
+        try:
+            m = p.stat().st_mtime
+            if m > best:
+                best = m
+        except OSError:
+            pass
+    result = best if best > 0 else None
+    _CLUSTER_MTIME_CACHE[key] = result
+    if len(_CLUSTER_MTIME_CACHE) > 64:
+        _CLUSTER_MTIME_CACHE.pop(next(iter(_CLUSTER_MTIME_CACHE)))
+    return result
+
+
+def _format_age(t):
+    """Compact "N{s,m,h,d}" relative to now."""
+    if t is None:
+        return ""
+    sec = max(0.0, time.time() - t)
+    if sec < 5:    return "now"
+    if sec < 60:   return f"{int(sec)}s"
+    if sec < 3600: return f"{int(sec / 60)}m"
+    if sec < 86400: return f"{int(sec / 3600)}h"
+    return f"{int(sec / 86400)}d"
+
+
 def cluster_count_subtitle(files):
-    """Subtitle string for a cluster: "12.3 MB · 8 files" when bytes are
-    available, otherwise just "8 files"."""
+    """Subtitle string for a cluster: "12.3 MB · 8 files · 3m" when bytes
+    and mtime are available, falling back gracefully."""
     n = len(files or ())
     base = f"{n} file" + ("" if n == 1 else "s")
     tot = cluster_total_bytes(files)
-    return (f"{_format_bytes(tot)}  *  {base}") if tot is not None else base
+    mt  = cluster_latest_mtime(files)
+    s = base
+    if tot is not None:
+        s = f"{_format_bytes(tot)}  *  {s}"
+    if mt is not None:
+        s = f"{s}  *  {_format_age(mt)}"
+    return s
 
 
 class FilesMode:

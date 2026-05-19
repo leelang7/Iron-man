@@ -1445,11 +1445,24 @@ function clusterTotalBytes(cluster) {
   // there's nothing useful to report; the renderer should fall back.
   return hits > 0 ? total : null;
 }
+function clusterLatestMtime(cluster) {
+  if (!cluster || !cluster.files) return null;
+  let best = 0;
+  for (const f of cluster.files) {
+    const m = _META.get(cluster.name + "/" + f);
+    if (m && m.mtime && m.mtime > best) best = m.mtime;
+  }
+  return best > 0 ? best : null;
+}
 function clusterCountSubtitle(cluster) {
   const n = cluster.files.length;
   const base = n + " file" + (n === 1 ? "" : "s");
   const tot = clusterTotalBytes(cluster);
-  return (tot != null) ? (formatSize(tot) + " · " + base) : base;
+  const mt = clusterLatestMtime(cluster);
+  let s = base;
+  if (tot != null) s = formatSize(tot) + " · " + s;
+  if (mt != null) s = s + " · " + formatTimeAgo(mt);
+  return s;
 }
 
 async function listDir(dir, clusterName = null) {
