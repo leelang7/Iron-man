@@ -250,6 +250,21 @@ const Toasts = {
 // Subtle dashed ring around a candidate drop target. Drawn on every valid
 // target while the user is carrying something — like background "drop here"
 // markers — without competing with the prominent aim beam to the NEAREST one.
+// Thin vertical scrollbar -- track + colored thumb. No-op when no overflow.
+function drawScrollbar(x, y, h, total, visible, top, color) {
+  if (h <= 0 || total <= visible) return;
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
+  ctx.fillRect(x, y, 3, h);
+  const frac = visible / total;
+  let thumbH = Math.max(16, Math.floor(h * frac));
+  const denom = Math.max(1, total - visible);
+  const thumbY = y + Math.floor((h - thumbH) * (top / denom));
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.78;
+  ctx.fillRect(x, thumbY, 3, thumbH);
+  ctx.globalAlpha = 1;
+}
+
 function drawTargetPing(x, y, color, opacity = 0.35) {
   const t = performance.now();
   // Phase-offset by x so adjacent rings don't pulse in lockstep
@@ -871,6 +886,10 @@ function drawTrashModal() {
 // ============================================================ FILES mode
 const Files = {
   grab: null,    // { file, fromCluster, byHand, x, y }
+  // Per-cluster scroll state. Keyed by cluster ref; value is integer top index.
+  // _scrollF is the float accumulator so edge-scroll has sub-row velocity.
+  scroll: new Map(),
+  scrollF: new Map(),
   sourceRect: () => ({ x1: 30, y1: 90, x2: 300, y2: H - 40 }),
   zoneRects() {
     const x1 = W - 320, x2 = W - 30;
@@ -882,30 +901,73 @@ const Files = {
       x2, y2: y0 + i * (row + gap) + row,
     }));
   },
+  // Returns {top, maxRows} for a cluster. maxRows is how many rows fit in the
+  // rect; top is clamped to [0, max(0, total-maxRows)].
+  _scrollWin(cluster, rect, padTop, footerPad) {
+    const rowH = 28, gap = 6;
+    const usable = rect.y2 - rect.y1 - padTop - footerPad;
+    const maxRows = Math.max(1, Math.floor((usable + gap) / (rowH + gap)));
+    const total = cluster.files.length;
+    const maxTop = Math.max(0, total - maxRows);
+    let top = this.scroll.get(cluster) || 0;
+    if (top > maxTop) {
+      top = maxTop;
+      this.scroll.set(cluster, top);
+      this.scrollF.set(cluster, top);
+    }
+    return { top, maxRows, rowH, gap };
+  },
   hitTest(pos) {
     // source list
     const src = CLUSTER_DEFS.find(c => c.name === "source");
     const r = this.sourceRect();
-    const rowH = 28, gap = 6, padTop = 40;
+    const w = this._scrollWin(src, r, 56, 22);
     if (pos.x >= r.x1 && pos.x <= r.x2) {
-      for (let i = 0; i < src.files.length; i++) {
-        const y1 = r.y1 + padTop + i * (rowH + gap);
-        const y2 = y1 + rowH;
-        if (pos.y >= y1 && pos.y <= y2) return { file: src.files[i], from: src };
+      for (let i = 0; i < w.maxRows; i++) {
+        const idx = w.top + i;
+        if (idx >= src.files.length) break;
+        const y1 = r.y1 + 56 + i * (w.rowH + w.gap);
+        const y2 = y1 + w.rowH;
+        if (pos.y >= y1 && pos.y <= y2) return { file: src.files[idx], from: src };
       }
     }
     // chips inside target zones
     for (const z of this.zoneRects()) {
       if (z.cluster.kind === "trash") continue;
       if (pos.x < z.x1 || pos.x > z.x2) continue;
-      const padTop2 = 70;
-      for (let i = 0; i < z.cluster.files.length && i < 4; i++) {
-        const y1 = z.y1 + padTop2 + i * (rowH + gap);
-        const y2 = y1 + rowH;
-        if (pos.y >= y1 && pos.y <= y2) return { file: z.cluster.files[i], from: z.cluster };
+      const wz = this._scrollWin(z.cluster, z, 64, 18);
+      for (let i = 0; i < wz.maxRows; i++) {
+        const idx = wz.top + i;
+        if (idx >= z.cluster.files.length) break;
+        const y1 = z.y1 + 64 + i * (wz.rowH + wz.gap);
+        const y2 = y1 + wz.rowH;
+        if (pos.y >= y1 && pos.y <= y2) return { file: z.cluster.files[idx], from: z.cluster };
       }
     }
     return null;
+  },
+  // Apply edge-pointing scroll input for a single rect/cluster.
+  // pointers: array of {x, y}. dt: seconds. Mutates this.scroll/scrollF.
+  _applyEdgeScroll(cluster, rect, pointers, dt) {
+    const total = cluster.files.length;
+    const padTop = (cluster.name === "source") ? 56 : 64;
+    const footerPad = (cluster.name === "source") ? 22 : 18;
+    const w = this._scrollWin(cluster, rect, padTop, footerPad);
+    if (total <= w.maxRows) return;
+    let rate = 0;
+    for (const p of pointers) {
+      if (p.x < rect.x1 || p.x > rect.x2 || p.y < rect.y1 || p.y > rect.y2) continue;
+      const norm = (p.y - rect.y1) / Math.max(1, rect.y2 - rect.y1);
+      if (norm < 0.12)      rate = -((0.12 - norm) / 0.12) * 12;
+      else if (norm > 0.88) rate = +((norm - 0.88) / 0.12) * 12;
+      if (rate !== 0) break;
+    }
+    if (rate === 0) return;
+    const cur = this.scrollF.get(cluster) || 0;
+    const maxTop = Math.max(0, total - w.maxRows);
+    const nxt = Math.max(0, Math.min(maxTop, cur + rate * dt));
+    this.scrollF.set(cluster, nxt);
+    this.scroll.set(cluster, Math.round(nxt));
   },
   dropTarget(pos) {
     for (const z of this.zoneRects()) {
@@ -929,6 +991,24 @@ const Files = {
     Pinch.update("L", hands.L);
     Pinch.update("R", hands.R);
     const isP = { L: Pinch.on.L, R: Pinch.on.R };
+
+    // Edge-pointing scroll. Run every frame, regardless of grab/pinch, so the
+    // user can scroll while still holding an item (handy when scanning the
+    // destination list for the right cluster). Use index tips of any visible
+    // hand AND the mouse position (when present) as candidate pointers.
+    const ptrs = [];
+    if (hands.L) ptrs.push(lmToScreen(hands.L, 8));
+    if (hands.R) ptrs.push(lmToScreen(hands.R, 8));
+    if (typeof Mouse !== "undefined" && Mouse.pos) ptrs.push(Mouse.pos);
+    if (ptrs.length) {
+      const sr = this.sourceRect();
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      this._applyEdgeScroll(src, sr, ptrs, 1 / 60);
+      for (const z of this.zoneRects()) {
+        if (z.cluster.kind === "trash") continue;
+        this._applyEdgeScroll(z.cluster, z, ptrs, 1 / 60);
+      }
+    }
 
     // ---- Active grab: identity-track by proximity to last drag pos.
     // The screen-X label classifier flips when a hand crosses the midline;
@@ -1099,19 +1179,19 @@ const Files = {
       ctx.fillText("<- drop here to return", r.x1 + 18, r.y2 - 14);
     }
 
-    // Source file rows
-    const rowH = 28, gap = 6, padTop = 56;
-    for (let i = 0; i < src.files.length; i++) {
-      const y1 = r.y1 + padTop + i * (rowH + gap);
-      if (y1 + rowH > r.y2 - 22) {
-        ctx.fillStyle = "#666";
-        ctx.font = "10px 'JetBrains Mono', monospace";
-        ctx.fillText("+ " + (src.files.length - i) + " more", r.x1 + 18, r.y2 - 24);
-        break;
-      }
-      const isDrag = this.grab && this.grab.file === src.files[i] && this.grab.from === src;
-      this._drawRow(src, src.files[i], r.x1 + 10, r.x2 - 10, y1, rowH, isDrag);
+    // Source file rows (scrollable window)
+    const padTop = 56;
+    const sw_ = this._scrollWin(src, r, padTop, 22);
+    for (let i = 0; i < sw_.maxRows; i++) {
+      const idx = sw_.top + i;
+      if (idx >= src.files.length) break;
+      const y1 = r.y1 + padTop + i * (sw_.rowH + sw_.gap);
+      const isDrag = this.grab && this.grab.file === src.files[idx] && this.grab.from === src;
+      this._drawRow(src, src.files[idx], r.x1 + 10, r.x2 - 10, y1, sw_.rowH, isDrag);
     }
+    drawScrollbar(r.x2 - 6, r.y1 + padTop,
+                  r.y2 - 22 - (r.y1 + padTop),
+                  src.files.length, sw_.maxRows, sw_.top, "#7cd6ff");
 
     // Target zones — same chrome as Orbit folders
     for (const z of this.zoneRects()) {
@@ -1172,20 +1252,18 @@ const Files = {
         ctx.moveTo(cx + inset, cy - inset); ctx.lineTo(cx - inset, cy + inset);
         ctx.stroke();
       } else {
-        // Chips (file rows inside the zone)
+        // Chips (file rows inside the zone) — scrollable window
         const padTop2 = 64;
-        const maxChips = 4;
-        for (let i = 0; i < c.files.length && i < maxChips; i++) {
-          const y1 = z.y1 + padTop2 + i * (rowH + gap);
-          if (y1 + rowH > z.y2 - 14) break;
-          this._drawRow(c, c.files[i], z.x1 + 10, z.x2 - 10, y1, rowH, false);
+        const zw_ = this._scrollWin(c, z, padTop2, 18);
+        for (let i = 0; i < zw_.maxRows; i++) {
+          const idx = zw_.top + i;
+          if (idx >= c.files.length) break;
+          const y1 = z.y1 + padTop2 + i * (zw_.rowH + zw_.gap);
+          this._drawRow(c, c.files[idx], z.x1 + 10, z.x2 - 10, y1, zw_.rowH, false);
         }
-        if (c.files.length > maxChips) {
-          ctx.fillStyle = "#666";
-          ctx.font = "10px 'JetBrains Mono', monospace";
-          ctx.fillText("+ " + (c.files.length - maxChips) + " more",
-                       z.x1 + 18, z.y2 - 12);
-        }
+        drawScrollbar(z.x2 - 6, z.y1 + padTop2,
+                      z.y2 - 18 - (z.y1 + padTop2),
+                      c.files.length, zw_.maxRows, zw_.top, c.color);
       }
     }
 
