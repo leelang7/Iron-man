@@ -897,6 +897,54 @@ class Particles:
 
 
 # ============================================================
+# Flight ghosts — small fading file-card that animates from drop point to the
+# destination cluster, leaving a trail. Visual only, fired after the actual
+# move/trash has already committed. Module-level singleton so any mode can
+# push without plumbing it through constructors.
+_FLIGHTS = []
+
+
+def push_flight(pos, target, color, file_label, life=0.42):
+    if pos is None or target is None:
+        return
+    _FLIGHTS.append({
+        "x": float(pos[0]), "y": float(pos[1]),
+        "tx": float(target[0]), "ty": float(target[1]),
+        "age": 0.0, "life": life,
+        "file": str(file_label), "color": tuple(int(c) for c in color),
+    })
+
+
+def update_draw_flights(img, dt, particles):
+    keep = []
+    for f in _FLIGHTS:
+        f["age"] += dt
+        if f["age"] >= f["life"]:
+            continue
+        # Exponential ease toward target each frame.
+        f["x"] += (f["tx"] - f["x"]) * 0.20
+        f["y"] += (f["ty"] - f["y"]) * 0.20
+        if random.random() < 0.8:
+            particles.trail((int(f["x"]), int(f["y"])), f["color"], n=1)
+        t = f["age"] / f["life"]
+        alpha = max(0.0, 1.0 - t * t)
+        w, hh = 100, 26
+        x, y = int(f["x"]), int(f["y"])
+        overlay = img.copy()
+        rounded_rect(overlay, (x - w // 2, y - hh // 2),
+                     (x + w // 2, y + hh // 2), (10, 10, 14),
+                     radius=6, thickness=-1)
+        cv2.addWeighted(overlay, alpha * 0.85, img, 1 - alpha * 0.85, 0, img)
+        rim = tuple(int(c * alpha) for c in f["color"])
+        rounded_rect(img, (x - w // 2, y - hh // 2),
+                     (x + w // 2, y + hh // 2), rim,
+                     radius=6, thickness=1)
+        text_center(img, f["file"][:14], (x, y + 3), 0.42, (240, 240, 240), 1, shadow=False)
+        keep.append(f)
+    _FLIGHTS[:] = keep
+
+
+# ============================================================
 # Files mode
 # ============================================================
 EXT_COLORS = {
@@ -1028,7 +1076,9 @@ class FilesMode:
                 return
             dst = self._unique_dest(src, dst_dir)
             shutil.move(str(src), str(dst))
-            self.parts.burst(((x1 + x2) // 2, (y1 + y2) // 2), col, n=40, speed=7)
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            self.parts.burst((cx, cy), col, n=40, speed=7)
+            push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((dst_name, time.time()))
             self.refresh()
         except OSError as e:
@@ -1038,7 +1088,9 @@ class FilesMode:
         x1, y1, x2, y2 = rect
         try:
             send2trash.send2trash(str(src))
-            self.parts.burst(((x1 + x2) // 2, (y1 + y2) // 2), col, n=60, speed=9)
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            self.parts.burst((cx, cy), col, n=60, speed=9)
+            push_flight(self.drag_pos, (cx, cy), col, src.name)
             self.success_flash.append((name, time.time()))
             self.refresh()
         except Exception as e:
@@ -1983,6 +2035,12 @@ class OrbitMode:
                 self.error_flash.append((str(e), time.time()))
         if moved:
             self.parts.burst(drop_pos, col, n=30 + 14 * moved, speed=8)
+            # Flight ghost toward the destination cluster's projected center
+            dst_node = next((n for n in self.nodes if n["name"] == dst_folder), None)
+            if dst_node:
+                cx, cy, _, _ = self._project(dst_node["pos"])
+                label = (srcs[0].name if len(srcs) == 1 else f"{moved} files")
+                push_flight(drop_pos, (cx, cy), col, label)
             self.success_flash.append((f"moved {moved} -> {dst_folder}", time.time()))
         self.refresh()
         # Drop selection entries whose underlying files are gone
@@ -1998,6 +2056,12 @@ class OrbitMode:
                 self.error_flash.append((str(e), time.time()))
         if trashed:
             self.parts.burst((W // 2, H // 2), (90, 90, 240), n=40 + 12 * trashed, speed=9)
+            # Flight ghost from center toward the trash cluster (if present)
+            trash_node = next((n for n in self.nodes if n.get("kind") == "trash"), None)
+            if trash_node:
+                cx, cy, _, _ = self._project(trash_node["pos"])
+                label = (srcs[0].name if len(srcs) == 1 else f"{trashed} files")
+                push_flight((W // 2, H // 2), (cx, cy), (90, 90, 240), label)
             self.success_flash.append((f"trashed {trashed} files", time.time()))
         self.refresh()
 
@@ -2669,6 +2733,7 @@ class App:
 
             now = time.time()
             dt = max(1e-3, min(0.05, now - self.last_t))
+            update_draw_flights(img, dt, self.particles)
             self.particles.update_draw(img, dt)
             self.last_t = now
             self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt)
