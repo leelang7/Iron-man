@@ -231,6 +231,22 @@ function flashFrac(c) {
   return left / 700;
 }
 
+// Color by file extension (matches air_control.py EXT_COLORS).
+const _EXT_COLORS = {
+  PY:  "#a0ff7c",  JS:  "#a0ff7c",  TS:  "#a0ff7c",
+  PDF: "#ff7c8a",  DOC: "#ff7c8a",  DOCX:"#ff7c8a",
+  MD:  "#dcdcdc",  TXT: "#dcdcdc",  LOG: "#dcdcdc",
+  JPG: "#ffd07c",  JPEG:"#ffd07c",  PNG: "#ffd07c",  GIF: "#ffd07c",  WEBP:"#ffd07c",
+  MP3: "#ff9a7c",  WAV: "#ff9a7c",  FLAC:"#ff9a7c",
+  MP4: "#d07cff",  MOV: "#d07cff",  AVI: "#d07cff",  WEBM:"#d07cff",
+  ZIP: "#ffb47c",  RAR: "#ffb47c",  "7Z": "#ffb47c",
+  JSON:"#7cd6ff",  YAML:"#7cd6ff",  YML: "#7cd6ff",  CSV: "#7cd6ff",
+  HTML:"#ff7cd6",  CSS: "#ff7cd6",
+};
+function EXT_COLOR(ext) {
+  return _EXT_COLORS[String(ext || "").toUpperCase()] || "#9a9aae";
+}
+
 // ============================================================ pinch state
 const Pinch = {
   on: { L: false, R: false },
@@ -653,99 +669,184 @@ const Files = {
       }
     }
   },
+  _rowBg(isDrag) {
+    return isDrag ? "rgba(124,214,255,0.20)" : "rgba(255,255,255,0.04)";
+  },
+
+  _drawRow(c, file, x1, x2, y, rowH, isDrag) {
+    const w = x2 - x1;
+    ctx.fillStyle = this._rowBg(isDrag);
+    fillRound(x1, y, w, rowH, 6);
+    // Type badge (extension)
+    const ext = (file.includes(".") ? file.split(".").pop() : "").toUpperCase().slice(0, 4);
+    const badgeW = 36, badgeH = rowH - 8;
+    const bx = x1 + 6, by = y + 4;
+    ctx.fillStyle = EXT_COLOR(ext);
+    fillRound(bx, by, badgeW, badgeH, 4);
+    ctx.fillStyle = "#101010";
+    ctx.font = "600 9px 'JetBrains Mono', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(ext || "·", bx + badgeW / 2, by + badgeH / 2 + 3);
+    ctx.textAlign = "left";
+    // Filename
+    ctx.fillStyle = isDrag ? "#fff" : "#dcdcdc";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText(file, bx + badgeW + 8, y + rowH / 2 + 4);
+  },
+
   render() {
     const src = CLUSTER_DEFS.find(c => c.name === "source");
     const r = this.sourceRect();
-    // Source panel: thin frame
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
+    const sw = r.x2 - r.x1, sh = r.y2 - r.y1;
+
+    // Source panel — rounded body with gradient + soft shadow (matches Orbit chrome)
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.55)";
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 8;
+    const sg = ctx.createLinearGradient(0, r.y1, 0, r.y2);
+    sg.addColorStop(0, "rgba(20, 22, 32, 0.94)");
+    sg.addColorStop(1, "rgba(8, 10, 16, 0.94)");
+    ctx.fillStyle = sg;
+    fillRound(r.x1, r.y1, sw, sh, 14);
+    ctx.restore();
+    // Rim + return-mode highlight
+    const returning = this.grab && this.grab.from !== src;
+    ctx.strokeStyle = returning ? "#7cd6ff" : "rgba(124,214,255,0.32)";
+    ctx.lineWidth = returning ? 2 : 1;
+    if (returning) ctx.setLineDash([5, 4]);
+    strokeRound(r.x1 + 0.5, r.y1 + 0.5, sw - 1, sh - 1, 14);
+    ctx.setLineDash([]);
+
+    // Source header
     ctx.fillStyle = "#7cd6ff";
-    ctx.font = "600 12px 'JetBrains Mono', monospace";
-    ctx.fillText("source", r.x1 + 14, r.y1 + 24);
-    ctx.fillStyle = "#666";
+    ctx.font = "600 13px 'JetBrains Mono', monospace";
+    ctx.fillText("source", r.x1 + 18, r.y1 + 26);
+    ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
-    ctx.fillText(`${src.files.length} files`, r.x1 + 14, r.y1 + 38);
-    ctx.font = "11px 'JetBrains Mono', monospace";
-    const rowH = 28, gap = 6, padTop = 40;
+    ctx.fillText(src.files.length + " files", r.x1 + 18, r.y1 + 42);
+    if (returning) {
+      ctx.fillStyle = "#7cd6ff";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText("<- drop here to return", r.x1 + 18, r.y2 - 14);
+    }
+
+    // Source file rows
+    const rowH = 28, gap = 6, padTop = 56;
     for (let i = 0; i < src.files.length; i++) {
       const y1 = r.y1 + padTop + i * (rowH + gap);
+      if (y1 + rowH > r.y2 - 22) {
+        ctx.fillStyle = "#666";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillText("+ " + (src.files.length - i) + " more", r.x1 + 18, r.y2 - 24);
+        break;
+      }
       const isDrag = this.grab && this.grab.file === src.files[i] && this.grab.from === src;
-      ctx.fillStyle = isDrag ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
-      ctx.fillRect(r.x1 + 10, y1, r.x2 - r.x1 - 20, rowH);
-      ctx.fillStyle = "#7cd6ff";
-      ctx.fillRect(r.x1 + 16, y1 + 8, 8, 12);
-      ctx.fillStyle = isDrag ? "#fff" : "#ddd";
-      ctx.fillText(src.files[i], r.x1 + 32, y1 + 18);
+      this._drawRow(src, src.files[i], r.x1 + 10, r.x2 - 10, y1, rowH, isDrag);
     }
-    // Source drop hint when carrying from a target
-    if (this.grab && this.grab.from !== src) {
-      ctx.strokeStyle = "#7cd6ff";
-      ctx.setLineDash([4, 3]);
-      ctx.strokeRect(r.x1 + 1, r.y1 + 1, r.x2 - r.x1 - 2, r.y2 - r.y1 - 2);
-      ctx.setLineDash([]);
-      ctx.fillStyle = "#7cd6ff";
-      ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText("drop to return", r.x1 + 14, r.y2 - 12);
-    }
-    // Target zones
+
+    // Target zones — same chrome as Orbit folders
     for (const z of this.zoneRects()) {
       const c = z.cluster;
-      const hover = this.grab &&
-        this.grab.x >= z.x1 && this.grab.x <= z.x2 &&
-        this.grab.y >= z.y1 && this.grab.y <= z.y2;
-      ctx.strokeStyle = hover ? c.color : "rgba(255,255,255,0.12)";
-      ctx.lineWidth = hover ? 2 : 1;
-      ctx.strokeRect(z.x1, z.y1, z.x2 - z.x1, z.y2 - z.y1);
-      ctx.fillStyle = c.color;
-      ctx.font = "600 13px 'JetBrains Mono', monospace";
-      ctx.fillText(c.name + (c.kind === "trash" ? "  (!)" : ""), z.x1 + 14, z.y1 + 26);
-      ctx.fillStyle = "#666";
-      ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText(c.kind === "trash" ? "recycle bin" : `${c.files.length} files`,
-                   z.x1 + 14, z.y1 + 44);
-      // Big X for trash
-      if (c.kind === "trash") {
+      const zw = z.x2 - z.x1, zh = z.y2 - z.y1;
+      const hover = this.grab && this.grab.x >= z.x1 && this.grab.x <= z.x2 &&
+                    this.grab.y >= z.y1 && this.grab.y <= z.y2 &&
+                    this.grab.from !== c;
+      const isFlashing = flashFrac(c) > 0;
+
+      // Body with shadow + vertical gradient
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.55)";
+      ctx.shadowBlur = hover ? 26 : 16;
+      ctx.shadowOffsetY = 8;
+      const zg = ctx.createLinearGradient(0, z.y1, 0, z.y2);
+      zg.addColorStop(0, "rgba(22, 22, 32, 0.94)");
+      zg.addColorStop(1, "rgba(10, 12, 18, 0.94)");
+      ctx.fillStyle = zg;
+      fillRound(z.x1, z.y1, zw, zh, 14);
+      ctx.restore();
+
+      // Glow ring when hover or just-landed
+      if (hover || isFlashing) {
+        ctx.save();
+        ctx.shadowColor = c.color;
+        ctx.shadowBlur = (isFlashing ? 24 * flashFrac(c) : 0) + (hover ? 14 : 0);
         ctx.strokeStyle = c.color;
-        ctx.lineWidth = 2;
-        const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2 + 14;
+        ctx.lineWidth = 2.5;
+        strokeRound(z.x1 + 0.5, z.y1 + 0.5, zw - 1, zh - 1, 14);
+        ctx.restore();
+      }
+      // Always-on color rim
+      ctx.strokeStyle = c.color;
+      ctx.lineWidth = hover ? 2 : 1;
+      strokeRound(z.x1 + 0.5, z.y1 + 0.5, zw - 1, zh - 1, 14);
+      // Inner highlight
+      ctx.strokeStyle = "rgba(255,255,255,0.05)";
+      ctx.lineWidth = 1;
+      strokeRound(z.x1 + 2.5, z.y1 + 2.5, zw - 5, zh - 5, 12);
+
+      // Header
+      ctx.fillStyle = c.color;
+      ctx.font = "600 14px 'JetBrains Mono', monospace";
+      ctx.fillText(c.name + (c.kind === "trash" ? "   (!)" : ""), z.x1 + 18, z.y1 + 28);
+      ctx.fillStyle = "#888";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText(c.kind === "trash" ? "drop -> two-hand confirm" : c.files.length + " files",
+                   z.x1 + 18, z.y1 + 46);
+
+      if (c.kind === "trash") {
+        const inset = 30;
+        const cx = (z.x1 + z.x2) / 2, cy = (z.y1 + z.y2) / 2 + 8;
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(cx - 28, cy - 28); ctx.lineTo(cx + 28, cy + 28);
-        ctx.moveTo(cx + 28, cy - 28); ctx.lineTo(cx - 28, cy + 28);
+        ctx.moveTo(cx - inset, cy - inset); ctx.lineTo(cx + inset, cy + inset);
+        ctx.moveTo(cx + inset, cy - inset); ctx.lineTo(cx - inset, cy + inset);
         ctx.stroke();
       } else {
-        // Chips
-        ctx.font = "11px 'JetBrains Mono', monospace";
-        const padTop2 = 70;
-        for (let i = 0; i < c.files.length && i < 4; i++) {
+        // Chips (file rows inside the zone)
+        const padTop2 = 64;
+        const maxChips = 4;
+        for (let i = 0; i < c.files.length && i < maxChips; i++) {
           const y1 = z.y1 + padTop2 + i * (rowH + gap);
-          ctx.fillStyle = "rgba(255,255,255,0.04)";
-          ctx.fillRect(z.x1 + 10, y1, z.x2 - z.x1 - 20, rowH);
-          ctx.fillStyle = c.color;
-          ctx.fillRect(z.x1 + 16, y1 + 8, 8, 12);
-          ctx.fillStyle = "#ddd";
-          ctx.fillText(c.files[i], z.x1 + 32, y1 + 18);
+          if (y1 + rowH > z.y2 - 14) break;
+          this._drawRow(c, c.files[i], z.x1 + 10, z.x2 - 10, y1, rowH, false);
         }
-        if (c.files.length > 4) {
+        if (c.files.length > maxChips) {
           ctx.fillStyle = "#666";
           ctx.font = "10px 'JetBrains Mono', monospace";
-          ctx.fillText(`+ ${c.files.length - 4} more`, z.x1 + 14, z.y2 - 10);
+          ctx.fillText("+ " + (c.files.length - maxChips) + " more",
+                       z.x1 + 18, z.y2 - 12);
         }
       }
     }
-    // Drag bubble
+
+    // Drag bubble — rounded with accent + type badge
     if (this.grab) {
       const x = this.grab.x, y = this.grab.y;
-      ctx.fillStyle = "rgba(0,0,0,0.85)";
-      ctx.fillRect(x - 80, y - 16, 160, 32);
+      const bw = 200, bh = 38;
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 4;
+      ctx.fillStyle = "rgba(0,0,0,0.92)";
+      fillRound(x - bw / 2, y - bh / 2, bw, bh, 9);
+      ctx.restore();
       ctx.strokeStyle = "#7cd6ff";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x - 80, y - 16, 160, 32);
-      ctx.fillStyle = "#fff";
-      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.lineWidth = 1.5;
+      strokeRound(x - bw / 2 + 0.5, y - bh / 2 + 0.5, bw - 1, bh - 1, 9);
+      const ext = (this.grab.file.includes(".") ? this.grab.file.split(".").pop() : "").toUpperCase().slice(0, 4);
+      const badgeW = 36, badgeH = bh - 12;
+      ctx.fillStyle = EXT_COLOR(ext);
+      fillRound(x - bw / 2 + 6, y - badgeH / 2, badgeW, badgeH, 4);
+      ctx.fillStyle = "#101010";
+      ctx.font = "600 9px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
-      ctx.fillText(this.grab.file, x, y + 4);
+      ctx.fillText(ext || "·", x - bw / 2 + 6 + badgeW / 2, y + 3);
+      ctx.fillStyle = "#fff";
+      ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.textAlign = "left";
+      ctx.fillText(this.grab.file, x - bw / 2 + 6 + badgeW + 8, y + 4);
     }
   },
 };
