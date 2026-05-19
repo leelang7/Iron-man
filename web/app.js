@@ -351,6 +351,49 @@ const Flights = {
   },
 };
 
+// Persistent record of the last N successful ops, visible top-right under
+// the mode badges. Toasts fade fast; this feed sticks around for 30s so the
+// user can scan back through what just happened.
+const ActivityLog = {
+  items: [],            // {fromName, toName, files, ts, kind}
+  push(fromName, toName, files, kind = "move") {
+    this.items.unshift({ fromName, toName, files, ts: Date.now(), kind });
+    if (this.items.length > 6) this.items.length = 6;
+  },
+  render() {
+    const now = Date.now();
+    const live = this.items.filter(it => (now - it.ts) < 30000);
+    const x2 = W - 28, y0 = 78, rowH = 22, gap = 4, width = 280;
+    for (let i = 0; i < live.length; i++) {
+      const it = live[i];
+      const age = (now - it.ts) / 30000;
+      const a = Math.max(0.15, 1 - age * age);
+      const y = y0 + i * (rowH + gap);
+      const trashStyle = it.kind === "trash";
+      ctx.globalAlpha = a;
+      ctx.fillStyle = trashStyle ? "rgba(40, 12, 16, 0.85)" : "rgba(8, 12, 18, 0.78)";
+      fillRound(x2 - width, y, width, rowH, 5);
+      ctx.strokeStyle = trashStyle ? "rgba(255, 124, 138, 0.35)" : "rgba(255,255,255,0.10)";
+      ctx.lineWidth = 1;
+      strokeRound(x2 - width + 0.5, y + 0.5, width - 1, rowH - 1, 5);
+      const ageStr = Math.floor((now - it.ts) / 1000) + "s";
+      const fLabel = (it.files.length > 1)
+        ? it.files.length + " files"
+        : (it.files[0] || "");
+      const arrow = trashStyle ? "→ trash" : "→ " + it.toName;
+      ctx.fillStyle = trashStyle ? "#ff9aa3" : "#dcdcdc";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText(fLabel.slice(0, 20), x2 - width + 10, y + 15);
+      ctx.fillStyle = "#888";
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(arrow + "  " + ageStr, x2 - 10, y + 15);
+      ctx.textAlign = "left";
+      ctx.globalAlpha = 1;
+    }
+  },
+};
+
 // Cluster flash registry — set when something just landed there.
 const ClusterFlash = new Map();   // cluster -> expire-at ms
 function flashCluster(c, ms = 700) { ClusterFlash.set(c, performance.now() + ms); }
@@ -678,6 +721,7 @@ function updateTrash(hands) {
     flashCluster(dst);
     Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
                 dst.color);
+    ActivityLog.push(fromCluster.name, dst.name, files, "trash");
     if (WS.handle) {
       enqueueOp("trash", async () => {
         for (const f of files) await realTrash(fromCluster.name, f);
@@ -839,6 +883,7 @@ const Files = {
             const from = this.grab.from, fname = this.grab.file;
             from.files = from.files.filter(f => f !== fname);
             dst.files.push(fname);
+            ActivityLog.push(from.name, dst.name, [fname], "move");
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
@@ -1349,6 +1394,7 @@ const Orbit = {
             });
             flashCluster(dst);
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
+            ActivityLog.push(from.name, dst.name, files, "move");
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, dst.name, f);
             });
@@ -1426,6 +1472,7 @@ const Orbit = {
             });
             flashCluster(dst);
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
+            ActivityLog.push(from.name, dst.name, [fname], "move");
             if (WS.handle)
               enqueueOp("move", () => realMove(from.name, dst.name, fname));
             else
@@ -2141,6 +2188,7 @@ const Topo = {
             flashCluster(best);
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) +
                         "  ->  " + best.name, best.color);
+            ActivityLog.push(from.name, best.name, files, "move");
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, best.name, f);
             });
@@ -2999,6 +3047,7 @@ async function loop() {
   drawTabs();
   drawModeBadges();
   drawWorkspaceBanner();
+  ActivityLog.render();
   drawHandDebug(hands);
   Toasts.render();
   drawTrashModal();
