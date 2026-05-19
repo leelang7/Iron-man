@@ -1316,8 +1316,26 @@ const SFX = {
   },
   // Public effect API ------------------------------------------------
   pinch() { this._tone({ freq: 720, dur: 0.04, vol: 0.18, type: "square", release: 0.04 }); },
-  drop()  { this._noise({ dur: 0.18, vol: 0.20, bandFreq: 1400, slideTo: 380 });
-            this._tone({ freq: 220, dur: 0.10, vol: 0.10, type: "sine", slideTo: 90, release: 0.10 }); },
+  // Base drop is a noise sweep + low sine thump. Multi-file dispatches
+  // (n > 1) layer a higher harmonic + slightly longer noise so a stack of
+  // five files lands with more weight than a single one. Clamps the
+  // perceived intensity at ~8 files so audio doesn't overflow.
+  drop(n = 1) {
+    const k = Math.min(8, Math.max(1, n));
+    const scale = (k - 1) / 7;                // 0..1 across 1..8 files
+    const noiseDur = 0.18 + 0.10 * scale;
+    const noiseVol = 0.20 + 0.06 * scale;
+    this._noise({ dur: noiseDur, vol: noiseVol, bandFreq: 1400, slideTo: 380 });
+    this._tone({ freq: 220, dur: 0.10, vol: 0.10, type: "sine",
+                 slideTo: 90, release: 0.10 });
+    if (k > 1) {
+      // Extra harmonic that rises with file count.
+      const harmFreq = 440 + 80 * scale;
+      this._tone({ freq: harmFreq, dur: 0.10 + 0.06 * scale,
+                   vol: 0.06 + 0.06 * scale, type: "triangle",
+                   slideTo: harmFreq * 0.5, release: 0.10 });
+    }
+  },
   click() { this._tone({ freq: 880, dur: 0.025, vol: 0.20, type: "triangle", release: 0.03 }); },
   undo()  { this._tone({ freq: 520, dur: 0.07, vol: 0.18, type: "sine", release: 0.06 });
             setTimeout(() => this._tone({ freq: 392, dur: 0.10, vol: 0.18, type: "sine", release: 0.10 }), 70); },
@@ -2630,7 +2648,7 @@ const Orbit = {
                            { r1: 80 + 8 * files.length });
             Shockwave.push(dp.x, dp.y, dst.color,
                            { r1: 64, life: 480, width: 2 });
-            SFX.drop();
+            SFX.drop(files.length);
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: dst.color,
@@ -3526,7 +3544,7 @@ const Topo = {
                            { r1: 80 + 8 * files.length });
             Shockwave.push(best._x, best._y, best.color,
                            { r1: 64, life: 480, width: 2 });
-            SFX.drop();
+            SFX.drop(files.length);
             Flights.push({
               file: files.length > 1 ? files.length + " files" : files[0],
               color: best.color,
