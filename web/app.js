@@ -163,6 +163,19 @@ const Particles = {
       });
     }
   },
+  // Soft trail dot — emit one while a file is being carried so the cursor
+  // leaves a fading comet behind it. Cheap (1-2 items per frame).
+  trail(x, y, color) {
+    this.items.push({
+      x: x + (Math.random() - 0.5) * 6,
+      y: y + (Math.random() - 0.5) * 6,
+      vx: (Math.random() - 0.5) * 0.5,
+      vy: (Math.random() - 0.5) * 0.5,
+      age: 0, life: 0.45 + Math.random() * 0.3,
+      color,
+      r: 1.2 + Math.random() * 1.6,
+    });
+  },
   update(dtMs) {
     const dt = dtMs / 1000;
     this.items = this.items.filter(p => p.age < p.life);
@@ -2634,6 +2647,21 @@ async function loop() {
 
   // Cinematic style overlays at the very end (over everything below the HUD).
   if (Face.style) { drawVignette(); drawScanline(now); }
+
+  // Drag motion trail — emit a small fading dot at whichever mode is currently
+  // carrying something, so the cursor leaves a color-coded comet behind it.
+  const _carry = (mode === "FILES" && Files.grab) ||
+                 (mode === "ORBIT" && Orbit.grab) ||
+                 (mode === "TOPO" && Topo.grab) || null;
+  if (_carry) {
+    const cx = _carry.x ?? (_carry.node && _carry.node.x);
+    const cy = _carry.y ?? (_carry.node && _carry.node.y);
+    const cFrom = _carry.from || _carry.fromCluster || (_carry.node && _carry.node.cluster);
+    if (cx != null && cy != null) {
+      const col = (cFrom && cFrom.color) || "#7cd6ff";
+      if (Math.random() < 0.65) Particles.trail(cx, cy, col);
+    }
+  }
 
   // Particles render (and they were updated below... do it here)
   Particles.update(dt);
