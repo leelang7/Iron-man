@@ -3182,6 +3182,45 @@ class App:
                      (x, H - 13), 0.42, col, thick=2 if pa else 1)
             x += 270
 
+    def _draw_pinch_ring(self, img, hand):
+        """Visible feedback for the pinch threshold: a ring at the
+        thumb/index midpoint that shrinks as pinch_ratio drops toward the
+        ON threshold (0.50). Snaps to a bright filled mark once pinching.
+        Mirrors the web Iter 28 ring."""
+        if hand is None:
+            return
+        r = hand.pinch_ratio
+        closed = self.pinch.active.get(hand.label, False)
+        if r > 0.95 and not closed:
+            return
+        mx = (hand.thumb[0] + hand.tip[0]) // 2
+        my = (hand.thumb[1] + hand.tip[1]) // 2
+        # Map r=0.95 -> radius 26, r=0.50 (ON) -> radius 9 (post-snap mark).
+        if closed:
+            radius = 9
+        else:
+            t = max(0.0, min(1.0, (0.95 - r) / (0.95 - 0.50)))
+            radius = int(26 - 17 * t)
+        if closed:
+            # Green-tinted ring + filled inner dot, matches "good" debug color.
+            cv2.circle(img, (mx, my), radius, C["good"], 2, cv2.LINE_AA)
+            cv2.circle(img, (mx, my), 3, C["good"], -1, cv2.LINE_AA)
+        else:
+            t = max(0.0, min(1.0, (0.95 - r) / (0.95 - 0.50)))
+            # BGR: cool white -> accent cyan as we tighten.
+            col = (
+                int(255 - 0 * t),       # B stays high
+                int(230 - 16 * t),      # G dips slightly
+                int(220 - 70 * t),      # R drops (so it cools toward cyan)
+            )
+            cv2.circle(img, (mx, my), radius, col,
+                       max(1, int(1 + 1.5 * t)), cv2.LINE_AA)
+            # Progress arc on the outer ring once past 50%.
+            if t > 0.5:
+                end_deg = -90 + int(360 * t)
+                cv2.ellipse(img, (mx, my), (radius + 4, radius + 4), 0,
+                            -90, end_deg, C["accent"], 2, cv2.LINE_AA)
+
     def _draw_hand(self, img, hand):
         if hand is None: return
         lm = hand.landmarks
@@ -3253,6 +3292,8 @@ class App:
                 draw_hand_bloom_pass(img, hands["Right"])
             self._draw_hand(img, hands["Left"])
             self._draw_hand(img, hands["Right"])
+            self._draw_pinch_ring(img, hands["Left"])
+            self._draw_pinch_ring(img, hands["Right"])
 
             now = time.time()
             dt = max(1e-3, min(0.05, now - self.last_t))
