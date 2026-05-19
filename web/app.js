@@ -291,6 +291,52 @@ function drawAim(from, to, color, opacity = 1) {
   ctx.globalAlpha = 1;
 }
 
+// Flight ghosts — a small fading file-card that animates from the drop
+// point to the destination cluster center, leaving a trail. Visual only;
+// the move/trash dispatch has already committed by the time this is spawned.
+const Flights = {
+  items: [],
+  push(opts) {
+    this.items.push({
+      file: opts.file, color: opts.color,
+      x: opts.x, y: opts.y,
+      tx: opts.tx, ty: opts.ty,
+      startT: performance.now(),
+      life: opts.life || 420,
+    });
+  },
+  update(_dtMs) {
+    const now = performance.now();
+    this.items = this.items.filter(f => now - f.startT < f.life);
+    for (const f of this.items) {
+      // Exponential ease toward the target; ~85% of distance per ~6 frames.
+      f.x = f.x + (f.tx - f.x) * 0.20;
+      f.y = f.y + (f.ty - f.y) * 0.20;
+      if (Math.random() < 0.8) Particles.trail(f.x, f.y, f.color);
+    }
+  },
+  render() {
+    const now = performance.now();
+    for (const f of this.items) {
+      const t = (now - f.startT) / f.life;
+      const a = Math.max(0, 1 - t * t);
+      ctx.globalAlpha = a;
+      const w = 84, h = 24;
+      ctx.fillStyle = "rgba(0,0,0,0.85)";
+      fillRound(f.x - w / 2, f.y - h / 2, w, h, 6);
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = 1;
+      strokeRound(f.x - w / 2 + 0.5, f.y - h / 2 + 0.5, w - 1, h - 1, 6);
+      ctx.fillStyle = f.color;
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText((f.file || "·").slice(0, 12), f.x, f.y + 3);
+      ctx.textAlign = "left";
+      ctx.globalAlpha = 1;
+    }
+  },
+};
+
 // Cluster flash registry — set when something just landed there.
 const ClusterFlash = new Map();   // cluster -> expire-at ms
 function flashCluster(c, ms = 700) { ClusterFlash.set(c, performance.now() + ms); }
@@ -745,6 +791,18 @@ const Files = {
             from.files = from.files.filter(f => f !== fname);
             dst.files.push(fname);
             Particles.burst(this.grab.x, this.grab.y, dst.color);
+            // Flight ghost: small card animates from release point to dst center
+            let dstRect = null;
+            for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
+            if (!dstRect && dst.name === "source") dstRect = this.sourceRect();
+            if (dstRect) {
+              Flights.push({
+                file: fname, color: dst.color,
+                x: this.grab.x, y: this.grab.y,
+                tx: (dstRect.x1 + dstRect.x2) / 2,
+                ty: (dstRect.y1 + dstRect.y2) / 2,
+              });
+            }
             flashCluster(dst);
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
             if (WS.handle) enqueueOp("move", () => realMove(from.name, dst.name, fname));
@@ -1214,6 +1272,12 @@ const Orbit = {
             }
             this.rebuildNodes();
             Particles.burst(this.grab.x, this.grab.y, dst.color, 16 + 6 * files.length);
+            const dp = this.project(dst.pos3);
+            Flights.push({
+              file: files.length > 1 ? files.length + " files" : files[0],
+              color: dst.color,
+              x: this.grab.x, y: this.grab.y, tx: dp.x, ty: dp.y,
+            });
             flashCluster(dst);
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
             if (WS.handle) enqueueOp("move", async () => {
@@ -1280,6 +1344,11 @@ const Orbit = {
             if (!dst.files.includes(fname)) dst.files.push(fname);
             this.rebuildNodes();
             Particles.burst(this.grab.x, this.grab.y, dst.color);
+            const dp = this.project(dst.pos3);
+            Flights.push({
+              file: fname, color: dst.color,
+              x: this.grab.x, y: this.grab.y, tx: dp.x, ty: dp.y,
+            });
             flashCluster(dst);
             Toasts.push(fname + "  ->  " + dst.name, dst.color);
             if (WS.handle)
@@ -1972,6 +2041,12 @@ const Topo = {
             this.rebuildNodes();
             Particles.burst(this.grab.node.x, this.grab.node.y, best.color,
                             16 + 6 * files.length);
+            Flights.push({
+              file: files.length > 1 ? files.length + " files" : files[0],
+              color: best.color,
+              x: this.grab.node.x, y: this.grab.node.y,
+              tx: best._x, ty: best._y,
+            });
             flashCluster(best);
             Toasts.push((files.length > 1 ? files.length + " files" : files[0]) +
                         "  ->  " + best.name, best.color);
@@ -2706,8 +2781,10 @@ async function loop() {
     }
   }
 
-  // Particles render (and they were updated below... do it here)
+  // Flight ghosts + particles
+  Flights.update(dt);
   Particles.update(dt);
+  Flights.render();
   Particles.render();
 
   drawTabs();
