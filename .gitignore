@@ -17,3 +17,6 @@ test_workspace/
 Thumbs.db
 .DS_Store
 iron_man.png
+
+# Claude runtime artifacts (scheduled wakeups etc.)
+.claude/
