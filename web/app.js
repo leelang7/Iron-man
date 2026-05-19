@@ -793,6 +793,48 @@ const Pulses = {
   },
 };
 
+// Floating +/- delta badges on dispatch. When a file lands at a cluster a
+// "+N" rises above the cluster center and fades; when it leaves the source,
+// a "-N" does the same. Reads like a balance change in a sci-fi readout.
+// The badge target is resolved lazily each frame (a cluster's projected
+// position drifts as the camera moves in Orbit / Topo).
+const DeltaBadges = {
+  items: [],     // {cluster, delta, startT, life}
+  push(cluster, delta) {
+    if (!cluster || !delta) return;
+    this.items.push({
+      cluster, delta,
+      startT: performance.now(), life: 900,
+    });
+  },
+  // Resolve a screen-space center for a cluster, in whichever mode is
+  // active. Caller passes a function so this module stays mode-agnostic.
+  render(resolveCenter) {
+    const now = performance.now();
+    this.items = this.items.filter(b => now - b.startT < b.life);
+    for (const b of this.items) {
+      const c = resolveCenter(b.cluster);
+      if (!c) continue;
+      const t = (now - b.startT) / b.life;
+      const a = 1 - t * t;
+      const dy = -40 * (1 - Math.pow(1 - t, 2));
+      const x = c.x, y = c.y - 28 + dy;
+      const label = (b.delta > 0 ? "+" : "") + b.delta;
+      const col = b.delta > 0 ? "#a0ff7c" : "#ff7c8a";
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = col;
+      ctx.font = "600 18px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(label, x, y);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
+  },
+};
+
 // Live FPS sparkline. Reads the smoothed `fps` from the main loop into a
 // 60-sample ring; renders an 80x14 chart in the top HUD strip with color
 // coded by health (green > 50, yellow > 30, red below).
@@ -1413,6 +1455,7 @@ function updateTrash(hands) {
     ActivityLog.push(fromCluster.name, dst.name, files, "trash");
     UndoStack.push(fromCluster, dst, files, "trash");
     Stats.bump("trash", files.length);
+    DeltaBadges.push(fromCluster, -files.length);
     if (WS.handle) {
       enqueueOp("trash", async () => {
         for (const f of files) await realTrash(fromCluster.name, f);
@@ -1643,6 +1686,8 @@ const Files = {
             UndoStack.push(from, dst, [fname], "move");
             Pulses.push(from, dst);
             Stats.bump("move");
+            DeltaBadges.push(from, -1);
+            DeltaBadges.push(dst, +1);
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
             Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
@@ -2209,6 +2254,8 @@ const Orbit = {
             UndoStack.push(from, dst, files, "move");
             Pulses.push(from, dst);
             Stats.bump("move", files.length);
+            DeltaBadges.push(from, -files.length);
+            DeltaBadges.push(dst, +files.length);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, dst.name, f);
             });
@@ -2294,6 +2341,8 @@ const Orbit = {
             UndoStack.push(from, dst, [fname], "move");
             Pulses.push(from, dst);
             Stats.bump("move");
+            DeltaBadges.push(from, -1);
+            DeltaBadges.push(dst, +1);
             if (WS.handle)
               enqueueOp("move", () => realMove(from.name, dst.name, fname));
             else
@@ -3065,6 +3114,8 @@ const Topo = {
             UndoStack.push(from, best, files, "move");
             Pulses.push(from, best);
             Stats.bump("move", files.length);
+            DeltaBadges.push(from, -files.length);
+            DeltaBadges.push(best, +files.length);
             if (WS.handle) enqueueOp("move", async () => {
               for (const f of files) await realMove(from.name, best.name, f);
             });
@@ -4139,6 +4190,32 @@ async function loop() {
   else if (mode === "ORBIT") Orbit.render();
   else if (mode === "TOPO")  Topo.render();
   else if (mode === "PAINT") Paint.render();
+
+  // +/- delta badges floating above receiving / source clusters. Resolver
+  // depends on the active mode -- Files uses 2D zone rects, Orbit / Topo
+  // project the cluster's 3D pos.
+  DeltaBadges.render((cluster) => {
+    if (mode === "FILES") {
+      if (cluster.name === "source") {
+        const r = Files.sourceRect();
+        return { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+      }
+      for (const z of Files.zoneRects()) {
+        if (z.cluster === cluster) {
+          return { x: (z.x1 + z.x2) / 2, y: (z.y1 + z.y2) / 2 };
+        }
+      }
+      return null;
+    }
+    if (mode === "ORBIT") {
+      const p = Orbit.project(cluster.pos3);
+      return { x: p.x, y: p.y };
+    }
+    if (mode === "TOPO") {
+      return { x: cluster._x, y: cluster._y };
+    }
+    return null;
+  });
 
   // Hand bloom pass FIRST when style is on, so the crisp skeleton sits on top.
   if (Face.style) { drawHandBloom(hands.L); drawHandBloom(hands.R); }

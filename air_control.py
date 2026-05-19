@@ -1164,6 +1164,52 @@ _PULSE_LIFE = 0.9
 _PULSE_CAP = 24
 
 
+# Floating +/- delta badges on dispatch. Each badge rises ~40 px and fades
+# out over 0.9 s above whichever cluster received or lost files. Resolver
+# is mode-specific (Files mode has zone rects, Orbit has projected 3D
+# centers) -- callers register a resolver each frame via render_delta_badges.
+_DELTA_BADGES = []   # {cluster_name, delta, start_t}
+
+
+def push_delta_badge(cluster_name, delta):
+    if not cluster_name or not delta:
+        return
+    _DELTA_BADGES.append({
+        "cluster": str(cluster_name),
+        "delta": int(delta),
+        "start": time.time(),
+    })
+
+
+def render_delta_badges(img, resolve_center):
+    """resolve_center(cluster_name) -> (x, y) or None."""
+    if not _DELTA_BADGES:
+        return
+    now = time.time()
+    keep = []
+    for b in _DELTA_BADGES:
+        t = (now - b["start"]) / 0.9
+        if t >= 1.0:
+            continue
+        keep.append(b)
+        pos = resolve_center(b["cluster"])
+        if pos is None:
+            continue
+        x, y = pos
+        a = 1.0 - t * t
+        dy = -int(40 * (1.0 - (1.0 - t) ** 2))
+        label = ("+" if b["delta"] > 0 else "") + str(b["delta"])
+        # Green for positive deltas, red for negative -- match web Iter 44.
+        col = (124, 255, 160) if b["delta"] > 0 else (138, 124, 255)
+        tinted = tuple(int(c * a) for c in col)
+        sz, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX, 0.75, 2)
+        tx = int(x - sz[0] / 2)
+        ty = int(y - 28 + dy)
+        cv2.putText(img, label, (tx, ty), cv2.FONT_HERSHEY_DUPLEX,
+                    0.75, tinted, 2, cv2.LINE_AA)
+    _DELTA_BADGES[:] = keep
+
+
 # Live FPS sparkline. 60-sample ring buffer of the smoothed self.fps from
 # App.run(); renders an 96x22 chart in the top HUD strip alongside the
 # session stats pill. Color-coded by health (green > 50, yellow > 30, red).
@@ -1720,6 +1766,8 @@ class FilesMode:
             push_undo([(dst, original_src)])
             stats_bump("move")
             SFX.drop()
+            push_delta_badge(src.parent.name, -1)
+            push_delta_badge(dst_name, +1)
             self.refresh()
         except OSError as e:
             self.error_flash.append((f"move failed: {e}", time.time()))
@@ -1737,6 +1785,7 @@ class FilesMode:
             push_activity(src.parent.name, "trash", [src.name], "trash")
             stats_bump("trash")
             SFX.trash()
+            push_delta_badge(src.parent.name, -1)
             self.refresh()
         except Exception as e:
             self.error_flash.append((f"trash failed: {e}", time.time()))
@@ -1990,6 +2039,17 @@ class FilesMode:
         text(img, "pinch -> drag -> drop", (360, H - 64), 0.45, C["muted"])
         text(img, "TRASH: OTHER hand FIST within 3s",
              (360, H - 44), 0.45, C["muted"])
+
+        # Floating +/- delta badges above the affected zones.
+        def _files_center(name):
+            if name == "source":
+                x1, y1, x2, y2 = self.SOURCE_RECT
+                return ((x1 + x2) // 2, y1 + 32)
+            for nm, _col, _kind, (zx1, zy1, zx2, zy2) in self._target_rects():
+                if nm == name:
+                    return ((zx1 + zx2) // 2, zy1 + 32)
+            return None
+        render_delta_badges(img, _files_center)
 
 
 # ============================================================
@@ -2917,6 +2977,8 @@ class OrbitMode:
             push_pulse(from_name, dst_folder, col)
             stats_bump("move", moved)
             SFX.drop()
+            push_delta_badge(from_name, -moved)
+            push_delta_badge(dst_folder, +moved)
         self.refresh()
         # Drop selection entries whose underlying files are gone
         self.drill_selected = {p for p in self.drill_selected if p.exists()}
@@ -2947,6 +3009,7 @@ class OrbitMode:
                           [s.name for s in srcs[:trashed]], "trash")
             stats_bump("trash", trashed)
             SFX.trash()
+            push_delta_badge(from_name, -trashed)
         self.refresh()
 
     def _update_drill(self, hands, pinch):
@@ -3440,6 +3503,15 @@ class OrbitMode:
         if self.error_flash:
             msg, _ = self.error_flash[-1]
             text(img, "! " + msg[:90], (W // 2 - 200, H - 70), 0.5, (110, 110, 240), 2)
+
+        # Floating +/- delta badges above the projected cluster centers.
+        def _orbit_center(name):
+            for nn in self.nodes:
+                if nn["name"] == name:
+                    p = self._project(nn["pos"])
+                    return (int(p[0]), int(p[1]))
+            return None
+        render_delta_badges(img, _orbit_center)
 
     def _draw_drill(self, img, n):
         px1, py1, px2, py2 = self.DRILL_RECT
