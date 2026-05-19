@@ -3189,6 +3189,8 @@ class App:
         # Stylish overlay: face mesh wireframe + bloom + vignette + scanline.
         # Independent of iron_man / privacy; can run alongside.
         self.style = False
+        # Help overlay (toggled with '?' / 'H'). Single in-app reference.
+        self.help_visible = False
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -3239,6 +3241,77 @@ class App:
             text_center(img, "PRIVACY  P", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
             rx -= bw + 10
         text(img, f"{self.fps:4.1f} FPS", (rx - 90, 48), 0.5, C["muted"])
+
+    HELP_SECTIONS = [
+        ("MODES", [
+            ("1 / 2 / 3", "Files / Orbit / Paint"),
+            ("M  or  TAB", "next mode"),
+        ]),
+        ("GESTURES - files / orbit", [
+            ("pinch", "grab a file / folder"),
+            ("pinch + drag", "carry a file to a cluster"),
+            ("release pinch", "drop on the hovered cluster"),
+            ("palm (any hand)", "pan camera (Orbit)"),
+            ("both palms", "zoom (Orbit)"),
+            ("fist (held 0.7s)", "reset 3D view (Orbit)"),
+            ("point + dwell 0.7s", "drill in / switch tab"),
+            ("point top/bottom edge", "scroll drill list"),
+        ]),
+        ("GESTURES - paint", [
+            ("index", "draw"),
+            ("two fingers", "pause / new stroke"),
+            ("fist", "undo last stroke"),
+            ("palm", "clear all"),
+            ("pinch tighter", "thinner brush"),
+        ]),
+        ("KEYS", [
+            ("Z", "undo last move"),
+            ("I", "iron-man helmet overlay"),
+            ("P", "privacy mosaic"),
+            ("S", "style overlay"),
+            ("R", "reset current mode"),
+            ("?  H  /", "this overlay"),
+            ("ESC", "quit"),
+        ]),
+    ]
+
+    def _draw_help(self, img):
+        if not self.help_visible:
+            return
+        # Backdrop
+        overlay = img.copy()
+        cv2.rectangle(overlay, (0, 0), (W, H), (0, 0, 0), -1)
+        cv2.addWeighted(overlay, 0.78, img, 0.22, 0, img)
+        # Card
+        cw = min(880, W - 80)
+        ch = min(620, H - 80)
+        x0 = (W - cw) // 2
+        y0 = (H - ch) // 2
+        panel(img, (x0, y0), (x0 + cw, y0 + ch), alpha=0.94)
+        rounded_rect(img, (x0, y0), (x0 + cw, y0 + ch),
+                     C["accent"], radius=16, thickness=2)
+        text(img, "air-control - reference", (x0 + 28, y0 + 40), 0.75,
+             C["accent"], 2)
+        text(img, "press ? or H to close",
+             (x0 + cw - 220, y0 + 40), 0.42, C["muted"])
+        # Two columns
+        col_w = (cw - 80) // 2
+        cols = [[], []]
+        for i, sec in enumerate(self.HELP_SECTIONS):
+            cols[0 if i < 2 else 1].append(sec)
+        for ci in range(2):
+            cy = y0 + 88
+            cx = x0 + 28 + ci * (col_w + 24)
+            for (title, items) in cols[ci]:
+                text(img, title, (cx, cy), 0.45, C["good"], 2)
+                cv2.line(img, (cx, cy + 6), (cx + col_w - 16, cy + 6),
+                         C["accent"], 1, cv2.LINE_AA)
+                cy += 26
+                for (key, desc) in items:
+                    text(img, key, (cx, cy), 0.45, (124, 208, 255), 1)
+                    text(img, desc, (cx + 200, cy), 0.45, C["fg"])
+                    cy += 22
+                cy += 14
 
     def _draw_hand_debug(self, img, hands):
         """Bottom strip showing each hand's detection + pinch state. Lets you
@@ -3401,6 +3474,7 @@ class App:
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
+            self._draw_help(img)
             flush_text(img)
             cv2.imshow("Air Control", img)
             k = cv2.waitKey(1) & 0xFF
@@ -3438,6 +3512,9 @@ class App:
                 if hasattr(mode, "refresh"):
                     try: mode.refresh()
                     except Exception: pass
+            elif k in (ord('?'), ord('/'), ord('h'), ord('H')):
+                # '?' is Shift+/, '/' alone for keyboards that don't send '?'
+                self.help_visible = not self.help_visible
         self.cap.release()
         cv2.destroyAllWindows()
 

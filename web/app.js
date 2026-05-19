@@ -3279,9 +3279,132 @@ function applyMouseFallback(hands) {
   }
 }
 
+// ============================================================ help overlay
+// A single in-app reference panel toggled by '?' (or 'h'). Replaces the need
+// to dig through the README to remember the gesture vocabulary.
+const Help = {
+  visible: false,
+  sections: [
+    {
+      title: "MODES",
+      items: [
+        ["1 / 2 / 3 / 4", "switch to Files / Orbit / Topo / Paint"],
+        ["TAB", "next mode"],
+      ],
+    },
+    {
+      title: "GESTURES — files / orbit / topo",
+      items: [
+        ["pinch", "grab a file / folder"],
+        ["pinch + drag", "carry a file to a cluster"],
+        ["release pinch", "drop on the hovered cluster"],
+        ["palm (any hand)", "pan / clear paint"],
+        ["both palms", "zoom (Orbit / Topo)"],
+        ["fist (held 0.7s)", "reset 3D view (Orbit / Topo)"],
+        ["point + dwell 0.6s", "drill into a folder / switch tab"],
+        ["point at top/bottom edge", "scroll long file lists"],
+      ],
+    },
+    {
+      title: "GESTURES — paint",
+      items: [
+        ["index", "draw"],
+        ["two fingers", "pause / new stroke"],
+        ["fist", "undo last stroke"],
+        ["palm", "clear all"],
+        ["pinch tighter", "thinner brush"],
+      ],
+    },
+    {
+      title: "KEYS",
+      items: [
+        ["O", "open a real workspace folder (Chrome / Edge)"],
+        ["Z", "undo last move (also restores from trash)"],
+        ["I", "iron-man helmet overlay"],
+        ["P", "privacy mosaic over your face"],
+        ["S", "style overlay (scanlines + vignette)"],
+        ["R", "reset / re-scatter current mode"],
+        ["/", "toggle UI sound"],
+        ["? or H", "this overlay"],
+      ],
+    },
+    {
+      title: "MOUSE FALLBACK",
+      items: [
+        ["left-drag", "pinch + drag"],
+        ["right-drag", "rotate camera"],
+        ["wheel", "zoom"],
+      ],
+    },
+  ],
+  render() {
+    if (!this.visible) return;
+    // Full backdrop
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillRect(0, 0, W, H);
+    // Centered card
+    const cardW = Math.min(880, W - 80);
+    const cardH = Math.min(620, H - 80);
+    const x = (W - cardW) / 2;
+    const y = (H - cardH) / 2;
+    ctx.save();
+    ctx.shadowColor = "rgba(124, 214, 255, 0.4)";
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = "rgba(8, 10, 16, 0.96)";
+    fillRound(x, y, cardW, cardH, 14);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.6)";
+    ctx.lineWidth = 1.5;
+    strokeRound(x + 0.5, y + 0.5, cardW - 1, cardH - 1, 14);
+    // Title
+    ctx.fillStyle = "#7cd6ff";
+    ctx.font = "600 20px 'JetBrains Mono', monospace";
+    ctx.fillText("air-control — reference", x + 28, y + 38);
+    ctx.fillStyle = "#666";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText("press ? or H to close", x + cardW - 200, y + 38);
+
+    // Two-column layout
+    const colW = (cardW - 80) / 2;
+    const cols = [[], []];
+    // Distribute sections across two columns by section count, alternating.
+    for (let i = 0; i < this.sections.length; i++) {
+      cols[i < 3 ? 0 : 1].push(this.sections[i]);
+    }
+    for (let ci = 0; ci < 2; ci++) {
+      let cy = y + 78;
+      const cx = x + 28 + ci * (colW + 24);
+      for (const sec of cols[ci]) {
+        ctx.fillStyle = "#a0ff7c";
+        ctx.font = "600 11px 'JetBrains Mono', monospace";
+        ctx.fillText(sec.title, cx, cy);
+        cy += 8;
+        ctx.fillStyle = "rgba(124, 214, 255, 0.3)";
+        ctx.fillRect(cx, cy, colW, 1);
+        cy += 14;
+        ctx.font = "12px 'JetBrains Mono', monospace";
+        for (const [key, desc] of sec.items) {
+          ctx.fillStyle = "#ffd07c";
+          ctx.fillText(key, cx, cy);
+          ctx.fillStyle = "#dcdcdc";
+          ctx.fillText(desc, cx + 170, cy);
+          cy += 18;
+        }
+        cy += 14;
+      }
+    }
+  },
+};
+
 // ============================================================ keys
 addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
+  // '?' is Shift+/ -- match e.key directly for the shifted form.
+  if (e.key === "?" || k === "h") {
+    Help.visible = !Help.visible;
+    SFX.click();
+    return;
+  }
   if      (k === "m") { showMesh = !showMesh; if (showMesh) await ensureFaceLm(); }
   else if (k === "f" || k === "p") {
     // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
@@ -3703,6 +3826,7 @@ async function loop() {
   drawHandDebug(hands);
   Toasts.render();
   drawTrashModal();
+  Help.render();
 
   requestAnimationFrame(loop);
 }
