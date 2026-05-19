@@ -973,6 +973,45 @@ _ACTIVITY_CAP = 6
 _SHOCKWAVES = []
 
 
+def draw_carry_stack(img, x, y, count, color, w=180, h=36, offset_y=24):
+    """Fanned-out card stack behind the cursor when carrying multiple files.
+    Sells the "I'm holding a stack of papers" gesture in a way a single
+    pill bubble does not. Mirrors the web Iter 24 visual."""
+    if count <= 1:
+        return
+    layers = min(5, count - 1)
+    for i in range(layers, 0, -1):
+        a = (i / layers) * 0.55
+        dy = offset_y + i * 6
+        dx = (-i * 2) if (i % 2 == 0) else (i * 2)
+        rot = ((-1) if (i % 2 == 0) else 1) * (i * 0.04)
+        cx = int(x + dx)
+        cy = int(y + dy)
+        # Rotated card: use cv2.fillPoly on a 4-corner polygon.
+        cos_r = math.cos(rot)
+        sin_r = math.sin(rot)
+        hw, hh = w / 2, h / 2
+        corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+        pts = np.array(
+            [[int(cx + p[0] * cos_r - p[1] * sin_r),
+              int(cy + p[0] * sin_r + p[1] * cos_r)] for p in corners],
+            dtype=np.int32,
+        )
+        overlay = img.copy()
+        cv2.fillPoly(overlay, [pts], (10, 10, 14))
+        cv2.polylines(overlay, [pts], True, color, 1, cv2.LINE_AA)
+        # Left-edge color stripe: a thinner rotated rect inside.
+        stripe_corners = [(-hw + 2, -hh + 3), (-hw + 5, -hh + 3),
+                          (-hw + 5,  hh - 3), (-hw + 2,  hh - 3)]
+        spts = np.array(
+            [[int(cx + p[0] * cos_r - p[1] * sin_r),
+              int(cy + p[0] * sin_r + p[1] * cos_r)] for p in stripe_corners],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(overlay, [spts], color)
+        cv2.addWeighted(overlay, a, img, 1 - a, 0, img)
+
+
 def push_shockwave(pos, color, r0=6, r1=90, life=0.52, width=3):
     if pos is None:
         return
@@ -2785,9 +2824,14 @@ class OrbitMode:
             if best is not None:
                 draw_aim(img, self.drag_file_pos, (best[0], best[1]), best[2])
 
-        # Carried-files drag bubble
+        # Carried-files drag bubble (with stack visual underneath for multi-file)
         if self.drag_files and self.drag_file_pos is not None:
             x, y = self.drag_file_pos
+            from_node = next((n for n in self.nodes
+                              if n["name"] == self.drag_file_from), None)
+            from_color = from_node["color"] if from_node else C["accent"]
+            draw_carry_stack(img, x, y, len(self.drag_files), from_color,
+                             w=260, h=46, offset_y=30)
             rounded_rect(img, (x - 130, y - 34), (x + 130, y + 34),
                          C["panelHi"], radius=14, thickness=-1)
             rounded_rect(img, (x - 130, y - 34), (x + 130, y + 34),
