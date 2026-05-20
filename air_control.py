@@ -2114,12 +2114,20 @@ _PREVIEW = _Preview()
 # flight, lasso open, preview modal up, or non-FILES mode).
 class _HoverTip:
     DWELL_SEC = 0.40
+    # Iter 192: stage-2 escalation. Past STAGE2_SEC, the tip grows
+    # downward to also show the head of the file (text lines or an
+    # image thumbnail). Parity w/ web Iter 191.
+    STAGE2_SEC = 1.20
 
     def __init__(self):
         self.file_path = None
         self.cluster_name = None
         self.start_t = 0.0
         self.pos = None
+        self.content_kind = None      # "text" | "image" | "binary" | "error"
+        self.content_text = None      # list[str], up to 4 lines
+        self.content_img = None       # np.ndarray BGR or None
+        self.content_for = None       # (path, mtime) cache key
 
     def _suppressed(self, app, mode):
         if not isinstance(mode, FilesMode):
@@ -2136,8 +2144,65 @@ class _HoverTip:
             return True
         return False
 
+    def _clear_content(self):
+        self.content_kind = None
+        self.content_text = None
+        self.content_img = None
+        self.content_for = None
+
+    def _fetch_content(self):
+        """Synchronous head-of-file read, cached per (path, mtime). Cheap
+        for typical sizes — text capped at 1 KB, images at 8 MB through
+        cv2.imread; either way the read happens once per hover-pair, not
+        per frame."""
+        if self.file_path is None:
+            return
+        try:
+            st = self.file_path.stat()
+            key = (str(self.file_path), st.st_mtime)
+        except OSError:
+            self.content_kind = "error"
+            return
+        if self.content_for == key:
+            return
+        self._clear_content()
+        ext = self.file_path.suffix.lower()
+        try:
+            if ext in _PREVIEW_IMG_EXT and st.st_size <= 8 * 1024 * 1024:
+                arr = cv2.imread(str(self.file_path), cv2.IMREAD_COLOR)
+                if arr is None:
+                    self.content_kind = "error"
+                else:
+                    self.content_kind = "image"
+                    self.content_img = arr
+            elif ext in _PREVIEW_TEXT_EXT:
+                with open(self.file_path, "rb") as f:
+                    raw = f.read(1024)
+                try:
+                    txt = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    txt = raw.decode("utf-8", errors="replace")
+                lines = txt.split("\n")[:4]
+                self.content_text = []
+                for ln in lines:
+                    # Strip control chars besides tab so cv2.putText is happy.
+                    ln = "".join(
+                        ch if (ch == "\t" or 0x20 <= ord(ch) < 0x7f) else "?"
+                        for ch in ln[:80])
+                    if len(ln) >= 78:
+                        ln = ln[:78] + ".."
+                    self.content_text.append(ln)
+                self.content_kind = "text"
+            else:
+                self.content_kind = "binary"
+        except OSError:
+            self.content_kind = "error"
+        self.content_for = key
+
     def tick(self, app, mode, hands):
         if self._suppressed(app, mode):
+            if self.file_path is not None:
+                self._clear_content()
             self.file_path = None
             return
         # Walk both hands; index fingertip first, then pinch-midpoint.
@@ -2159,13 +2224,21 @@ class _HoverTip:
                 hit_path, hit_origin, hit_pos = path, origin, p
                 break
         if hit_path is None:
+            if self.file_path is not None:
+                self._clear_content()
             self.file_path = None
             return
         if self.file_path != hit_path or self.cluster_name != hit_origin:
             self.file_path = hit_path
             self.cluster_name = hit_origin
             self.start_t = time.time()
+            self._clear_content()
         self.pos = hit_pos
+        # Iter 192: fetch content once dwell crosses the stage-2 threshold.
+        # Synchronous, but only runs the first time per (path, mtime).
+        if (time.time() - self.start_t >= self.STAGE2_SEC
+                and self.content_kind is None):
+            self._fetch_content()
 
     def render(self, img):
         if self.file_path is None or self.pos is None:
@@ -2191,8 +2264,36 @@ class _HoverTip:
         name = self.file_path.name
         (nw, _), _ = cv2.getTextSize(name, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
         (sw, _), _ = cv2.getTextSize(sub,  cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
-        tip_w = min(W - 40, max(180, max(nw, sw) + 36))
-        tip_h = 46
+        # Iter 192: layout grows downward in stage 2 to fit content.
+        stage2 = dwell >= self.STAGE2_SEC and self.content_kind is not None
+        content_lines = []
+        if stage2 and self.content_kind == "text" and self.content_text:
+            content_lines = self.content_text
+        elif stage2 and self.content_kind == "binary":
+            content_lines = ["binary file"]
+        elif stage2 and self.content_kind == "error":
+            content_lines = ["preview unavailable"]
+        img_ready = (stage2 and self.content_kind == "image"
+                     and self.content_img is not None)
+        # Measure content lines for width.
+        line_w = 0
+        for ln in content_lines:
+            (lw, _), _ = cv2.getTextSize(ln, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
+            line_w = max(line_w, lw)
+        img_col_w = 90 if img_ready else 0
+        img_pad = 12 if img_ready else 0
+        header_w = max(nw, sw)
+        body_w = max(line_w, header_w)
+        tip_w = min(W - 40, max(180,
+                                body_w + img_col_w + img_pad + 36))
+        header_h = 46
+        line_h = 16
+        if stage2:
+            body_h = max(len(content_lines) * line_h,
+                         70 if img_ready else 0) + 10
+        else:
+            body_h = 0
+        tip_h = header_h + body_h
         px, py = self.pos
         x = px + 18
         y = py - tip_h - 12
@@ -2200,6 +2301,8 @@ class _HoverTip:
             x = px - tip_w - 18
         if y < 8:
             y = py + 18
+        if y + tip_h > H - 8:
+            y = max(8, H - 8 - tip_h)
         # Backdrop
         overlay = img.copy()
         rounded_rect(overlay, (x, y), (x + tip_w, y + tip_h),
@@ -2208,22 +2311,64 @@ class _HoverTip:
                         1 - 0.88 * alpha, 0, img)
         rounded_rect(img, (x, y), (x + tip_w, y + tip_h),
                      C["accent"], radius=8, thickness=1)
-        # Extension color stripe on the left edge
+        # Extension color stripe on the left edge, full height
         ec = EXT_COLORS.get(self.file_path.suffix.lower(), (180, 180, 180))
         cv2.rectangle(img, (x + 4, y + 6),
                       (x + 8, y + tip_h - 6), ec, -1)
-        # Truncate name to fit width.
+        # Truncate name to fit width (account for image column).
+        name_max_w = tip_w - 26 - img_col_w - img_pad
         display_name = name
         while True:
             (w, _), _ = cv2.getTextSize(display_name, cv2.FONT_HERSHEY_DUPLEX,
                                         0.45, 1)
-            if w <= tip_w - 26 or len(display_name) <= 8:
+            if w <= name_max_w or len(display_name) <= 8:
                 break
             display_name = display_name[:-2]
         if display_name != name:
             display_name = display_name[:-1] + ".."
         text(img, display_name, (x + 16, y + 22), 0.45, C["fg"], 1)
         text(img, sub, (x + 16, y + 38), 0.38, C["muted"], 1)
+        # Iter 192: stage-2 content body. Sits below a divider line under
+        # the header — text lines on the left, image thumbnail on the
+        # right when applicable.
+        if stage2:
+            cv2.line(img, (x + 8, y + header_h),
+                     (x + tip_w - 8, y + header_h),
+                     (60, 60, 70), 1, cv2.LINE_AA)
+            body_x = x + 16
+            body_y0 = y + header_h + 6
+            if img_ready:
+                ih, iw = self.content_img.shape[:2]
+                col_h = 70
+                scale = min(img_col_w / iw, col_h / ih)
+                dw, dh = int(iw * scale), int(ih * scale)
+                if dw > 0 and dh > 0:
+                    try:
+                        resized = cv2.resize(self.content_img, (dw, dh),
+                                             interpolation=cv2.INTER_AREA)
+                        dx = x + tip_w - img_col_w - 8 + (img_col_w - dw) // 2
+                        dy = body_y0 + (col_h - dh) // 2
+                        if 0 <= dy and dy + dh < img.shape[0] and \
+                           0 <= dx and dx + dw < img.shape[1]:
+                            img[dy:dy + dh, dx:dx + dw] = resized
+                    except cv2.error:
+                        pass
+            if content_lines:
+                for i, ln in enumerate(content_lines):
+                    text(img, ln, (body_x, body_y0 + 12 + i * line_h),
+                         0.38, (190, 190, 195), 1)
+            elif self.content_kind == "image" and not img_ready:
+                text(img, "decoding image...",
+                     (body_x, body_y0 + 18), 0.38, (140, 140, 140), 1)
+        elif dwell >= self.STAGE2_SEC - 0.20:
+            # Progress bar across the bottom edge counting down the last
+            # 200ms to stage 2. Lets the user see something more is on the
+            # way and move on if they don't want it.
+            pct = min(1.0, (dwell - (self.STAGE2_SEC - 0.20)) / 0.20)
+            bar_w = int((tip_w - 16) * pct)
+            cv2.rectangle(img, (x + 8, y + tip_h - 4),
+                          (x + 8 + bar_w, y + tip_h - 2),
+                          C["accent"], -1)
 
 
 _HOVER_TIP = _HoverTip()
