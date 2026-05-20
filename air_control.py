@@ -3092,9 +3092,13 @@ class PaintMode:
             self.current = None
             return rh.tip
         if rh.fingers[1] and not rh.fingers[2]:
-            if rh.tip[1] < 90:
+            # Iter 126: palette swatches moved from y=50 to y=110 so they sit
+            # below the HUD tab strip (which alpha-blends over y=10..80) and
+            # are no longer half-obscured behind it. Gate raised to <150 so
+            # the index-finger pick zone still wraps the new swatch row.
+            if rh.tip[1] < 150:
                 for i, col in enumerate(self.palette):
-                    cx = 360 + i * 60; cy = 50; r = 22
+                    cx = 360 + i * 60; cy = 110; r = 22
                     if dist((cx, cy), rh.tip) < r:
                         if self.color != col:
                             self.color = col
@@ -3132,7 +3136,7 @@ class PaintMode:
         img[mask] = self.canvas[mask]
         # Palette: selected swatch gets a glow halo for instant readability.
         for i, col in enumerate(self.palette):
-            cx = 360 + i * 60; cy = 50; r = 22
+            cx = 360 + i * 60; cy = 110; r = 22
             if col == self.color:
                 overlay = img.copy()
                 cv2.circle(overlay, (cx, cy), r + 8, col, -1, cv2.LINE_AA)
