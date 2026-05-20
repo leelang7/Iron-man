@@ -4416,6 +4416,7 @@ const Help = {
         ["S", "style overlay (scanlines + vignette)"],
         ["R", "reset / re-scatter current mode"],
         ["X", "cycle Files sort (name / size / mtime)"],
+        ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
@@ -4568,6 +4569,16 @@ addEventListener("keydown", async (e) => {
   else if (k === "x") {
     Files.cycleSort();
     Toasts.push("sort: " + Files.sortMode, "#ffd07c", 1100);
+    SFX.click();
+  }
+  else if (k === "[" || k === "]") {
+    // Camera opacity adjust. Range 0.05 .. 0.95. Persisted via Prefs.
+    const step = (k === "[") ? -0.10 : +0.10;
+    const cur = parseFloat(video.style.opacity || "0.20");
+    const next = Math.max(0.05, Math.min(0.95, cur + step));
+    video.style.opacity = next.toFixed(2);
+    Prefs.set("camOpacity", next.toFixed(2));
+    Toasts.push("cam: " + Math.round(next * 100) + "%", "#7cd6ff", 700);
     SFX.click();
   }
 });
@@ -5012,6 +5023,11 @@ async function loop() {
     Topo.layoutClusters(true);
     Orbit.layout(true);
     ActivityLog.init();
+    // Restore last camera opacity (Iter 71). Default matches CSS 0.20.
+    {
+      const saved = parseFloat(Prefs.get("camOpacity", "0.20"));
+      if (!Number.isNaN(saved)) video.style.opacity = saved.toFixed(2);
+    }
     loading.classList.add("hidden");
     Boot.begin();
     requestAnimationFrame(loop);
