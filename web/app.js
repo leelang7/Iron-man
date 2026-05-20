@@ -17,12 +17,26 @@ const statusEl = document.getElementById("status");
 const fpsEl    = document.getElementById("fps");
 const undoCountEl = document.getElementById("undo-count");
 const mutedBadgeEl = document.getElementById("muted-badge");
+const noFaceBadgeEl = document.getElementById("no-face-badge");
 const modeHintEl = document.getElementById("mode-hint");
 const loading  = document.getElementById("loading");
 
 function refreshMutedBadge() {
   if (!mutedBadgeEl) return;
   mutedBadgeEl.hidden = !(typeof SFX !== "undefined" && SFX.muted);
+}
+
+// Iter 111: track the last frame in which face landmarks (or, for
+// privacy, any face) were actually found. When a face overlay is on but
+// detection has been stale for > 0.6s the HUD shows a 'no face' pill so
+// the user knows the overlay is silently no-op'ing.
+let lastFaceT = 0;
+function refreshNoFaceBadge() {
+  if (!noFaceBadgeEl) return;
+  const wantAny = (typeof Face !== "undefined") &&
+                  (Face.iron || Face.privacy || Face.style);
+  const stale = wantAny && performance.now() - lastFaceT > 600;
+  noFaceBadgeEl.hidden = !stale;
 }
 
 // Mode-aware bottom HUD hint (Iter 103). Each mode has its own gesture
@@ -5169,6 +5183,10 @@ async function loop() {
   if (wantFace && faceLm && video.readyState >= 2) {
     faceRes = faceLm.detectForVideo(video, now);
   }
+  if (faceRes && faceRes.faceLandmarks && faceRes.faceLandmarks.length) {
+    lastFaceT = performance.now();
+  }
+  refreshNoFaceBadge();
 
   updateTabs(hands);
   updateTrash(hands);
