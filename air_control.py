@@ -4951,6 +4951,11 @@ class App:
                 else:
                     status = undo_last_move()
                     _set_undo_toast(status)
+                    # Iter 163: on a failed undo (empty stack) undo_last_move
+                    # plays no audio cue, so the Z keypress was silent. Add
+                    # a click for parity with web's undoLast empty branch.
+                    if status.startswith("undo failed"):
+                        SFX.click()
                     # Refresh whichever mode is showing files so cards repopulate.
                     if hasattr(mode, "refresh"):
                         try: mode.refresh()
