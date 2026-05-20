@@ -4942,15 +4942,20 @@ function drawWorkspaceBanner() {
   ctx.font = "11px 'JetBrains Mono', monospace";
   ctx.textAlign = "center";
   if (WS.handle) {
-    let total = 0;
-    for (const c of CLUSTER_DEFS) total += c.files.length;
+    let total = 0, totalBytes = 0, anyBytes = false;
+    for (const c of CLUSTER_DEFS) {
+      total += c.files.length;
+      const b = clusterTotalBytes(c);
+      if (b != null) { totalBytes += b; anyBytes = true; }
+    }
     ctx.fillStyle = "rgba(160, 255, 124, 0.10)";
     fillRound(px, py, pw, ph, 6);
     ctx.strokeStyle = "rgba(160, 255, 124, 0.30)";
     ctx.lineWidth = 1;
     strokeRound(px + 0.5, py + 0.5, pw - 1, ph - 1, 6);
     ctx.fillStyle = "#a0ff7c";
-    ctx.fillText(`workspace: ${WS.handle.name} · ${total} files · moves hit disk`,
+    const sizeBit = anyBytes ? ` · ${formatSize(totalBytes)}` : "";
+    ctx.fillText(`workspace: ${WS.handle.name} · ${total} files${sizeBit} · moves hit disk`,
                  W / 2, py + 16);
     // Refresh-in-flight pip on the right edge. A small breathing dot during
     // the (cheap) auto-poll, brighter cyan during an explicit refresh.
