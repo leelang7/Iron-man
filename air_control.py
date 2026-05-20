@@ -2985,11 +2985,18 @@ class PaintMode:
         self.canvas = np.zeros((H, W, 3), dtype=np.uint8)
         self.strokes = []
         self.current = None
-        self.color = C["accent"]
         self.thickness = 6
         self.cursor_w = 6
         self.cursor_pos = None
         self.palette = [C["accent"], C["good"], C["bad"], (255, 255, 255), C["accent2"], (250, 200, 90)]
+        # Iter 116: restore last-used palette index across launches.
+        try:
+            idx = int(_PREFS.get("paint_color_idx", 0))
+        except (TypeError, ValueError):
+            idx = 0
+        if not (0 <= idx < len(self.palette)):
+            idx = 0
+        self.color = self.palette[idx]
         self._last_palm = False
         self._last_fist = False
 
@@ -3056,7 +3063,11 @@ class PaintMode:
                 for i, col in enumerate(self.palette):
                     cx = 360 + i * 60; cy = 50; r = 22
                     if dist((cx, cy), rh.tip) < r:
-                        self.color = col
+                        if self.color != col:
+                            self.color = col
+                            # Iter 116: persist last-used palette index.
+                            _PREFS["paint_color_idx"] = i
+                            prefs_save(_PREFS)
                         self.current = None
                         return rh.tip
             p = rh.tip

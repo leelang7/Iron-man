@@ -4019,7 +4019,12 @@ const Paint = {
   cursor: null,
   cursorW: 4,             // last-known brush width (drives cursor preview ring)
   COLORS: ["#7cd6ff", "#a0ff7c", "#ffd07c", "#ff7c8a", "#ff7cd6", "#ffffff"],
-  colorIdx: 0,
+  // Iter 116: persisted across reloads, clamped against COLORS.length so a
+  // stale index from an older palette can never crash.
+  colorIdx: (() => {
+    const raw = parseInt(Prefs.get("paintColorIdx", "0"), 10);
+    return Number.isFinite(raw) && raw >= 0 && raw < 6 ? raw : 0;
+  })(),
   lastIsFist: false,
 
   update(hands) {
@@ -4048,8 +4053,11 @@ const Paint = {
     for (let i = 0; i < this.COLORS.length; i++) {
       const x = PALETTE_X0 + i * (SIZE + GAP);
       if (tip.x >= x && tip.x <= x + SIZE && tip.y >= PALETTE_Y && tip.y <= PALETTE_Y + SIZE) {
-        if (this.colorIdx !== i) SFX.click();
-        this.colorIdx = i;
+        if (this.colorIdx !== i) {
+          SFX.click();
+          this.colorIdx = i;
+          Prefs.set("paintColorIdx", i);
+        }
       }
     }
 
