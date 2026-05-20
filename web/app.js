@@ -5012,6 +5012,14 @@ async function loop() {
     const n = UndoStack.size();
     undoCountEl.textContent = n > 0 ? ("[" + n + "]") : "";
   }
+  // Dynamic document.title -- helps when several tabs are open. Avoid
+  // rewriting on every frame (browsers throttle title changes); only
+  // touch it when the rendered string actually changes.
+  {
+    const wsBadge = WS.handle ? " · ws" : "";
+    const wanted = MODES[modeIdx] + wsBadge + " · air-control";
+    if (document.title !== wanted) document.title = wanted;
+  }
 
   let hands = { L: null, R: null };
   if (video.readyState >= 2 && handLm) {
