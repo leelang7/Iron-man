@@ -67,28 +67,60 @@ so it's hard to miss.
 
 ## Keys
 
+### File operations (FILES mode)
+
+| Key       | Effect                                                  |
+| --------- | ------------------------------------------------------- |
+| `F`       | filter source list by name — type to narrow, Esc clears |
+| `V`       | peek file under cursor (text head / image thumbnail)    |
+| `C`       | copy file content to clipboard (text body / image / name) |
+| `N`       | download hovered (or tagged batch) to OS Downloads      |
+| `T`       | tag / untag hovered source file for batch dispatch      |
+| `Shift+T` | tag every currently visible source file (honors `F` filter) |
+| drag-drop | drop OS files onto the page to import them into source  |
+
+### Workspace + history
+
 | Key       | Effect                                                  |
 | --------- | ------------------------------------------------------- |
 | `O`       | open a real workspace folder (Chrome / Edge FSA)        |
 | `Shift+O` | eject workspace, return to demo files                   |
 | `Z`       | undo last move (also restores from trash)               |
 | `Shift+Z` | undo every op on the stack                              |
+| `L`       | activity history overlay (persisted across reloads)     |
+| `Shift+L` | clear persisted activity history                        |
+| `E`       | copy activity history to clipboard (tab-separated)      |
+| `X`       | cycle Files sort: name -> size -> mtime                 |
+
+### Modes + overlays
+
+| Key       | Effect                                                  |
+| --------- | ------------------------------------------------------- |
+| `1`/`2`/`3`/`4` | jump to Files / Orbit / Topo / Paint (persisted)  |
+| `TAB`     | next mode                                               |
+| `R`       | reset / re-scatter current mode + ease cam back to home |
+| `G`       | toggle holographic floor grid (Orbit / Topo)            |
 | `I`       | iron-man helmet overlay (mutually exclusive with `P`)   |
 | `P`       | privacy mosaic over your face                           |
 | `S`       | style overlay (scanlines + vignette)                    |
 | `M`       | face-mesh tesselation wireframe                         |
-| `R`       | reset / re-scatter current mode + ease cam back to home |
-| `X`       | cycle Files sort: name -> size -> mtime                 |
 | `D`       | toggle hand-debug strip (pinch ratio / state / conf%)   |
 | `[` / `]` | decrease / increase camera feed opacity                 |
-| `L`       | activity history overlay (persisted across reloads)     |
-| `Shift+L` | clear persisted activity history                        |
-| `E`       | copy activity history to clipboard (tab-separated)      |
 | `/`       | toggle UI sound effects                                 |
 | `?` / `H` | in-app help overlay                                     |
-| `1`/`2`/`3`/`4` | jump to Files / Orbit / Topo / Paint (persisted)  |
-| `TAB`     | next mode                                               |
-| `ESC`     | layered cancel: close help, history, trash modal, or grab |
+| `ESC`     | layered cancel: help / history / preview / trash / grab / paint stroke |
+
+### Gestures (file-flow specific)
+
+- **Pinch + drag** any source row → carry to a target cluster (already classic).
+- **Pinch + drag toward bottom edge** with downward velocity → file downloads
+  to the OS Downloads folder. A glowing `↓ DROP HERE TO DOWNLOAD` tray
+  appears while you carry and lights up near the edge.
+- **Pinch any tagged file** → the whole tagged batch rides along on the
+  same dispatch (move / trash / download). Drag chip shows a stacked
+  card visual + `+ N more`.
+- **SUGGESTED magnet halo** lights up the target cluster that already
+  holds the most files of the same extension as the one you're carrying.
 
 ## What persists
 
@@ -96,12 +128,16 @@ State carried across reloads via `localStorage` (key prefix `aircontrol.`):
 
 - active mode, Files sort, paint color, camera opacity, sound-muted flag
 - face overlay toggles (`I` / `P` / `S` / `M`)
-- hand-debug strip visibility (`D`)
+- hand-debug strip visibility (`D`), holographic floor visibility (`G`)
 - activity history (capped to 50 entries; render shows newest 6)
 - last picked workspace folder (handle stored in IndexedDB; auto-re-attaches
   if browser still has permission)
 - a `hasLaunched` flag — present after first ever launch so the help
   overlay only auto-opens once
+
+Note: the Files filter buffer (`F`) and tag set (`T` / `Shift+T`) are
+session-local — they reset on reload so a fresh page never starts with
+a partially-filtered or partially-tagged source list.
 
 ## Mouse fallback
 
