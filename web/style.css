@@ -66,6 +66,18 @@ html, body {
 
 #hud-top .right #status { color: var(--accent); }
 
+.muted-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 124, 138, 0.55);
+  border-radius: 3px;
+  color: var(--red);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.muted-badge[hidden] { display: none; }
+
 .kbd {
   display: inline-block;
   min-width: 18px;

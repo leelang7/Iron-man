@@ -16,7 +16,13 @@ const ctx      = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const fpsEl    = document.getElementById("fps");
 const undoCountEl = document.getElementById("undo-count");
+const mutedBadgeEl = document.getElementById("muted-badge");
 const loading  = document.getElementById("loading");
+
+function refreshMutedBadge() {
+  if (!mutedBadgeEl) return;
+  mutedBadgeEl.hidden = !(typeof SFX !== "undefined" && SFX.muted);
+}
 
 // IndexedDB key/value store. Used to persist the FSA workspace handle
 // across reloads -- FileSystemDirectoryHandle is structured-clonable so we
@@ -4705,6 +4711,7 @@ addEventListener("keydown", async (e) => {
   else if (k === "/") {
     SFX.muted = !SFX.muted;
     Prefs.set("muted", SFX.muted);
+    refreshMutedBadge();
     Toasts.push(SFX.muted ? "sound: off" : "sound: on", "#7cd6ff", 900);
     if (!SFX.muted) SFX.click();
   }
@@ -5201,6 +5208,7 @@ async function loop() {
       const saved = parseFloat(Prefs.get("camOpacity", "0.20"));
       if (!Number.isNaN(saved)) video.style.opacity = saved.toFixed(2);
     }
+    refreshMutedBadge();
     loading.classList.add("hidden");
     Boot.begin();
     requestAnimationFrame(loop);
