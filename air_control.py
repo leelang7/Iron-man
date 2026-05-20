@@ -4764,6 +4764,12 @@ class App:
                     mode.dragging = None
                     _set_undo_toast("drag cancelled")
                     consumed = True
+                # Iter 128: in PaintMode, ESC also closes the active stroke
+                # without committing the next sample point. The stroke
+                # itself stays on the canvas (Z still pops it cleanly).
+                if isinstance(mode, PaintMode) and mode.current is not None:
+                    mode.current = None
+                    consumed = True
                 if not consumed:
                     break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
