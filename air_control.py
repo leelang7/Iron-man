@@ -1442,11 +1442,12 @@ def render_idle_hint(img, mode_name=None):
 # Boot sweep: ~1.1s one-shot intro overlay that plays at app launch.
 # Black fade-out + centered "AIR/CTL ONLINE" text pulse. Pure intro chrome;
 # after the duration the renderer becomes a no-op.
-_BOOT = {"start_t": None, "dur1": 0.6, "dur2": 0.52}
+_BOOT = {"start_t": None, "dur1": 0.6, "dur2": 0.52, "mode": None}
 
 
-def boot_begin():
+def boot_begin(mode_name=None):
     _BOOT["start_t"] = time.time()
+    _BOOT["mode"] = mode_name
 
 
 def render_boot(img):
@@ -1488,6 +1489,18 @@ def render_boot(img):
                     cv2.FONT_HERSHEY_DUPLEX, 0.42,
                     tuple(int(c * a * 0.85) for c in (220, 220, 220)),
                     1, cv2.LINE_AA)
+        # Iter 113: third line confirms the restored mode so the user can
+        # see at a glance which mode they'll land in (matters when the
+        # persisted mode_i isn't the default).
+        mode = _BOOT.get("mode")
+        if mode:
+            tag = f"starting  ·  {mode}"
+            sz3, _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+            cv2.putText(img, tag,
+                        (W // 2 - sz3[0] // 2, y + 56),
+                        cv2.FONT_HERSHEY_DUPLEX, 0.42,
+                        tuple(int(c * a * 0.65) for c in (124, 214, 255)),
+                        1, cv2.LINE_AA)
 
 
 # Mode-transition wipe: a brief diagonal sweep across the canvas whenever
@@ -4535,7 +4548,7 @@ class App:
     def run(self):
         cv2.namedWindow("Air Control", cv2.WINDOW_NORMAL)
         cv2.resizeWindow("Air Control", W, H)
-        boot_begin()
+        boot_begin(self.modes[self.mode_i].NAME)
         while True:
             ok, frame = self.cap.read()
             if not ok:
