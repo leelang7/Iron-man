@@ -2322,6 +2322,124 @@ function drawTrashModal() {
   ctx.textAlign = "left";
 }
 
+// Iter 187: LASSO multi-tag — press Q in FILES to arm, then drag the
+// mouse to draw a freeform polygon. Every source row whose row center
+// falls inside the polygon gets added to Files.tagged on release. ESC
+// or Q again cancels. Future hand-driven version will feed the index
+// fingertip position into the same points buffer.
+const Lasso = {
+  active: false,           // armed (waiting for mousedown)
+  drawing: false,          // mouse held + dragging
+  points: [],              // [{x, y}] in screen space
+  arm() {
+    if (modeIdx !== 0) {
+      Toasts.push("lasso: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    this.active = true;
+    this.drawing = false;
+    this.points = [];
+    Toasts.push("lasso: drag to draw, Esc cancels", "#7cd6ff", 1400);
+    SFX.click();
+  },
+  cancel() {
+    if (!this.active && !this.drawing) return false;
+    this.active = false;
+    this.drawing = false;
+    this.points = [];
+    return true;
+  },
+  // Standard ray-cast point-in-polygon. Tolerates non-convex shapes,
+  // which is the whole point of a freeform lasso vs a rubber-band rect.
+  contains(x, y) {
+    const pts = this.points;
+    if (pts.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const xi = pts[i].x, yi = pts[i].y;
+      const xj = pts[j].x, yj = pts[j].y;
+      const intersect = ((yi > y) !== (yj > y)) &&
+        (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  },
+  // Walk the visible source rows the same way Files.hitTest does, tag any
+  // row whose center falls inside the polygon. Mirrors the Iter 175 tag
+  // set — pinching a tagged source file batch-dispatches the rest.
+  commit() {
+    if (!this.drawing) { this.cancel(); return; }
+    this.drawing = false;
+    if (this.points.length < 3) {
+      Toasts.push("lasso: too short — try again", "#888", 1100);
+      this.cancel(); return;
+    }
+    const { src, r, visible, padTop, sw: w } = Files._sourceLayout();
+    let tagged = 0;
+    for (let i = 0; i < w.maxRows; i++) {
+      const idx = w.top + i;
+      if (idx >= visible.length) break;
+      const y1 = r.y1 + padTop + i * (w.rowH + w.gap);
+      const cx = (r.x1 + r.x2) / 2;
+      const cy = y1 + w.rowH / 2;
+      if (this.contains(cx, cy)) {
+        Files.tagged.add(visible[idx]);
+        tagged++;
+      }
+    }
+    if (tagged) {
+      Toasts.push("lasso tagged " + tagged + " (total " + Files.tagged.size + ")",
+                  "#7cd6ff", 1500);
+      SFX.drop(tagged);
+    } else {
+      Toasts.push("lasso: no rows captured", "#888", 1100);
+      SFX.click();
+    }
+    this.active = false;
+    this.points = [];
+  },
+  render() {
+    if (!this.active && !this.drawing) return;
+    // Cursor crosshair so the user knows lasso is armed before mousedown.
+    if (this.active && !this.drawing && Mouse.pos) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(124, 214, 255, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(Mouse.pos.x - 12, Mouse.pos.y);
+      ctx.lineTo(Mouse.pos.x + 12, Mouse.pos.y);
+      ctx.moveTo(Mouse.pos.x, Mouse.pos.y - 12);
+      ctx.lineTo(Mouse.pos.x, Mouse.pos.y + 12);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (this.points.length < 2) return;
+    ctx.save();
+    // Translucent fill so the user can see what's enclosed mid-draw.
+    ctx.fillStyle = "rgba(124, 214, 255, 0.08)";
+    ctx.beginPath();
+    ctx.moveTo(this.points[0].x, this.points[0].y);
+    for (let i = 1; i < this.points.length; i++) {
+      ctx.lineTo(this.points[i].x, this.points[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // Glowing stroke
+    ctx.shadowColor = "#7cd6ff";
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = "#7cd6ff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(this.points[0].x, this.points[0].y);
+    for (let i = 1; i < this.points.length; i++) {
+      ctx.lineTo(this.points[i].x, this.points[i].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
 // ============================================================ FILES mode
 const Files = {
   grab: null,    // { file, fromCluster, byHand, x, y }
@@ -5049,6 +5167,21 @@ canvas.addEventListener("mousedown", (e) => {
     return;
   }
   if (e.button === 0) {
+    // Iter 187: when LASSO is armed, the LMB starts the freeform polygon
+    // instead of feeding the syntheticHand pinch path. Tab strip still
+    // wins so the user can switch out of FILES while armed.
+    if (Lasso.active && modeIdx === 0) {
+      for (let i = 0; i < MODES.length; i++) {
+        const r = tabRects()[i];
+        if (pos.x >= r.x1 && pos.x <= r.x2 && pos.y >= r.y1 && pos.y <= r.y2) {
+          setModeIdx(i);
+          return;
+        }
+      }
+      Lasso.drawing = true;
+      Lasso.points = [{ x: pos.x, y: pos.y }];
+      return;
+    }
     // Tab strip hit-test first (a click swaps mode, doesn't pinch)
     for (let i = 0; i < MODES.length; i++) {
       const r = tabRects()[i];
@@ -5066,6 +5199,15 @@ canvas.addEventListener("mousedown", (e) => {
 addEventListener("mousemove", (e) => {
   Mouse.pos = { x: e.clientX, y: e.clientY };
   IdleHint.mark();
+  // Iter 187: feed the lasso polygon while drawing. Throttle by min
+  // 3px distance from the last sample so we don't pile up redundant
+  // points at sub-pixel mouse motion.
+  if (Lasso.drawing) {
+    const last = Lasso.points[Lasso.points.length - 1];
+    if (!last || Math.hypot(Mouse.pos.x - last.x, Mouse.pos.y - last.y) >= 3) {
+      Lasso.points.push({ x: Mouse.pos.x, y: Mouse.pos.y });
+    }
+  }
   if (Mouse.rmb && Mouse.rmbStart && Mouse.rmbStartYP) {
     const m = _currentCameraMode();
     if (m) {
@@ -5077,7 +5219,13 @@ addEventListener("mousemove", (e) => {
   }
 });
 addEventListener("mouseup", (e) => {
-  if (e.button === 0) { Mouse.down = false; Mouse.lastDownT = performance.now(); }
+  if (e.button === 0) {
+    // Iter 187: commit the lasso on release before the regular mouse
+    // bookkeeping. Commit walks visible rows and tags any whose center
+    // sits inside the polygon.
+    if (Lasso.drawing) { Lasso.commit(); return; }
+    Mouse.down = false; Mouse.lastDownT = performance.now();
+  }
   else if (e.button === 2) { Mouse.rmb = false; Mouse.rmbStart = null; Mouse.rmbStartYP = null; }
 });
 canvas.addEventListener("wheel", (e) => {
@@ -5256,6 +5404,7 @@ const Help = {
         ["F", "filter source files by name (Files mode)"],
         ["V", "peek file content (text / image) under cursor"],
         ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
+        ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -5381,6 +5530,10 @@ addEventListener("keydown", async (e) => {
     if (Help.visible)    { Help.visible = false; consumed = true; }
     if (History.visible) { History.visible = false; consumed = true; }
     if (Preview.visible) { Preview.close(); consumed = true; }
+    // Iter 187: cancel an in-progress lasso BEFORE the filter/tag layers
+    // so a mid-draw user pressing Esc abandons the polygon without
+    // also wiping their pre-existing filter or tags.
+    if (Lasso.cancel())  { consumed = true; }
     if (Files.filter)    { Files.filter = ""; consumed = true; }
     if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
     if (pendingTrash.active) {
@@ -5484,6 +5637,12 @@ addEventListener("keydown", async (e) => {
     // Shows first 8 KB of text, or an image thumbnail, in a modal.
     await Preview.tryPeekAtCursor();
     SFX.click();
+  }
+  else if (k === "q") {
+    // Iter 187: arm LASSO multi-tag — next LMB-drag becomes a freeform
+    // polygon; releasing tags every visible source row whose center
+    // is inside. Esc cancels mid-draw.
+    Lasso.arm();
   }
   else if (k === "a") {
     // Iter 184: AUTO-SORT (parity w/ cv2 Iter 183). One keystroke flows
@@ -6391,6 +6550,10 @@ async function loop() {
   drawTrashModal();
   ModeWipe.render();
   IdleHint.render();
+  // Iter 187: LASSO polygon sits above mode content + toasts so it stays
+  // visible while drawing, but below the modal overlays (help / history /
+  // preview) so opening one of those during a lasso doesn't get obscured.
+  Lasso.render();
   Help.render();
   History.render();
   Preview.render();

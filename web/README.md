@@ -79,6 +79,7 @@ so it's hard to miss.
 | `Shift+S` | share hovered file via OS share sheet (Web Share API)   |
 | `T`       | tag / untag hovered source file for batch dispatch      |
 | `Shift+T` | tag every currently visible source file (honors `F` filter) |
+| `Q`       | lasso: drag a freeform polygon over source rows to tag them |
 | drag-drop | drop OS files onto the page to import them into source  |
 
 ### Workspace + history
