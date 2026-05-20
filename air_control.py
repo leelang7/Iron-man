@@ -4596,7 +4596,10 @@ class App:
                 elif h.is_point:
                     state, col = "POINT", C["accent"]
                 else:
-                    state, col = "",      C["fg"]
+                    # Iter 155: web shows '—' for "no recognised gesture";
+                    # cv2 was showing an empty string which left an awkward
+                    # gap in the debug strip row.
+                    state, col = "—",     C["muted"]
                 conf = self.tracker.last_conf.get(label, 0.0)
                 head = (f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  "
                         f"{state}  conf ")
