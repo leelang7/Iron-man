@@ -4182,12 +4182,16 @@ class App:
         self.last_t = time.time()
         self.fps = 0.0
         self.tip_trail = {"Left": deque(maxlen=14), "Right": deque(maxlen=14)}
-        # Face overlay toggles (mutually exclusive; iron_man wins)
-        self.iron_man = False
-        self.privacy = False
+        # Face overlay toggles (mutually exclusive; iron_man wins).
+        # Restored from sidecar prefs (Iter 92).
+        self.iron_man = bool(_PREFS.get("iron_man", False))
+        self.privacy = bool(_PREFS.get("privacy", False))
+        # iron + privacy are mutually exclusive; iron wins if both saved on.
+        if self.iron_man and self.privacy:
+            self.privacy = False
         # Stylish overlay: face mesh wireframe + bloom + vignette + scanline.
         # Independent of iron_man / privacy; can run alongside.
-        self.style = False
+        self.style = bool(_PREFS.get("style", False))
         # Help overlay (toggled with '?' / 'H'). Single in-app reference.
         self.help_visible = False
         # Camera feed brightness multiplier. Default 0.38 matches the
@@ -4582,12 +4586,20 @@ class App:
                 self.iron_man = not self.iron_man
                 if self.iron_man:
                     self.privacy = False
+                _PREFS["iron_man"] = self.iron_man
+                _PREFS["privacy"] = self.privacy
+                prefs_save(_PREFS)
             elif k in (ord('p'), ord('P')):
                 self.privacy = not self.privacy
                 if self.privacy:
                     self.iron_man = False
+                _PREFS["iron_man"] = self.iron_man
+                _PREFS["privacy"] = self.privacy
+                prefs_save(_PREFS)
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style
+                _PREFS["style"] = self.style
+                prefs_save(_PREFS)
             elif k == ord('z'):
                 # In Paint mode Z pops the last stroke (matches fist gesture);
                 # everywhere else it undoes the last file op.
