@@ -4077,6 +4077,10 @@ class App:
         self.style = False
         # Help overlay (toggled with '?' / 'H'). Single in-app reference.
         self.help_visible = False
+        # Camera feed brightness multiplier. Default 0.38 matches the
+        # original hard-coded fade ((frame * 38 // 100)). [ / ] keys
+        # adjust live; mirrors the web Iter 71 cam-opacity control.
+        self.cam_brightness = 0.38
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -4167,6 +4171,7 @@ class App:
             ("S", "style overlay"),
             ("R", "reset current mode"),
             ("X", "cycle Files sort (name/size/mtime)"),
+            ("[ / ]", "darken / brighten camera feed"),
             ("?  H  /", "this overlay"),
             ("ESC", "quit"),
         ]),
@@ -4308,7 +4313,8 @@ class App:
             frame = cv2.flip(frame, 1)
             if frame.shape[1] != W or frame.shape[0] != H:
                 frame = cv2.resize(frame, (W, H))
-            img = (frame.astype(np.uint16) * 38 // 100).astype(np.uint8)
+            cam_mul = max(1, min(100, int(self.cam_brightness * 100)))
+            img = (frame.astype(np.uint16) * cam_mul // 100).astype(np.uint8)
 
             # Face landmarks needed for iron_man and/or style. Pull them once,
             # share across both. privacy uses cheaper bbox detector instead.
@@ -4456,6 +4462,14 @@ class App:
                     new_mode = mode.cycle_sort()
                     _set_undo_toast("sort: " + new_mode)
                     SFX.click()
+            elif k == ord('['):
+                self.cam_brightness = max(0.05, self.cam_brightness - 0.10)
+                _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
+                SFX.click()
+            elif k == ord(']'):
+                self.cam_brightness = min(1.00, self.cam_brightness + 0.10)
+                _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
+                SFX.click()
         self.cap.release()
         cv2.destroyAllWindows()
 
