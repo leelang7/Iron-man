@@ -2382,6 +2382,17 @@ class FilesMode:
             text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
             text(img, p.name, (x1 + 62, y1 + 26), 0.52, C["fg"])
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
+        # Iter 119: empty-state placeholder so an emptied source doesn't
+        # look broken. Z restores any trashed files; R refreshes from disk.
+        if not self.source_files:
+            sx_mid = (self.SOURCE_RECT[0] + self.SOURCE_RECT[2]) // 2
+            sy = 156
+            empty = "(source is empty)"
+            (sw1, _), _ = cv2.getTextSize(empty, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
+            text(img, empty, (sx_mid - sw1 // 2, sy), 0.45, (130, 130, 130))
+            tip = "press Z to undo, R to refresh"
+            (sw2, _), _ = cv2.getTextSize(tip, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+            text(img, tip, (sx_mid - sw2 // 2, sy + 22), 0.40, (90, 90, 90))
 
         # Source scrollbar (only when overflowed). Sits inside the right
         # edge of SOURCE_RECT, color-tinted accent.

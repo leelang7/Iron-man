@@ -2364,6 +2364,20 @@ const Files = {
       const isDrag = this.grab && this.grab.file === src.files[idx] && this.grab.from === src;
       this._drawRow(src, src.files[idx], r.x1 + 10, r.x2 - 10, y1, sw_.rowH, isDrag);
     }
+    // Iter 119: empty-state placeholder so the panel doesn't look broken
+    // after the user has moved/trashed everything.
+    if (!src.files.length) {
+      ctx.fillStyle = "#666";
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("(source is empty)", (r.x1 + r.x2) / 2, r.y1 + padTop + 24);
+      ctx.fillStyle = "#444";
+      // In demo mode R restores the original files (Iter 67); in a real
+      // workspace there's nothing for R to bring back, so suggest Z instead.
+      const tip = WS.handle ? "press Z to undo" : "press R to restore demo files";
+      ctx.fillText(tip, (r.x1 + r.x2) / 2, r.y1 + padTop + 44);
+      ctx.textAlign = "left";
+    }
     drawScrollbar(r.x2 - 6, r.y1 + padTop,
                   r.y2 - 22 - (r.y1 + padTop),
                   src.files.length, sw_.maxRows, sw_.top, "#7cd6ff");
