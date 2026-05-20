@@ -4804,24 +4804,40 @@ addEventListener("keydown", async (e) => {
     }
     return;
   }
-  if      (k === "m") { showMesh = !showMesh; Prefs.set("show_mesh", showMesh); if (showMesh) await ensureFaceLm(); }
+  // Iter 151: face-overlay toggles emit a toast + click so each press gets
+  // an audible/visible "registered" cue (matches the pattern already used
+  // by '/' mute and 'D' hand-debug). Pill / wireframe still visualises
+  // the persistent state — the toast just confirms the keypress.
+  if      (k === "m") {
+    showMesh = !showMesh;
+    Prefs.set("show_mesh", showMesh);
+    if (showMesh) await ensureFaceLm();
+    Toasts.push("face mesh: " + (showMesh ? "on" : "off"), "#7cd6ff", 900);
+    SFX.click();
+  }
   else if (k === "f" || k === "p") {
     // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
     Face.privacy = !Face.privacy;
     if (Face.privacy) { Face.iron = false; await ensureFaceLm(); }
     Prefs.set("face_privacy", Face.privacy);
     Prefs.set("face_iron", Face.iron);
+    Toasts.push("privacy: " + (Face.privacy ? "on" : "off"), "#7cd6ff", 900);
+    SFX.click();
   }
   else if (k === "i") {
     Face.iron = !Face.iron;
     if (Face.iron) { Face.privacy = false; await ensureFaceLm(); }
     Prefs.set("face_iron", Face.iron);
     Prefs.set("face_privacy", Face.privacy);
+    Toasts.push("iron-man: " + (Face.iron ? "on" : "off"), "#7cd6ff", 900);
+    SFX.click();
   }
   else if (k === "s") {
     Face.style = !Face.style;
     Prefs.set("face_style", Face.style);
     if (Face.style) await ensureFaceLm();
+    Toasts.push("style: " + (Face.style ? "on" : "off"), "#7cd6ff", 900);
+    SFX.click();
   }
   else if (k === "r") {
     // Always re-scatter the 3D layouts, ease-reset the cameras, and
