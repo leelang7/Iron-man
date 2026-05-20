@@ -2035,6 +2035,19 @@ function formatTimeAgo(t) {
   return Math.floor(sec / 86400) + "d";
 }
 
+// Iter 195: brightness multiplier 0.55..1.0 keyed off mtime. Recent files
+// glow bright (1.0); a day old fades to 0.85; a week old to 0.70; older
+// rows fade to 0.55. Always-visible chronology in the row itself — no
+// separate timeline scrubber needed.
+function _ageBrightness(mtime) {
+  if (!mtime) return 0.55;
+  const age = (Date.now() - mtime) / 1000;
+  if (age <= 3600)        return 1.00;     // <1h
+  if (age <= 86400)       return 0.85;     // <1d
+  if (age <= 7 * 86400)   return 0.70;     // <1w
+  return 0.55;
+}
+
 function clusterTotalBytes(cluster) {
   if (!cluster || !cluster.files) return null;
   let total = 0;
@@ -3180,12 +3193,23 @@ const Files = {
     ctx.textAlign = "center";
     ctx.fillText(ext || "·", bx + badgeW / 2, by + badgeH / 2 + 3);
     ctx.textAlign = "left";
-    // Filename
-    ctx.fillStyle = isDrag ? "#fff" : "#dcdcdc";
+    // Filename — Iter 195: dimmed by age (recent = bright, old = fade).
+    // While dragging we keep full white so the in-flight target reads
+    // clearly regardless of age.
+    const _meta = _META.get(c.name + "/" + file);
+    const ab = _ageBrightness(_meta && _meta.mtime);
+    if (isDrag) {
+      ctx.fillStyle = "#fff";
+    } else {
+      // Lerp #dcdcdc (220,220,220) toward #6a6a6a (106,106,106) by (1-ab).
+      const blend = (a, b) => Math.round(a * ab + b * (1 - ab));
+      const v = blend(220, 106);
+      ctx.fillStyle = "rgb(" + v + "," + v + "," + v + ")";
+    }
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.fillText(file, bx + badgeW + 8, y + rowH / 2 + 4);
     // Right-aligned metadata: "size · time-ago"
-    const meta = _META.get(c.name + "/" + file);
+    const meta = _meta;
     if (meta) {
       const right = formatSize(meta.size) +
                     (meta.mtime ? "  " + formatTimeAgo(meta.mtime) : "");

@@ -2596,6 +2596,22 @@ class FilesMode:
         try: return p.stat().st_mtime
         except OSError: return 0.0
 
+    @staticmethod
+    def _age_brightness(p):
+        """Iter 195: brightness multiplier 0.55..1.0 for source/chip rows
+        keyed off mtime. Recent files glow bright (1.0); a day old fades to
+        0.85; a week old to 0.70; anything older to 0.55. Always-visible
+        chronology without scrubbing — the row itself tells you its age."""
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            return 0.55
+        age = time.time() - mt
+        if age <= 3600:           return 1.00       # <1h
+        if age <= 86400:          return 0.85       # <1d
+        if age <= 7 * 86400:      return 0.70       # <1w
+        return 0.55
+
     def cycle_sort(self):
         order = ["name", "size", "mtime"]
         self.sort_mode = order[(order.index(self.sort_mode) + 1) % len(order)]
@@ -3125,7 +3141,11 @@ class FilesMode:
             ec = EXT_COLORS.get(p.suffix.lower(), (180, 180, 180))
             rounded_rect(img, (x1 + 10, y1 + 10), (x1 + 50, y2 - 10), ec, radius=6, thickness=-1)
             text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
-            text(img, p.name, (x1 + 62, y1 + 26), 0.52, C["fg"])
+            # Iter 195: dim the filename by age so the user can spot fresh
+            # arrivals vs stale leftovers at a glance.
+            ab = self._age_brightness(p)
+            name_col = tuple(int(c * ab) for c in C["fg"])
+            text(img, p.name, (x1 + 62, y1 + 26), 0.52, name_col)
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
         # Iter 185: tag-count badge in the source header (right side, beside
         # the sort/filter chips) so the active tagged-batch size is always
@@ -3202,7 +3222,11 @@ class FilesMode:
                     rounded_rect(img, (cx1, cy1), (cx2, cy2), cbg, radius=8, thickness=-1)
                     ec = EXT_COLORS.get(p.suffix.lower(), (180, 180, 180))
                     rounded_rect(img, (cx1 + 6, cy1 + 4), (cx1 + 30, cy2 - 4), ec, radius=4, thickness=-1)
-                    text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, C["fg"])
+                    # Iter 195: age-dimmed chip name — old archive files
+                    # fade so a recent arrival stands out among them.
+                    chip_ab = self._age_brightness(p)
+                    chip_col = tuple(int(c * chip_ab) for c in C["fg"])
+                    text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, chip_col)
                 if len(self.target_files.get(name, [])) > 3:
                     extra = len(self.target_files[name]) - 3
                     text(img, f"+ {extra} more", (x1 + 18, y2 - 16), 0.42, C["muted"])
