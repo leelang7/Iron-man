@@ -2106,6 +2106,129 @@ class _Preview:
 _PREVIEW = _Preview()
 
 
+# Iter 190: HOVER TOOLTIP — parity w/ web Iter 189. Dwell >=0.4s with an
+# index fingertip on a source card or chip and a compact info card fades
+# in next to the pointer, showing the file's full untruncated name, the
+# extension color stripe, size, and age. Pure passive hint — no key
+# press needed; auto-hides whenever there's a competing UI (grab in
+# flight, lasso open, preview modal up, or non-FILES mode).
+class _HoverTip:
+    DWELL_SEC = 0.40
+
+    def __init__(self):
+        self.file_path = None
+        self.cluster_name = None
+        self.start_t = 0.0
+        self.pos = None
+
+    def _suppressed(self, app, mode):
+        if not isinstance(mode, FilesMode):
+            return True
+        if mode.grabbed_path is not None:
+            return True
+        if mode.lasso_active or mode.lasso_drawing:
+            return True
+        if _PREVIEW.visible:
+            return True
+        if app.help_visible:
+            return True
+        if mode.filter_active:
+            return True
+        return False
+
+    def tick(self, app, mode, hands):
+        if self._suppressed(app, mode):
+            self.file_path = None
+            return
+        # Walk both hands; index fingertip first, then pinch-midpoint.
+        # Skip hands that are currently pinching — those are aiming for
+        # a grab, not browsing.
+        ptrs = []
+        for h_label in ("Right", "Left"):
+            h = hands.get(h_label)
+            if h is None:
+                continue
+            ptrs.append(h.tip)
+            ptrs.append(FilesMode._pinch_pos(h))
+        hit_path, hit_origin, hit_pos = None, None, None
+        for p in ptrs:
+            if p is None:
+                continue
+            path, origin = mode._hit_test_grab(p)
+            if path is not None:
+                hit_path, hit_origin, hit_pos = path, origin, p
+                break
+        if hit_path is None:
+            self.file_path = None
+            return
+        if self.file_path != hit_path or self.cluster_name != hit_origin:
+            self.file_path = hit_path
+            self.cluster_name = hit_origin
+            self.start_t = time.time()
+        self.pos = hit_pos
+
+    def render(self, img):
+        if self.file_path is None or self.pos is None:
+            return
+        dwell = time.time() - self.start_t
+        if dwell < self.DWELL_SEC:
+            return
+        # Fade-in over the first 0.18s past the threshold.
+        alpha = min(1.0, (dwell - self.DWELL_SEC) / 0.18)
+        try:
+            st = self.file_path.stat()
+            size = st.st_size
+            mtime = st.st_mtime
+        except OSError:
+            size, mtime = 0, 0.0
+        ext = self.file_path.suffix.lstrip(".").upper() or "?"
+        sub_bits = [ext]
+        if size:
+            sub_bits.append(_format_bytes(size))
+        if mtime:
+            sub_bits.append(_format_age(mtime))
+        sub = "  *  ".join(sub_bits)
+        name = self.file_path.name
+        (nw, _), _ = cv2.getTextSize(name, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
+        (sw, _), _ = cv2.getTextSize(sub,  cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
+        tip_w = min(W - 40, max(180, max(nw, sw) + 36))
+        tip_h = 46
+        px, py = self.pos
+        x = px + 18
+        y = py - tip_h - 12
+        if x + tip_w > W - 8:
+            x = px - tip_w - 18
+        if y < 8:
+            y = py + 18
+        # Backdrop
+        overlay = img.copy()
+        rounded_rect(overlay, (x, y), (x + tip_w, y + tip_h),
+                     (12, 14, 22), radius=8, thickness=-1)
+        cv2.addWeighted(overlay, 0.88 * alpha, img,
+                        1 - 0.88 * alpha, 0, img)
+        rounded_rect(img, (x, y), (x + tip_w, y + tip_h),
+                     C["accent"], radius=8, thickness=1)
+        # Extension color stripe on the left edge
+        ec = EXT_COLORS.get(self.file_path.suffix.lower(), (180, 180, 180))
+        cv2.rectangle(img, (x + 4, y + 6),
+                      (x + 8, y + tip_h - 6), ec, -1)
+        # Truncate name to fit width.
+        display_name = name
+        while True:
+            (w, _), _ = cv2.getTextSize(display_name, cv2.FONT_HERSHEY_DUPLEX,
+                                        0.45, 1)
+            if w <= tip_w - 26 or len(display_name) <= 8:
+                break
+            display_name = display_name[:-2]
+        if display_name != name:
+            display_name = display_name[:-1] + ".."
+        text(img, display_name, (x + 16, y + 22), 0.45, C["fg"], 1)
+        text(img, sub, (x + 16, y + 38), 0.38, C["muted"], 1)
+
+
+_HOVER_TIP = _HoverTip()
+
+
 class FilesMode:
     """
     Real bi-directional file control.
@@ -5350,6 +5473,13 @@ class App:
             # (and on top of mode-wipe) but below help, so a user pressing
             # ? while peeking still sees help as the topmost layer.
             _PREVIEW.render(img)
+            # Iter 190: HOVER TOOLTIP — passive dwell-triggered info card.
+            # tick() updates dwell state every frame from the current
+            # hands snapshot; render() paints the tip once the threshold
+            # is past. Auto-suppresses when any modal (preview / help /
+            # filter input) is open or while a grab/lasso is in flight.
+            _HOVER_TIP.tick(self, mode, hands)
+            _HOVER_TIP.render(img)
             self._draw_help(img)
             render_boot(img)
             flush_text(img)
