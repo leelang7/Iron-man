@@ -17,11 +17,24 @@ const statusEl = document.getElementById("status");
 const fpsEl    = document.getElementById("fps");
 const undoCountEl = document.getElementById("undo-count");
 const mutedBadgeEl = document.getElementById("muted-badge");
+const modeHintEl = document.getElementById("mode-hint");
 const loading  = document.getElementById("loading");
 
 function refreshMutedBadge() {
   if (!mutedBadgeEl) return;
   mutedBadgeEl.hidden = !(typeof SFX !== "undefined" && SFX.muted);
+}
+
+// Mode-aware bottom HUD hint (Iter 103). Each mode has its own gesture
+// vocabulary; showing the same phrase regardless of mode wastes the slot.
+const MODE_HINTS = [
+  "pinch to grab · drop on a target · point top/bottom to scroll",   // FILES
+  "palm to pan · both palms to zoom · point + dwell to drill in",    // ORBIT
+  "pinch + drag a node to its new cluster · palm to pan · both palms to zoom",  // TOPO
+  "index to draw · pinch tighter for thinner brush · fist to undo · palm to clear",  // PAINT
+];
+function refreshModeHint() {
+  if (modeHintEl && MODE_HINTS[modeIdx]) modeHintEl.textContent = MODE_HINTS[modeIdx];
 }
 
 // IndexedDB key/value store. Used to persist the FSA workspace handle
@@ -1489,6 +1502,7 @@ function setModeIdx(i) {
   }
   modeIdx = i;
   Prefs.set("modeIdx", i);
+  refreshModeHint();
 }
 const tabDwell = new Dwell(600, 28);
 let tabDwellProg = 0;
@@ -5249,6 +5263,7 @@ async function loop() {
       if (!Number.isNaN(saved)) video.style.opacity = saved.toFixed(2);
     }
     refreshMutedBadge();
+    refreshModeHint();
     loading.classList.add("hidden");
     Boot.begin();
     requestAnimationFrame(loop);
