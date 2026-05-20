@@ -1570,19 +1570,18 @@ def render_stats(img):
     mm = elapsed // 60
     ss = elapsed % 60
     uptime = f"{mm:02d}:{ss:02d}"
+    # Iter 134: stitch the Z (pending undo depth) cell next to UN (undo
+    # count) so the two undo-related cells read as a pair; UP stays last
+    # so the right-edge of the pill is always uptime.
     cells = [
         ("MV", str(_STATS["moves"]),  (124, 255, 160)),  # accent green-ish BGR
         ("TR", str(_STATS["trash"]),  (138, 124, 255)),
         ("UN", str(_STATS["undos"]),  (124, 208, 255)),
-        ("UP", uptime,                (255, 214, 124)),
     ]
-    # Iter 124: surface the undo-stack depth so the user knows whether Z
-    # has anything to do. Only adds the cell when the stack is non-empty,
-    # so it doesn't take HUD real estate while idle. Mirrors web's
-    # bottom-HUD undo-count badge.
     depth = len(_UNDO_STACK)
     if depth > 0:
         cells.append(("Z", str(depth), (160, 255, 124)))
+    cells.append(("UP", uptime, (255, 214, 124)))
     # Lay out left-to-right with a single rounded pill behind.
     x0, y0 = 32, 102
     pad_x, pad_y = 10, 4
