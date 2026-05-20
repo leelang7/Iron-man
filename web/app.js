@@ -4250,6 +4250,9 @@ function drawHand(lms, label) {
 let handLm = null, faceLm = null, visionRoot = null;
 // showMesh persisted across reloads (Iter 96) — same pattern as face_iron/privacy/style.
 let showMesh = Prefs.get("show_mesh", "false") === "true", showMask = false;
+// Hand-debug strip toggle (Iter 108) — parity with cv2 Iter 107. Default
+// ON so newcomers can see ratio/state/conf; D-key flips and persists.
+let showHandDebug = Prefs.get("showHandDebug", "true") === "true";
 
 async function initVision() {
   statusEl.textContent = "loading mediapipe…";
@@ -4542,6 +4545,7 @@ const Help = {
         ["X", "cycle Files sort (name / size / mtime)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
+        ["D", "toggle hand-debug strip"],
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
         ["Shift+L", "clear persisted history"],
@@ -4780,6 +4784,13 @@ addEventListener("keydown", async (e) => {
   else if (k === "x") {
     Files.cycleSort();
     Toasts.push("sort: " + Files.sortMode, "#ffd07c", 1100);
+    SFX.click();
+  }
+  else if (k === "d") {
+    // Iter 108: toggle hand-debug strip (parity w/ cv2 Iter 107).
+    showHandDebug = !showHandDebug;
+    Prefs.set("showHandDebug", showHandDebug);
+    Toasts.push("hand debug: " + (showHandDebug ? "on" : "off"), "#7cd6ff", 1100);
     SFX.click();
   }
   else if (k === "[" || k === "]") {
@@ -5244,7 +5255,7 @@ async function loop() {
   FpsChart.render();
   ActivityLog.render();
   drawPinchRings(hands);
-  drawHandDebug(hands);
+  if (showHandDebug) drawHandDebug(hands);
   Toasts.render();
   drawTrashModal();
   ModeWipe.render();
