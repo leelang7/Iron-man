@@ -1295,7 +1295,15 @@ const Pinch = {
 //   P  -> privacy mosaic over the face bbox
 //   S  -> style mode: neon face mesh + hand bloom + vignette + scanline
 // Iron-man and privacy are mutually exclusive (both cover the face).
-const Face = { iron: false, privacy: false, style: false };
+// Face-overlay toggle state. Restored from Prefs so the user's last choice
+// of I / P / S survives reloads (Iter 93). iron + privacy are mutually
+// exclusive at toggle time; defensive code picks iron if both saved on.
+const Face = {
+  iron:    Prefs.get("face_iron",    "false") === "true",
+  privacy: Prefs.get("face_privacy", "false") === "true",
+  style:   Prefs.get("face_style",   "false") === "true",
+};
+if (Face.iron && Face.privacy) Face.privacy = false;
 
 // ============================================================ hand classify
 // Per-hand confidence from the latest detector result. Indexed by L/R after
@@ -4612,13 +4620,18 @@ addEventListener("keydown", async (e) => {
     // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
     Face.privacy = !Face.privacy;
     if (Face.privacy) { Face.iron = false; await ensureFaceLm(); }
+    Prefs.set("face_privacy", Face.privacy);
+    Prefs.set("face_iron", Face.iron);
   }
   else if (k === "i") {
     Face.iron = !Face.iron;
     if (Face.iron) { Face.privacy = false; await ensureFaceLm(); }
+    Prefs.set("face_iron", Face.iron);
+    Prefs.set("face_privacy", Face.privacy);
   }
   else if (k === "s") {
     Face.style = !Face.style;
+    Prefs.set("face_style", Face.style);
     if (Face.style) await ensureFaceLm();
   }
   else if (k === "r") {
