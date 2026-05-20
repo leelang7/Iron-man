@@ -2465,6 +2465,13 @@ class FilesMode:
         # corresponding mtime threshold to 35% alpha. Nudge via ',' and
         # '.' keys, reset via ';' or ESC. Session-local.
         self.timeline_playhead = 0.0
+        # Iter 200: FILE LOCK — set of source paths the user has marked as
+        # protected. A locked file refuses the pinch grab entirely (with a
+        # "locked - press Y to unlock" toast) so an accidental pinch over
+        # a sensitive row can't kick off a dispatch at all. Lock icon
+        # renders on the right edge of the row. Session-local — locks
+        # reset on reload.
+        self.locked = set()
 
     def visible_source_files(self):
         if not self.filter:
@@ -2983,6 +2990,14 @@ class FilesMode:
                 if pinch[h] and not self.last_pinch[h] and pos[h] is not None:
                     p, origin = self._hit_test_grab(pos[h])
                     if p is not None:
+                        # Iter 200: locked files refuse the grab outright.
+                        # The dispatch never starts so no flick, no trash,
+                        # no flight — protect-then-confirm by design.
+                        if p in self.locked:
+                            _set_undo_toast(
+                                "locked - press Y to unlock")
+                            SFX.click()
+                            break
                         self.grabbed_path = p
                         self.grabbed_from = origin
                         self.grabbed_by = h
@@ -3162,8 +3177,27 @@ class FilesMode:
         for p, (x1, y1, x2, y2) in self._card_rects():
             is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
             is_tagged = p in self.tagged
+            is_locked = p in self.locked
             col = C["panelHi"] if is_drag else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=10, thickness=-1)
+            # Iter 200: lock badge — small padlock glyph on the right edge.
+            # Renders BEFORE the tag ring so the tag ring overdraws the
+            # corner cleanly when both are set.
+            if is_locked:
+                lock_x = x2 - 28
+                lock_y = y1 + 18
+                shackle_col = (180, 220, 255)
+                # Padlock body
+                rounded_rect(img, (lock_x, lock_y),
+                             (lock_x + 14, lock_y + 12),
+                             shackle_col, radius=2, thickness=-1)
+                # Shackle (arc)
+                cv2.ellipse(img, (lock_x + 7, lock_y),
+                            (5, 5), 0, 180, 360,
+                            shackle_col, 2, cv2.LINE_AA)
+                # Keyhole dot
+                cv2.circle(img, (lock_x + 7, lock_y + 6),
+                           1, (20, 20, 20), -1, cv2.LINE_AA)
             # Iter 185: tagged-row outer ring + tag dot in the top-right
             # so multi-selection reads at a glance. Mirrors the web
             # Iter 175 strokeRound + tag badge.
@@ -5607,6 +5641,7 @@ class App:
             ("Shift+T", "tag all currently visible source files"),
             ("Q", "lasso: pinch-draw a freeform polygon over source rows"),
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
+            ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -6213,6 +6248,38 @@ class App:
                     mode.timeline_playhead = 0.0
                     _set_undo_toast("timeline: off")
                     SFX.click()
+            elif k in (ord('y'), ord('Y')):
+                # Iter 200: FILE LOCK — toggle lock on the source file
+                # under any fingertip. Locked files refuse a fresh grab,
+                # which surfaces a 'locked - press Y to unlock' toast so
+                # an accidental pinch over a sensitive row can't dispatch.
+                if isinstance(mode, FilesMode):
+                    cand_ptrs = []
+                    for h_label in ("Left", "Right"):
+                        h = hands.get(h_label)
+                        if h is None:
+                            continue
+                        cand_ptrs.append(FilesMode._pinch_pos(h))
+                        cand_ptrs.append(h.tip)
+                    hit_path, hit_origin = None, None
+                    for p in cand_ptrs:
+                        if p is None:
+                            continue
+                        path, origin = mode._hit_test_grab(p)
+                        if path is not None and origin == "source":
+                            hit_path, hit_origin = path, origin
+                            break
+                    if hit_path is None:
+                        _set_undo_toast("lock: hover a source row first")
+                        SFX.click()
+                    else:
+                        if hit_path in mode.locked:
+                            mode.locked.discard(hit_path)
+                            _set_undo_toast(f"unlocked '{hit_path.name}'")
+                        else:
+                            mode.locked.add(hit_path)
+                            _set_undo_toast(f"locked '{hit_path.name}'")
+                        SFX.click()
             elif k in (ord('q'), ord('Q')):
                 # Iter 188: arm LASSO multi-tag. Pinch-down starts the
                 # polygon, fingertip writes points, pinch-up commits.

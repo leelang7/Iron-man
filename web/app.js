@@ -2911,6 +2911,10 @@ const Files = {
   // in this set. When the user grabs ANY tagged file, the rest ride
   // along on the same dispatch (move / trash / flick / download).
   tagged: new Set(),
+  // Iter 200: FILE LOCK — pinching a locked source file refuses to start
+  // a grab, so an accidental pinch over a sensitive row can't dispatch.
+  // Y toggles the lock on the file under any pointer. Session-local.
+  locked: new Set(),
   visibleSourceFiles(src) {
     if (!this.filter) return src.files;
     const q = this.filter;
@@ -3314,6 +3318,14 @@ const Files = {
         const pos = pinchPoint(lms);
         const hit = this.hitTest(pos);
         if (hit) {
+          // Iter 200: locked files refuse the grab outright. The dispatch
+          // never starts so no flick, no trash, no flight. The toast tells
+          // the user the protection is active.
+          if (hit.from.name === "source" && this.locked.has(hit.file)) {
+            Toasts.push("locked - press Y to unlock", "#ffd07c", 1300);
+            SFX.click();
+            break;
+          }
           // Iter 175: if the grabbed file is part of the tagged set,
           // batch-dispatch the rest as 'bonus' files on the same drop.
           // Otherwise clear tags (single-grab outside the selection
@@ -3387,6 +3399,28 @@ const Files = {
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.fillText(file, bx + badgeW + 8, y + rowH / 2 + 4);
     ctx.globalAlpha = 1.0;
+    // Iter 200: lock badge — small padlock on the right edge of the row,
+    // for source files only (locks aren't meaningful on target chips).
+    if (c.name === "source" && Files.locked.has(file)) {
+      const lx = x2 - 36, ly = y + rowH / 2;
+      ctx.save();
+      ctx.strokeStyle = "rgba(180, 220, 255, 0.95)";
+      ctx.lineWidth = 1.5;
+      ctx.fillStyle = "rgba(180, 220, 255, 0.95)";
+      // Body
+      const bw_ = 10, bh_ = 8;
+      ctx.fillRect(lx - bw_ / 2, ly - 1, bw_, bh_);
+      // Shackle
+      ctx.beginPath();
+      ctx.arc(lx, ly - 1, 4, Math.PI, 2 * Math.PI);
+      ctx.stroke();
+      // Keyhole
+      ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+      ctx.beginPath();
+      ctx.arc(lx, ly + 3, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     // Right-aligned metadata: "size · time-ago"
     const meta = _meta;
     if (meta) {
@@ -5955,6 +5989,7 @@ const Help = {
         ["V", "peek file content (text / image) under cursor"],
         ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
         ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
+        ["Y", "lock / unlock hovered source file (blocks accidental grab)"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -6197,6 +6232,32 @@ addEventListener("keydown", async (e) => {
     // polygon; releasing tags every visible source row whose center
     // is inside. Esc cancels mid-draw.
     Lasso.arm();
+  }
+  else if (k === "y") {
+    // Iter 200: FILE LOCK — toggle protection on the source file under
+    // any pointer. Locked files refuse the pinch grab so a stray hand
+    // can't fling them; press Y again to unlock.
+    if (modeIdx !== 0) {
+      Toasts.push("lock: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null;
+    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
+    if (!hit || hit.from.name !== "source") {
+      Toasts.push("lock: hover a source row first", "#888", 1100);
+      SFX.click(); return;
+    }
+    if (Files.locked.has(hit.file)) {
+      Files.locked.delete(hit.file);
+      Toasts.push("unlocked '" + hit.file + "'", "#7cd6ff", 1200);
+    } else {
+      Files.locked.add(hit.file);
+      Toasts.push("locked '" + hit.file + "'", "#ffd07c", 1200);
+    }
+    SFX.click();
   }
   else if (k === "a") {
     // Iter 184: AUTO-SORT (parity w/ cv2 Iter 183). One keystroke flows
