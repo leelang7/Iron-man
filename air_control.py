@@ -2365,6 +2365,15 @@ class FilesMode:
                          (self.SOURCE_RECT[2] - 2, self.SOURCE_RECT[3] - 2),
                          C["accent"], radius=14, thickness=3)
         text(img, "SOURCE", (32, 108), 0.6, C["fg"], 2)
+        # Iter 120: file-count + total-size subtitle on the source header so
+        # the user can spot at a glance whether they're staring at 6 files
+        # or 600. Total bytes summed only when we actually have any.
+        n = len(self.source_files)
+        total = sum((p.stat().st_size for p in self.source_files
+                     if p.exists()), 0)
+        sub = (f"{n} file" + ("" if n == 1 else "s") +
+               (" · " + _format_bytes(total) if total > 0 else ""))
+        text(img, sub, (32, 128), 0.40, C["muted"], 1)
         # Sort mode badge on the right of the source header.
         sort_label = f"sort {self.sort_mode}"
         (sw, _), _ = cv2.getTextSize(sort_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
