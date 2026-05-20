@@ -4855,20 +4855,30 @@ class App:
             elif k in (ord('r'), ord('R')):
                 # Iter 143: per-mode feedback so the user sees R did
                 # something — previously Files / Graph / Paint were silent.
+                # Iter 149: GraphMode.reset_or_wipe handles its own audio
+                # (click on single tap, trash on double-tap wipe) and the
+                # toast wording matches that two-stage semantics; only the
+                # other branches need the trailing SFX.click.
                 if isinstance(mode, GraphMode):
+                    before_n = len(mode.nodes)
                     mode.reset_or_wipe()
-                    _set_undo_toast("graph reset")
+                    if not mode.nodes and before_n:
+                        _set_undo_toast(f"graph wiped ({before_n} nodes)")
+                    else:
+                        _set_undo_toast("graph reset")
                 elif isinstance(mode, PaintMode):
                     n = len(mode.strokes)
                     mode.canvas[:] = 0; mode.strokes.clear()
                     _set_undo_toast(f"paint cleared ({n})")
+                    SFX.click()
                 elif isinstance(mode, OrbitMode):
                     mode.reset_view()
                     _set_undo_toast("orbit view reset")
+                    SFX.click()
                 else:
                     mode.refresh()
                     _set_undo_toast("source refreshed")
-                SFX.click()
+                    SFX.click()
             elif k in (ord('i'), ord('I')):
                 self.iron_man = not self.iron_man
                 if self.iron_man:
