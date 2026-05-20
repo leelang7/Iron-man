@@ -4176,7 +4176,15 @@ class App:
             GraphMode(self.particles),
             PaintMode(self.particles),
         ]
-        self.mode_i = 0
+        # Restore last active mode (Iter 94). Clamped against current mode
+        # list length so a stale index from an older build can never crash.
+        try:
+            saved_mode_i = int(_PREFS.get("mode_i", 0))
+        except (TypeError, ValueError):
+            saved_mode_i = 0
+        if not (0 <= saved_mode_i < len(self.modes)):
+            saved_mode_i = 0
+        self.mode_i = saved_mode_i
         self._prev_mode_i = -1
         self.tab_dwell = DwellClicker(dwell=0.6, radius=30)
         self.last_t = time.time()
@@ -4224,6 +4232,8 @@ class App:
             if self.mode_i != target[1]:
                 fire_mode_wipe()
                 SFX.mode_switch()
+                _PREFS["mode_i"] = target[1]
+                prefs_save(_PREFS)
             self.mode_i = target[1]
         if target and target[0] == "tab" and prog > 0:
             _, (x1, y1, x2, y2) = self._tab_rects()[target[1]]
@@ -4558,12 +4568,16 @@ class App:
                 self.mode_i = (self.mode_i + 1) % len(self.modes)
                 fire_mode_wipe()
                 SFX.mode_switch()
+                _PREFS["mode_i"] = self.mode_i
+                prefs_save(_PREFS)
             elif ord('1') <= k <= ord('9'):
                 idx = k - ord('1')
                 if idx < len(self.modes):
                     if self.mode_i != idx:
                         fire_mode_wipe()
                         SFX.mode_switch()
+                        _PREFS["mode_i"] = idx
+                        prefs_save(_PREFS)
                     self.mode_i = idx
             elif k in (ord('\\'), ord('|')):
                 # Mute toggle. '/' is already taken for help on cv2.
