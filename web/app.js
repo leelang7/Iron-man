@@ -4622,7 +4622,21 @@ addEventListener("keydown", async (e) => {
     if (Face.style) await ensureFaceLm();
   }
   else if (k === "r") {
+    // Always re-scatter the 3D layouts and clear paint strokes.
     Topo.layoutClusters(true); Orbit.layout(true); Paint.strokes = [[]];
+    // In pure demo mode (no FSA workspace open), R also restores the
+    // original demo file lists so the user isn't stuck after trashing
+    // everything. The _DEMO_FILES snapshot is the same one used by
+    // Shift+O eject in Iter 67.
+    if (!WS.handle) {
+      for (const c of CLUSTER_DEFS) {
+        c.files = (_DEMO_FILES[c.name] || []).slice();
+      }
+      Files.applySort();
+      if (Orbit.initialized) Orbit.rebuildNodes();
+      if (Topo.initialized)  Topo.rebuildNodes();
+      Toasts.push("demo files restored", "#ffd07c", 1200);
+    }
   }
   else if (k === "o") {
     // Open a real workspace folder (Chrome/Edge File System Access).
