@@ -2460,6 +2460,11 @@ class FilesMode:
         self.lasso_drawing = False
         self.lasso_points = []
         self.lasso_hand = None        # "Left" / "Right" — the hand writing
+        # Iter 199: TIMELINE SCRUBBER (parity w/ web Iter 198). 0.0 = off,
+        # all rows full brightness. >0 dims source rows older than the
+        # corresponding mtime threshold to 35% alpha. Nudge via ',' and
+        # '.' keys, reset via ';' or ESC. Session-local.
+        self.timeline_playhead = 0.0
 
     def visible_source_files(self):
         if not self.filter:
@@ -2595,6 +2600,29 @@ class FilesMode:
     def _safe_mtime(p):
         try: return p.stat().st_mtime
         except OSError: return 0.0
+
+    def _timeline_threshold(self):
+        """Iter 199: resolve the playhead (0..1) to an mtime cutoff in
+        epoch seconds. Returns None when scrubber is off or there aren't
+        enough files for a meaningful range. Same span the Timeline strip
+        renders (min..max source-file mtime)."""
+        if self.timeline_playhead <= 0.0:
+            return None
+        if not self.source_files or len(self.source_files) < 2:
+            return None
+        min_t, max_t = float("inf"), float("-inf")
+        for p in self.source_files:
+            try:
+                mt = p.stat().st_mtime
+            except OSError:
+                continue
+            if mt < min_t: min_t = mt
+            if mt > max_t: max_t = mt
+        if min_t == float("inf") or max_t == float("-inf"):
+            return None
+        if max_t <= min_t:
+            return None
+        return min_t + (max_t - min_t) * self.timeline_playhead
 
     @staticmethod
     def _age_brightness(p):
@@ -3128,6 +3156,9 @@ class FilesMode:
             text(img, ("<-- drop to return" if src_hover else "drop here to return"),
                  (32, self.SOURCE_RECT[3] - 14), 0.42,
                  C["accent"] if src_hover else C["muted"])
+        # Iter 199: resolve the timeline-scrubber threshold once per
+        # frame so each source row can dim itself if older than the cutoff.
+        scrub_threshold = self._timeline_threshold()
         for p, (x1, y1, x2, y2) in self._card_rects():
             is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
             is_tagged = p in self.tagged
@@ -3146,8 +3177,18 @@ class FilesMode:
             text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
             # Iter 195: dim the filename by age so the user can spot fresh
             # arrivals vs stale leftovers at a glance.
+            # Iter 199: also dim further when the Timeline scrubber's
+            # playhead is past this file's mtime — pairs with the strip
+            # band so 'older than playhead' is read in two places at once.
             ab = self._age_brightness(p)
-            name_col = tuple(int(c * ab) for c in C["fg"])
+            scrub_dim = 1.0
+            if scrub_threshold is not None:
+                try:
+                    if p.stat().st_mtime < scrub_threshold:
+                        scrub_dim = 0.35
+                except OSError:
+                    pass
+            name_col = tuple(int(c * ab * scrub_dim) for c in C["fg"])
             text(img, p.name, (x1 + 62, y1 + 26), 0.52, name_col)
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
         # Iter 185: tag-count badge in the source header (right side, beside
@@ -3480,8 +3521,19 @@ class FilesMode:
                      (90, 160, 200), 1, cv2.LINE_AA)
             cv2.line(img, (sx2, sy1), (sx2, sy2),
                      (90, 160, 200), 1, cv2.LINE_AA)
+            # Iter 199: shaded band for the "below threshold" region of
+            # the scrubber. Renders before dots so the dots still read
+            # over the band.
+            if self.timeline_playhead > 0:
+                px = int(sx1 + (sx2 - sx1) * self.timeline_playhead)
+                if px > sx1:
+                    band = img.copy()
+                    cv2.rectangle(band, (sx1, sy1), (px, sy2),
+                                  (0, 0, 0), -1)
+                    cv2.addWeighted(band, 0.35, img, 0.65, 0, img)
             cy = (sy1 + sy2) // 2
             now = time.time()
+            scrub_thr = self._timeline_threshold()
             for p, mt in pts:
                 tval = (mt - min_t) / (max_t - min_t)
                 x = int(sx1 + (sx2 - sx1) * tval)
@@ -3490,7 +3542,21 @@ class FilesMode:
                 else:
                     col = EXT_COLORS.get(p.suffix.lower(),
                                           (180, 180, 180))
+                # Iter 199: below-threshold dots dim like the rows they
+                # represent — blend toward black at 35% alpha.
+                if scrub_thr is not None and mt < scrub_thr:
+                    col = tuple(int(c * 0.35) for c in col)
                 cv2.circle(img, (x, cy), 3, col, -1, cv2.LINE_AA)
+            # Iter 199: playhead handle (small downward triangle) + a
+            # vertical guide line through the strip while engaged.
+            if self.timeline_playhead > 0:
+                px = int(sx1 + (sx2 - sx1) * self.timeline_playhead)
+                cv2.line(img, (px, sy1), (px, sy2),
+                         (160, 200, 255), 1, cv2.LINE_AA)
+                tri = np.array([[px - 5, sy2 + 2],
+                                [px + 5, sy2 + 2],
+                                [px,     sy2 + 10]], dtype=np.int32)
+                cv2.fillPoly(img, [tri], C["accent"])
             # Endpoint labels: oldest left, newest right, caption center.
             text(img, _format_age(min_t), (sx1, sy2 + 12),
                  0.36, (140, 140, 140), 1)
@@ -3499,7 +3565,17 @@ class FilesMode:
                                          cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
             text(img, right_label, (sx2 - rw, sy2 + 12),
                  0.36, (140, 140, 140), 1)
-            caption = f"TIMELINE  *  {len(pts)} files"
+            # Caption swaps to show split count when the scrubber is on.
+            dimmed_n = 0
+            if scrub_thr is not None:
+                for _p, mt in pts:
+                    if mt < scrub_thr:
+                        dimmed_n += 1
+            if dimmed_n:
+                caption = (f"TIMELINE  *  {len(pts) - dimmed_n} visible"
+                           f"  *  {dimmed_n} dimmed")
+            else:
+                caption = f"TIMELINE  *  {len(pts)} files"
             (cw_, _), _ = cv2.getTextSize(caption,
                                           cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
             text(img, caption, ((sx1 + sx2) // 2 - cw_ // 2, sy2 + 12),
@@ -5530,6 +5606,7 @@ class App:
             ("T", "tag source file under fingertip for batch dispatch"),
             ("Shift+T", "tag all currently visible source files"),
             ("Q", "lasso: pinch-draw a freeform polygon over source rows"),
+            (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -5864,6 +5941,14 @@ class App:
                 if isinstance(mode, FilesMode) and mode._cancel_lasso():
                     _set_undo_toast("lasso cancelled")
                     consumed = True
+                # Iter 199: reset the timeline scrubber if engaged. Sits
+                # between lasso and filter so a single Esc clears the
+                # scrub before falling through to text input state.
+                if (isinstance(mode, FilesMode)
+                        and mode.timeline_playhead > 0):
+                    mode.timeline_playhead = 0.0
+                    _set_undo_toast("timeline: off")
+                    consumed = True
                 # Iter 180: a committed-but-still-active F filter (the user
                 # pressed Enter to release the input but the buffer is still
                 # narrowing the list) is part of the layered ESC chain too.
@@ -6097,6 +6182,37 @@ class App:
                         SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
+            elif k in (ord(','), ord('<')):
+                # Iter 199: TIMELINE SCRUBBER nudge LEFT (older threshold,
+                # less dimming). Comma key feels naturally directional and
+                # is unused elsewhere. Shift+, = '<' on most layouts.
+                if isinstance(mode, FilesMode):
+                    mode.timeline_playhead = max(0.0,
+                        mode.timeline_playhead - 0.05)
+                    if mode.timeline_playhead < 0.04:
+                        mode.timeline_playhead = 0.0
+                        _set_undo_toast("timeline: off")
+                    else:
+                        _set_undo_toast(
+                            f"timeline: {int(mode.timeline_playhead * 100)}%")
+                    SFX.click()
+            elif k in (ord('.'), ord('>')):
+                # Iter 199: TIMELINE SCRUBBER nudge RIGHT (newer threshold,
+                # more dimming). Period key, paired with comma.
+                if isinstance(mode, FilesMode):
+                    mode.timeline_playhead = min(1.0,
+                        mode.timeline_playhead + 0.05)
+                    _set_undo_toast(
+                        f"timeline: {int(mode.timeline_playhead * 100)}%")
+                    SFX.click()
+            elif k == ord(';'):
+                # Iter 199: reset the scrubber to off without going via ESC
+                # (which would also clear filter/tags as part of the
+                # layered cancel chain).
+                if isinstance(mode, FilesMode) and mode.timeline_playhead > 0:
+                    mode.timeline_playhead = 0.0
+                    _set_undo_toast("timeline: off")
+                    SFX.click()
             elif k in (ord('q'), ord('Q')):
                 # Iter 188: arm LASSO multi-tag. Pinch-down starts the
                 # polygon, fingertip writes points, pinch-up commits.
