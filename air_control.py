@@ -2799,8 +2799,12 @@ class FilesMode:
         dst_dir = FILES_SOURCE if dst_name == "source" else (FILES_WORKSPACE / dst_name)
         # Iter 185: include any tagged bonus files in the same dispatch.
         # Single-file flow unchanged when grabbed_bonus is empty.
+        # Iter 202: defence-in-depth — even though grab-time bonus collection
+        # already filters out locked files, drop any that snuck in (e.g. a
+        # late-lock between grab and drop). Locked main src refuses earlier
+        # in the grab path so it shouldn't reach here.
         batch = [src] + [b for b in (self.grabbed_bonus or [])
-                         if b != src and b.exists()]
+                         if b != src and b.exists() and b not in self.locked]
         moved = []
         try:
             for s in batch:
@@ -2842,8 +2846,10 @@ class FilesMode:
     def _execute_trash(self, src, name, col, rect):
         x1, y1, x2, y2 = rect
         # Iter 185: bonus files trashed alongside the main one.
+        # Iter 202: same lock filter as _execute_move so a tag-batch trash
+        # never sneaks a locked file into the recycle bin.
         batch = [src] + [b for b in (self.grabbed_bonus or [])
-                         if b != src and b.exists()]
+                         if b != src and b.exists() and b not in self.locked]
         trashed = []
         try:
             for s in batch:
@@ -3040,8 +3046,15 @@ class FilesMode:
                         # convention — clicking outside the selection
                         # clears it).
                         if origin == "source" and p in self.tagged:
+                            # Iter 202: exclude locked tagged files from
+                            # the bonus batch so they don't ride along on
+                            # an unlocked grab. The lock layer protects
+                            # at grab time; this keeps it consistent for
+                            # multi-file dispatch too.
                             self.grabbed_bonus = [t for t in self.tagged
-                                                  if t != p and t.exists()]
+                                                  if t != p
+                                                  and t.exists()
+                                                  and t not in self.locked]
                         else:
                             self.tagged.clear()
                             self.grabbed_bonus = []
@@ -6393,8 +6406,15 @@ class App:
                                (src_rect[1] + src_rect[3]) // 2)
                     moved = []
                     skipped = 0
+                    locked_n = 0
                     # Snapshot so we can mutate source_files via shutil.move.
                     for src in list(mode.source_files):
+                        # Iter 202: AUTO-SORT respects FILE LOCKs. The lock
+                        # protection is grab-time on manual moves; without
+                        # this check the A key would bypass it entirely.
+                        if src in mode.locked:
+                            locked_n += 1
+                            continue
                         sug = mode.suggest_target(src, "source")
                         if sug is None:
                             skipped += 1
@@ -6431,13 +6451,21 @@ class App:
                                        for (_d, original_src, *_r) in moved],
                                       "move")
                         SFX.drop()
-                        tail = f", {skipped} kept" if skipped else ""
+                        # Iter 202: surface locked-skip count too so the
+                        # user knows nothing dangerous got flung.
+                        tail_bits = []
+                        if skipped: tail_bits.append(f"{skipped} kept")
+                        if locked_n: tail_bits.append(f"{locked_n} locked")
+                        tail = ", " + ", ".join(tail_bits) if tail_bits else ""
                         _set_undo_toast(f"auto-sort: {len(moved)} moved{tail}")
                         mode.refresh()
                     else:
-                        if skipped:
+                        if skipped or locked_n:
+                            parts = []
+                            if skipped: parts.append(f"{skipped} kept")
+                            if locked_n: parts.append(f"{locked_n} locked")
                             _set_undo_toast(
-                                f"auto-sort: no affinity match ({skipped} files kept)")
+                                f"auto-sort: no affinity match ({', '.join(parts)})")
                         else:
                             _set_undo_toast("auto-sort: source already empty")
                         SFX.click()

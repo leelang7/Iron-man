@@ -3288,7 +3288,17 @@ const Files = {
           // Iter 175: batch dispatch — include tagged bonus files alongside
           // the directly-grabbed one. Single-file flow unchanged when
           // bonusFiles is empty.
-          const batch = [this.grab.file, ...(this.grab.bonusFiles || [])];
+          // Iter 202: defence-in-depth — drop any late-locked files from
+          // the batch so a Y press between grab and release still
+          // protects the file. The main this.grab.file is gate-checked
+          // at grab time so it shouldn't be locked here.
+          const batch = [this.grab.file, ...(this.grab.bonusFiles || [])]
+            .filter(f => !(this.grab.from.name === "source" && this.locked.has(f)));
+          if (!batch.length) {
+            this.tagged.clear();
+            this.grab = null;
+            return;
+          }
           if (dst.kind === "trash") {
             armTrash(batch, { from: this.grab.from, to: dst },
                      best.lab === "L" ? "R" : "L");
@@ -3368,9 +3378,13 @@ const Files = {
           // Otherwise clear tags (single-grab outside the selection
           // dismisses the batch — same convention as desktop file
           // managers when you click outside a multi-selection).
+          // Iter 202: exclude locked tagged files from the bonus batch
+          // so they don't ride along on an unlocked grab.
           let bonus = [];
           if (this.tagged.has(hit.file) && hit.from.name === "source") {
-            for (const t of this.tagged) if (t !== hit.file) bonus.push(t);
+            for (const t of this.tagged) {
+              if (t !== hit.file && !this.locked.has(t)) bonus.push(t);
+            }
           } else {
             this.tagged.clear();
           }
@@ -6315,16 +6329,24 @@ addEventListener("keydown", async (e) => {
       SFX.click(); return;
     }
     // file -> destination cluster (or null = no affinity, leave in source)
+    // Iter 202: AUTO-SORT respects FILE LOCKs. Without this filter the A
+    // key would bypass the protection that Iter 200 wires into manual
+    // pinch grabs.
     const plan = new Map();
     let skipped = 0;
+    let lockedN = 0;
     for (const f of src.files) {
+      if (Files.locked.has(f)) { lockedN++; continue; }
       const sug = Files.suggestTarget(f, src);
       if (!sug) { skipped++; continue; }
       plan.set(f, sug);
     }
     if (!plan.size) {
-      Toasts.push("auto-sort: no affinity match (" + skipped + " files kept)",
-                  "#888", 1300);
+      const parts = [];
+      if (skipped) parts.push(skipped + " kept");
+      if (lockedN) parts.push(lockedN + " locked");
+      const detail = parts.length ? " (" + parts.join(", ") + ")" : "";
+      Toasts.push("auto-sort: no affinity match" + detail, "#888", 1300);
       SFX.click(); return;
     }
     // Group files by destination so each dst becomes one undo entry.
@@ -6380,9 +6402,12 @@ addEventListener("keydown", async (e) => {
       i++;
     }
     SFX.drop(totalMoved);
+    const tailParts = [];
+    if (skipped) tailParts.push(skipped + " kept");
+    if (lockedN) tailParts.push(lockedN + " locked");
     Toasts.push(
       "auto-sort: " + totalMoved + " moved" +
-      (skipped ? ", " + skipped + " kept" : "") +
+      (tailParts.length ? ", " + tailParts.join(", ") : "") +
       "  (Z = undo group, Shift+Z = undo all)",
       "#7cd6ff", 2000);
     if (Orbit.initialized) Orbit.rebuildNodes();
