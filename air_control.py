@@ -4162,10 +4162,20 @@ class OrbitMode:
             panel(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90), alpha=0.92)
             rounded_rect(img, (W // 2 - 320, cyc - 90), (W // 2 + 320, cyc + 90),
                          rim_col, radius=16, thickness=rim_thick)
-            text(img, f"TRASH {len(files)} FILES",
+            # Iter 145: surface the first few file names so the user can
+            # eyeball what's about to disappear before fist-confirming.
+            n = len(files)
+            if n == 1:
+                title = f"TRASH  {files[0].name}"
+            else:
+                title = f"TRASH  {n} FILES"
+            text(img, title,
                  (W // 2 - 300, cyc - 38), 0.8, (90, 90, 250), 2)
+            if 1 < n <= 3:
+                preview = "  ·  ".join(f.name for f in files)
+                text(img, preview, (W // 2 - 300, cyc - 12), 0.42, C["fg"])
             text(img, f"{confirm_hand.upper()} FIST = confirm   |   PALM/WAIT = cancel",
-                 (W // 2 - 300, cyc), 0.5, C["muted"])
+                 (W // 2 - 300, cyc + 16), 0.5, C["muted"])
             bx1, bx2 = W // 2 - 300, W // 2 + 300
             cv2.rectangle(img, (bx1, cyc + 40), (bx2, cyc + 50), (40, 40, 80), -1)
             cv2.rectangle(img, (bx1, cyc + 40), (bx1 + int((bx2 - bx1) * frac), cyc + 50),
