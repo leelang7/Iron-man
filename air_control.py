@@ -4869,7 +4869,9 @@ class App:
                 elif isinstance(mode, PaintMode):
                     n = len(mode.strokes)
                     mode.canvas[:] = 0; mode.strokes.clear()
-                    _set_undo_toast(f"paint cleared ({n})")
+                    # Iter 150: skip the misleading "paint cleared (0)" toast
+                    # when there was nothing on the canvas to begin with.
+                    _set_undo_toast(f"paint cleared ({n})" if n else "paint already empty")
                     SFX.click()
                 elif isinstance(mode, OrbitMode):
                     mode.reset_view()

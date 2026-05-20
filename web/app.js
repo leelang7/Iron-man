@@ -4864,7 +4864,10 @@ addEventListener("keydown", async (e) => {
       if (e.shiftKey) {
         // Shift+Z = clear all strokes.
         Paint.strokes = [[]];
-        Toasts.push("paint cleared (" + Math.max(0, before - 1) + ")",
+        // Iter 150: same fix as cv2 — drop the misleading "paint cleared
+        // (0)" toast when there was nothing on the canvas to begin with.
+        const n = Math.max(0, before - 1);
+        Toasts.push(n ? "paint cleared (" + n + ")" : "paint already empty",
                     "#ffd07c", 1300);
       } else if (Paint.strokes.length > 1) {
         Paint.strokes.pop();
