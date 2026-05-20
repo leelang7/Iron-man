@@ -1392,7 +1392,14 @@ def idle_hint_mark():
     _IDLE_HINT["last_hands_t"] = time.time()
 
 
-def render_idle_hint(img):
+_IDLE_MODE_CUE = {
+    "FILES":  "pinch a file -> drop on a target zone",
+    "ORBIT":  "palm to pan, both palms to zoom, point + dwell to drill in",
+    "GRAPH":  "point + dwell on an algorithm, pinch a node to move",
+    "PAINT":  "index to draw, fist to undo, palm to clear",
+}
+
+def render_idle_hint(img, mode_name=None):
     if not _IDLE_HINT["last_hands_t"]:
         # Never seen a hand yet; treat boot time as the reference so the
         # hint doesn't pop instantly on cold start.
@@ -1420,6 +1427,16 @@ def render_idle_hint(img):
     cv2.putText(img, sub,
                 (W // 2 - sz2[0] // 2, H // 2 + 22),
                 cv2.FONT_HERSHEY_DUPLEX, 0.42, sub_col, 1, cv2.LINE_AA)
+    # Mode-specific cue (Iter 104) so the user remembers what gestures
+    # the current mode listens for after standing idle.
+    cue = _IDLE_MODE_CUE.get(mode_name) if mode_name else None
+    if cue:
+        cue_text = f"[{mode_name}]  {cue}"
+        cue_col = tuple(int(c * a * 0.72) for c in (180, 220, 255))
+        sz3, _ = cv2.getTextSize(cue_text, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
+        cv2.putText(img, cue_text,
+                    (W // 2 - sz3[0] // 2, H // 2 + 52),
+                    cv2.FONT_HERSHEY_DUPLEX, 0.38, cue_col, 1, cv2.LINE_AA)
 
 
 # Boot sweep: ~1.1s one-shot intro overlay that plays at app launch.
@@ -4569,7 +4586,7 @@ class App:
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
-            render_idle_hint(img)
+            render_idle_hint(img, self.modes[self.mode_i].NAME)
             render_mode_wipe(img)
             self._draw_help(img)
             render_boot(img)
