@@ -115,10 +115,165 @@ TRASH_CONFIRM_SEC = 3.0  # window for left-hand fist after dropping on trash
 # Security: this binds 0.0.0.0 and exposes the workspace read-only to
 # anyone on the same network segment. Off by default; user must press
 # B to start. Toast surfaces the URL on toggle.
+# Iter 209: minimal multipart/form-data parser for the LAN upload endpoint.
+# Avoids the deprecated cgi.FieldStorage; just enough to pull a single file
+# part off a POST /upload request body.
+def _parse_multipart_upload(rfile, content_type, content_length):
+    import re
+    out = {}
+    m = re.search(r"boundary=([^;]+)", content_type or "", re.IGNORECASE)
+    if not m:
+        return out
+    boundary = m.group(1).strip().strip('"')
+    delim = b"--" + boundary.encode("ascii")
+    body = rfile.read(content_length)
+    if not body:
+        return out
+    for part in body.split(delim):
+        if not part or part in (b"\r\n", b"--\r\n", b"--", b"\r\n--\r\n"):
+            continue
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        hdr_end = part.find(b"\r\n\r\n")
+        if hdr_end < 0:
+            continue
+        headers = part[:hdr_end].decode("latin1", errors="replace")
+        data = part[hdr_end + 4:]
+        fn_m = re.search(r'filename="([^"]*)"', headers)
+        nm_m = re.search(r'name="([^"]*)"', headers)
+        if not nm_m or not fn_m:
+            continue
+        out[nm_m.group(1)] = (fn_m.group(1), data)
+    return out
+
+
+# Tiny landing page so the LAN URL doesn't dump a raw directory listing
+# at phone visitors. Has both a 'browse source/archive/keep' nav and an
+# upload form that posts back to /upload — the upload lands as a new
+# file in source/.
+_LAN_LANDING_HTML = b"""<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>air-control / LAN share</title>
+<style>
+  body{font-family:-apple-system,system-ui,'JetBrains Mono',monospace;
+       background:#000;color:#eee;margin:0;padding:24px;
+       letter-spacing:.04em}
+  h1{font-size:14px;color:#7cd6ff;text-transform:lowercase;letter-spacing:.18em;
+     margin:0 0 18px}
+  ul{list-style:none;padding:0;margin:0 0 28px}
+  li{margin:6px 0}
+  a{color:#a0ff7c;text-decoration:none;border-bottom:1px solid rgba(160,255,124,.3)}
+  a:hover{color:#fff}
+  form{padding:16px;border:1px solid rgba(124,214,255,.4);border-radius:6px;
+       background:rgba(124,214,255,.04)}
+  input[type=file]{color:#bbb}
+  button{background:#7cd6ff;color:#000;border:0;padding:8px 16px;
+         font:600 12px/1 'JetBrains Mono',monospace;cursor:pointer;
+         letter-spacing:.12em;text-transform:uppercase;border-radius:3px;
+         margin-top:10px}
+  .ok{color:#a0ff7c}
+  .err{color:#ff7c8a}
+  .muted{color:#666;font-size:11px}
+</style></head><body>
+<h1>air-control / LAN share</h1>
+<ul>
+  <li><a href="source/">source/</a></li>
+  <li><a href="archive/">archive/</a></li>
+  <li><a href="keep/">keep/</a></li>
+</ul>
+<form method="POST" action="/upload" enctype="multipart/form-data">
+  <div>upload a file (lands in source/)</div>
+  <p><input type="file" name="file" required></p>
+  <button type="submit">UPLOAD</button>
+</form>
+<p class="muted">read-only access to archive/keep. write access via /upload only.</p>
+</body></html>"""
+
+
 class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args, **kwargs):
         # Silence the per-request console spam from SimpleHTTPRequestHandler.
         pass
+
+    def do_GET(self):
+        # Iter 209: serve a small landing HTML at "/" instead of the raw
+        # directory listing. Browsing into source/ etc. still falls through
+        # to SimpleHTTPRequestHandler for real listings + downloads.
+        if self.path in ("/", "/index.html"):
+            body = _LAN_LANDING_HTML
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        return super().do_GET()
+
+    def do_POST(self):
+        # Iter 209: /upload accepts multipart form-data uploads. Writes
+        # the file into FILES_SOURCE under a unique name (foo.jpg ->
+        # foo (1).jpg if it exists). Refuses anything else. Real
+        # cross-device transfer in the *other* direction — phone pushes
+        # files into the workstation's source inbox.
+        if self.path != "/upload":
+            self.send_error(404, "not found")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_error(400, "bad content-length")
+            return
+        if length <= 0 or length > 64 * 1024 * 1024:
+            self.send_error(413, "payload too large (cap 64 MB)")
+            return
+        ct = self.headers.get("Content-Type", "")
+        parts = _parse_multipart_upload(self.rfile, ct, length)
+        f = parts.get("file")
+        if not f:
+            self.send_error(400, "missing 'file' field")
+            return
+        filename, data = f
+        # Sanitise filename to a basename + strip path separators.
+        safe = (filename or "upload.bin").replace("\\", "/").split("/")[-1]
+        if not safe or safe in (".", ".."):
+            safe = "upload.bin"
+        # Walk for a unique name in source.
+        FILES_SOURCE.mkdir(parents=True, exist_ok=True)
+        target = FILES_SOURCE / safe
+        if target.exists():
+            stem = target.stem
+            suf  = target.suffix
+            for i in range(1, 1000):
+                cand = FILES_SOURCE / f"{stem} ({i}){suf}"
+                if not cand.exists():
+                    target = cand
+                    break
+        try:
+            target.write_bytes(data)
+        except OSError as e:
+            self.send_error(500, f"write failed: {e}")
+            return
+        # Iter 209: bump upload counter so the main render loop knows
+        # to refresh the FilesMode source view.
+        try:
+            _LAN_SHARE.upload_seq += 1
+        except Exception:
+            pass
+        body = (
+            f"<!doctype html><html><body style='font-family:monospace;"
+            f"background:#000;color:#a0ff7c;padding:24px'>"
+            f"<p>uploaded: <b>{target.name}</b> ({len(data)} bytes)</p>"
+            f"<p><a style='color:#7cd6ff' href='/'>back</a></p>"
+            f"</body></html>"
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 class _LanShare:
@@ -128,6 +283,12 @@ class _LanShare:
         self.url = ""
         self.port = 0
         self._default_port = 8080
+        # Iter 209: upload counter — bumped by do_POST on a successful
+        # write into source. The main render loop watches it and pushes
+        # a FilesMode.refresh so phone-side uploads appear without
+        # needing an R press. GIL guarantees the int read/write is
+        # atomic across the server thread + main thread.
+        self.upload_seq = 0
 
     @staticmethod
     def _lan_ip():
@@ -6076,6 +6237,20 @@ class App:
                 if hasattr(entering, "refresh"):
                     entering.refresh()
                 self._prev_mode_i = self.mode_i
+            # Iter 209: pick up LAN-uploaded files without needing R. The
+            # server thread bumps _LAN_SHARE.upload_seq on each successful
+            # POST; here we compare to the last seen value and refresh
+            # the active mode (and ORBIT/GRAPH/etc. via their own refresh)
+            # so the new file pops into view in <1 frame.
+            seq = _LAN_SHARE.upload_seq
+            if seq != getattr(self, "_lan_upload_seq", 0):
+                self._lan_upload_seq = seq
+                for m in self.modes:
+                    if hasattr(m, "refresh"):
+                        try: m.refresh()
+                        except Exception: pass
+                _set_undo_toast("LAN upload received")
+                SFX.drop() if hasattr(SFX, "drop") else None
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
             mode.draw(img, hands, pinch_pos)
