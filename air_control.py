@@ -2014,6 +2014,15 @@ class FilesMode:
 
     def refresh(self):
         self.source_files = sorted([p for p in FILES_SOURCE.iterdir() if p.is_file()])
+        # Iter 121: cache the total source bytes here at refresh time. The
+        # header subtitle was summing st_size every frame — fine for small
+        # demos but linear-per-frame stat() calls for large workspaces.
+        self._source_total_bytes = 0
+        for p in self.source_files:
+            try:
+                self._source_total_bytes += p.stat().st_size
+            except OSError:
+                pass
         self.target_files = {}
         self.target_counts = {}
         for name, _, kind in FILES_TARGETS_DEF:
@@ -2367,10 +2376,10 @@ class FilesMode:
         text(img, "SOURCE", (32, 108), 0.6, C["fg"], 2)
         # Iter 120: file-count + total-size subtitle on the source header so
         # the user can spot at a glance whether they're staring at 6 files
-        # or 600. Total bytes summed only when we actually have any.
+        # or 600. Iter 121: total bytes is cached at refresh() time rather
+        # than restatted every frame — keeps cost O(1) per render.
         n = len(self.source_files)
-        total = sum((p.stat().st_size for p in self.source_files
-                     if p.exists()), 0)
+        total = getattr(self, "_source_total_bytes", 0)
         sub = (f"{n} file" + ("" if n == 1 else "s") +
                (" · " + _format_bytes(total) if total > 0 else ""))
         text(img, sub, (32, 128), 0.40, C["muted"], 1)
