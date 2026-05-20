@@ -2556,7 +2556,10 @@ class FilesMode:
                  (W // 2 - 270, cyc - 20), 0.75, (90, 90, 250), 2)
             text(img, f"{confirm_hand.upper()} PALM or WAIT = CANCEL",
                  (W // 2 - 270, cyc + 15), 0.55, C["muted"])
-            text(img, path.name, (W // 2 - 270, cyc + 50), 0.55, C["fg"])
+            # Iter 148: clamp the file-name line so a long path doesn't
+            # overflow the 580px modal panel.
+            fname = path.name if len(path.name) <= 38 else path.name[:37] + "…"
+            text(img, fname, (W // 2 - 270, cyc + 50), 0.55, C["fg"])
 
         # Error toast
         now = time.time()

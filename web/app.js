@@ -1988,7 +1988,16 @@ function drawTrashModal() {
   if (n > 1) {
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
-    ctx.fillText(pendingTrash.files.join("  ·  "), W / 2, my + 102);
+    // Iter 148: cap the joined preview at 3 names so a deep multi-trash
+    // doesn't blow past the modal width. Remaining count summarised.
+    let preview;
+    if (n <= 3) {
+      preview = pendingTrash.files.join("  ·  ");
+    } else {
+      preview = pendingTrash.files.slice(0, 3).join("  ·  ")
+              + "  ·  + " + (n - 3) + " more";
+    }
+    ctx.fillText(preview, W / 2, my + 102);
   }
   // Countdown bar
   ctx.fillStyle = "rgba(255,124,138,0.35)";
