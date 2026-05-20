@@ -3101,6 +3101,9 @@ class PaintMode:
                             # Iter 116: persist last-used palette index.
                             _PREFS["paint_color_idx"] = i
                             prefs_save(_PREFS)
+                            # Iter 125: audible click on actual palette swap
+                            # (web already does this; matches that behaviour).
+                            SFX.click()
                         self.current = None
                         return rh.tip
             p = rh.tip
