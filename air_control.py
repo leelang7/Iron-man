@@ -4546,12 +4546,12 @@ class App:
             ("P", "privacy mosaic"),
             ("S", "style overlay"),
             ("R", "reset current mode"),
-            ("X", "cycle Files sort: name -> size -> mtime"),
+            ("X", "Files sort: name -> size -> mtime"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
             ("?  H  /", "this overlay"),
-            ("ESC", "cancel modal / grab / stroke -> quit if nothing to cancel"),
+            ("ESC", "cancel modal / grab / stroke -> quit"),
         ]),
     ]
 
