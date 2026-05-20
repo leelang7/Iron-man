@@ -4428,8 +4428,8 @@ const Help = {
       items: [
         ["O", "open a real workspace folder (Chrome / Edge)"],
         ["Shift+O", "eject current workspace, back to demo mode"],
-        ["Z", "undo last move (also restores from trash)"],
-        ["Shift+Z", "undo every op on the stack"],
+        ["Z", "undo last move (paint: last stroke)"],
+        ["Shift+Z", "undo all (paint: clear all)"],
         ["I", "iron-man helmet overlay"],
         ["P", "privacy mosaic over your face"],
         ["S", "style overlay (scanlines + vignette)"],
@@ -4574,7 +4574,24 @@ addEventListener("keydown", async (e) => {
     else            await pickWorkspace();
   }
   else if (k === "z") {
-    if (e.shiftKey) {
+    // In Paint mode Z undoes the last stroke (matching the fist gesture);
+    // in every other mode it undoes the last file op via UndoStack.
+    if (MODES[modeIdx] === "PAINT") {
+      const before = Paint.strokes.length;
+      if (e.shiftKey) {
+        // Shift+Z = clear all strokes.
+        Paint.strokes = [[]];
+        Toasts.push("paint cleared (" + Math.max(0, before - 1) + ")",
+                    "#ffd07c", 1300);
+      } else if (Paint.strokes.length > 1) {
+        Paint.strokes.pop();
+        // Keep the trailing "current stroke" slot for incoming dots.
+        Paint.strokes.push([]);
+      } else {
+        Toasts.push("nothing to undo", "#888", 1200);
+      }
+      SFX.click();
+    } else if (e.shiftKey) {
       // Shift+Z = drain the whole undo stack in one pass.
       let n = UndoStack.size();
       if (n === 0) {
