@@ -2750,6 +2750,14 @@ const Files = {
     ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.textAlign = "right";
     ctx.fillText("sort " + this.sortMode, r.x2 - 14, r.y1 + 26);
+    // Iter 176: tag-count badge above the sort label, only when any
+    // source files are tagged. Lets the user see batch size without
+    // having to scan all rows for the cyan ring.
+    if (this.tagged.size > 0) {
+      ctx.fillStyle = "#7cd6ff";
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      ctx.fillText("◆ " + this.tagged.size + " tagged", r.x2 - 14, r.y1 + 42);
+    }
     ctx.textAlign = "left";
     ctx.fillStyle = "#888";
     ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);
@@ -5095,6 +5103,7 @@ const Help = {
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
+        ["Shift+T", "tag all currently visible source files (honors F filter)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -5323,9 +5332,28 @@ addEventListener("keydown", async (e) => {
     // Only source rows are tag-eligible (the dispatch logic assumes a
     // single source cluster, mirroring how desktop file managers handle
     // multi-select across folders).
+    // Iter 176: Shift+T = tag ALL currently visible source files (honors
+    // the F filter). Press again to clear them.
     if (modeIdx !== 0) {
       Toasts.push("tag: switch to FILES mode first", "#888", 1100);
       SFX.click(); return;
+    }
+    if (e.shiftKey) {
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      const visible = Files.visibleSourceFiles(src);
+      // If every visible file is already tagged, the second press clears.
+      const allTagged = visible.length && visible.every(f => Files.tagged.has(f));
+      if (allTagged) {
+        for (const f of visible) Files.tagged.delete(f);
+      } else {
+        for (const f of visible) Files.tagged.add(f);
+      }
+      const n = Files.tagged.size;
+      Toasts.push(allTagged ? "tags cleared from visible (" + visible.length + ")"
+                            : "tagged " + visible.length + " visible (total " + n + ")",
+                  "#7cd6ff", 1200);
+      SFX.click();
+      return;
     }
     const ptrs = [];
     for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
@@ -5333,7 +5361,8 @@ addEventListener("keydown", async (e) => {
     let hit = null;
     for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
     if (!hit) {
-      Toasts.push("tag: hover a file row first", "#888", 1100);
+      Toasts.push("tag: hover a file row first (Shift+T = all visible)",
+                  "#888", 1300);
       SFX.click(); return;
     }
     if (hit.from.name !== "source") {
@@ -5351,6 +5380,9 @@ addEventListener("keydown", async (e) => {
   else if (k === "n") {
     // Iter 174: download hovered file to OS Downloads. Pairs with the
     // pinch+flick-to-bottom-edge gesture for keyboard parity.
+    // Iter 176: honors the tag set — if the hovered file is tagged
+    // (or there are tags but we hit empty space and at least one tag is
+    // present), download the whole batch in turn.
     if (modeIdx !== 0) {
       Toasts.push("download: switch to FILES mode first", "#888", 1100);
       SFX.click();
@@ -5364,12 +5396,25 @@ addEventListener("keydown", async (e) => {
       hit = Files.hitTest(p);
       if (hit) break;
     }
-    if (!hit) {
-      Toasts.push("download: hover a file row first", "#888", 1100);
+    // Decide which files to send: hovered alone, OR the tag batch if
+    // hovered is tagged, OR fall back to the tag batch when there's no
+    // hover but tags exist.
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    let batch = [];
+    let fromCluster = null;
+    if (hit && hit.from.name === "source" && Files.tagged.has(hit.file)) {
+      batch = [...Files.tagged]; fromCluster = src;
+    } else if (hit) {
+      batch = [hit.file]; fromCluster = hit.from;
+    } else if (Files.tagged.size) {
+      batch = [...Files.tagged]; fromCluster = src;
+    }
+    if (!batch.length) {
+      Toasts.push("download: hover a file row first (or tag with T)", "#888", 1300);
       SFX.click();
       return;
     }
-    await downloadFile(hit.from, hit.file);
+    for (const f of batch) await downloadFile(fromCluster, f);
     SFX.click();
   }
   else if (k === "c") {
