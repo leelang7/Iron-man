@@ -4028,7 +4028,12 @@ class App:
         self.face_tracker = FaceTracker()
         self.pinch = PinchState()
         self.particles = Particles()
-        self.modes = [FilesMode(self.particles), OrbitMode(self.particles), PaintMode(self.particles)]
+        self.modes = [
+            FilesMode(self.particles),
+            OrbitMode(self.particles),
+            GraphMode(self.particles),
+            PaintMode(self.particles),
+        ]
         self.mode_i = 0
         self._prev_mode_i = -1
         self.tab_dwell = DwellClicker(dwell=0.6, radius=30)
@@ -4099,7 +4104,7 @@ class App:
 
     HELP_SECTIONS = [
         ("MODES", [
-            ("1 / 2 / 3", "Files / Orbit / Paint"),
+            ("1 / 2 / 3 / 4", "Files / Orbit / Graph / Paint"),
             ("M  or  TAB", "next mode"),
         ]),
         ("GESTURES - files / orbit", [
@@ -4118,6 +4123,12 @@ class App:
             ("fist", "undo last stroke"),
             ("palm", "clear all"),
             ("pinch tighter", "thinner brush"),
+        ]),
+        ("GESTURES - graph", [
+            ("point + dwell", "pick algorithm / RUN button"),
+            ("pinch + drag", "move a node"),
+            ("two fingers", "connect / disconnect node pairs"),
+            ("R", "reset / wipe the demo graph"),
         ]),
         ("KEYS", [
             ("Z", "undo last move"),
