@@ -2738,10 +2738,59 @@ const HoverTip = {
 const Timeline = {
   H: 30,
   PAD_TOP: 6,
+  // Iter 198: scrubber — playhead is 0..1 between min and max mtime.
+  // 0 = no filtering (everything bright); >0 dims any row older than the
+  // corresponding mtime to 35% alpha in the source-row render. Session-
+  // local (cleared on reload, same as filter/tag).
+  playhead: 0,
+  dragging: false,
+  // Last-rendered geometry cached so the mouse handler can hit-test the
+  // handle without recomputing the strip layout.
+  _geom: null,
+  _bounds() {
+    // Hit zone for the playhead handle — about 18px tall under the track.
+    // Returns null when there's no timeline visible.
+    return this._geom;
+  },
+  // Resolve current playhead to an mtime threshold. Below this -> dim.
+  threshold() {
+    const g = this._geom;
+    if (!g || this.playhead <= 0) return null;
+    return g.minT + (g.maxT - g.minT) * this.playhead;
+  },
+  // Mouse handlers — called from canvas listeners. Returns true if the
+  // event was consumed (so the listener can skip its default action).
+  onMouseDown(pos) {
+    const g = this._geom;
+    if (!g) return false;
+    if (pos.y < g.y1 - 4 || pos.y > g.y2 + 18) return false;
+    if (pos.x < g.x1 - 8 || pos.x > g.x2 + 8) return false;
+    this.dragging = true;
+    this.playhead = Math.max(0, Math.min(1,
+      (pos.x - g.x1) / Math.max(1, g.x2 - g.x1)));
+    return true;
+  },
+  onMouseMove(pos) {
+    if (!this.dragging) return false;
+    const g = this._geom;
+    if (!g) { this.dragging = false; return false; }
+    this.playhead = Math.max(0, Math.min(1,
+      (pos.x - g.x1) / Math.max(1, g.x2 - g.x1)));
+    return true;
+  },
+  onMouseUp() {
+    if (!this.dragging) return false;
+    this.dragging = false;
+    // Re-clamp: if user dropped near x1, treat as "off" so a tiny
+    // accidental drag doesn't leave the list partially dimmed.
+    if (this.playhead < 0.04) this.playhead = 0;
+    return true;
+  },
+  reset() { this.playhead = 0; this.dragging = false; },
   render() {
-    if (modeIdx !== 0) return;
+    if (modeIdx !== 0) { this._geom = null; return; }
     const src = CLUSTER_DEFS.find(c => c.name === "source");
-    if (!src || src.files.length < 2) return;
+    if (!src || src.files.length < 2) { this._geom = null; return; }
     const r = Files.sourceRect();
     const x1 = r.x1 + 14;
     const x2 = r.x2 - 14;
@@ -2765,6 +2814,8 @@ const Timeline = {
       // "the inbox is all one batch."
       maxT = minT + 1;
     }
+    // Cache geometry for mouse handlers and the dim-check.
+    this._geom = { x1, x2, y1, y2, minT, maxT };
     ctx.save();
     // Track line
     ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
@@ -2779,11 +2830,21 @@ const Timeline = {
     ctx.moveTo(x1, y1); ctx.lineTo(x1, y2);
     ctx.moveTo(x2, y1); ctx.lineTo(x2, y2);
     ctx.stroke();
+    // Iter 198: shaded "below threshold" band so the scrub effect is
+    // obvious even before the user notices the row dimming.
+    if (this.playhead > 0) {
+      const px = x1 + (x2 - x1) * this.playhead;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.fillRect(x1, y1, px - x1, y2 - y1);
+    }
     // Dots
     const cy = (y1 + y2) / 2;
+    const thr = this.threshold();
     for (const p of pts) {
       const t = (p.mtime - minT) / (maxT - minT);
       const x = x1 + (x2 - x1) * t;
+      const dimmed = thr != null && p.mtime < thr;
+      ctx.globalAlpha = dimmed ? 0.35 : 1.0;
       const dot = (p.mtime > maxT - 3600 * 1000) ? "#7cd6ff"  // <1h: accent
                   : EXT_COLOR((p.file.includes(".") ? p.file.split(".").pop()
                                : "").toUpperCase());
@@ -2792,6 +2853,25 @@ const Timeline = {
       ctx.arc(x, cy, 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1.0;
+    // Iter 198: playhead handle — small downward triangle on the
+    // baseline. Brightens while dragging.
+    if (this.playhead > 0 || this.dragging) {
+      const px = x1 + (x2 - x1) * this.playhead;
+      ctx.fillStyle = this.dragging ? "#7cd6ff" : "rgba(124, 214, 255, 0.85)";
+      ctx.beginPath();
+      ctx.moveTo(px - 5, y2 + 2);
+      ctx.lineTo(px + 5, y2 + 2);
+      ctx.lineTo(px,     y2 + 10);
+      ctx.closePath();
+      ctx.fill();
+      // Vertical guide line through the track
+      ctx.strokeStyle = "rgba(124, 214, 255, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, y1); ctx.lineTo(px, y2);
+      ctx.stroke();
+    }
     // Endpoint labels: oldest on the left, newest on the right.
     ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
     ctx.font = "9px 'JetBrains Mono', monospace";
@@ -2799,10 +2879,17 @@ const Timeline = {
     ctx.fillText(formatTimeAgo(minT), x1, y2 + 9);
     ctx.textAlign = "right";
     ctx.fillText(formatTimeAgo(maxT), x2, y2 + 9);
-    // Caption
+    // Caption — shows dimmed count when scrubber is engaged.
+    let dimmedN = 0;
+    if (thr != null) {
+      for (const p of pts) if (p.mtime < thr) dimmedN++;
+    }
     ctx.fillStyle = "rgba(255, 255, 255, 0.30)";
     ctx.textAlign = "center";
-    ctx.fillText("TIMELINE  ·  " + pts.length + " files", (x1 + x2) / 2, y2 + 9);
+    const cap = dimmedN
+      ? "TIMELINE  ·  " + (pts.length - dimmedN) + " visible  ·  " + dimmedN + " dimmed"
+      : "TIMELINE  ·  " + pts.length + " files";
+    ctx.fillText(cap, (x1 + x2) / 2, y2 + 9);
     ctx.textAlign = "left";
     ctx.restore();
   },
@@ -3277,20 +3364,29 @@ const Files = {
     ctx.fillText(ext || "·", bx + badgeW / 2, by + badgeH / 2 + 3);
     ctx.textAlign = "left";
     // Filename — Iter 195: dimmed by age (recent = bright, old = fade).
-    // While dragging we keep full white so the in-flight target reads
-    // clearly regardless of age.
+    // Iter 198: also dimmed when the Timeline scrubber's playhead is past
+    // this file's mtime. Source rows only — chips in target zones don't
+    // get the scrub dim (the scrubber is a source-inbox concern).
     const _meta = _META.get(c.name + "/" + file);
     const ab = _ageBrightness(_meta && _meta.mtime);
+    let scrubDim = 1.0;
+    if (c.name === "source" && _meta && _meta.mtime != null) {
+      const thr = Timeline.threshold();
+      if (thr != null && _meta.mtime < thr) scrubDim = 0.35;
+    }
     if (isDrag) {
       ctx.fillStyle = "#fff";
     } else {
-      // Lerp #dcdcdc (220,220,220) toward #6a6a6a (106,106,106) by (1-ab).
+      // Lerp #dcdcdc (220,220,220) toward #6a6a6a (106,106,106) by (1-ab),
+      // then apply the timeline-scrub alpha multiplier on top.
       const blend = (a, b) => Math.round(a * ab + b * (1 - ab));
       const v = blend(220, 106);
       ctx.fillStyle = "rgb(" + v + "," + v + "," + v + ")";
     }
+    ctx.globalAlpha = scrubDim;
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.fillText(file, bx + badgeW + 8, y + rowH / 2 + 4);
+    ctx.globalAlpha = 1.0;
     // Right-aligned metadata: "size · time-ago"
     const meta = _meta;
     if (meta) {
@@ -5608,6 +5704,13 @@ canvas.addEventListener("mousedown", (e) => {
     return;
   }
   if (e.button === 0) {
+    // Iter 198: TIMELINE scrubber — if the mousedown lands on or near the
+    // strip's handle/track, capture the drag here so it doesn't fall
+    // through to the pinch/lasso path. Wins over LASSO so a lasso-armed
+    // user can still scrub.
+    if (modeIdx === 0 && Timeline.onMouseDown(pos)) {
+      return;
+    }
     // Iter 187: when LASSO is armed, the LMB starts the freeform polygon
     // instead of feeding the syntheticHand pinch path. Tab strip still
     // wins so the user can switch out of FILES while armed.
@@ -5640,6 +5743,9 @@ canvas.addEventListener("mousedown", (e) => {
 addEventListener("mousemove", (e) => {
   Mouse.pos = { x: e.clientX, y: e.clientY };
   IdleHint.mark();
+  // Iter 198: scrubber drag updates the playhead without re-running
+  // any of the pointer/lasso paths.
+  if (Timeline.onMouseMove(Mouse.pos)) return;
   // Iter 187: feed the lasso polygon while drawing. Throttle by min
   // 3px distance from the last sample so we don't pile up redundant
   // points at sub-pixel mouse motion.
@@ -5661,6 +5767,9 @@ addEventListener("mousemove", (e) => {
 });
 addEventListener("mouseup", (e) => {
   if (e.button === 0) {
+    // Iter 198: end the scrubber drag first so a release-near-x1
+    // properly snaps the playhead back to off.
+    if (Timeline.onMouseUp()) return;
     // Iter 187: commit the lasso on release before the regular mouse
     // bookkeeping. Commit walks visible rows and tags any whose center
     // sits inside the polygon.
@@ -5975,6 +6084,10 @@ addEventListener("keydown", async (e) => {
     // so a mid-draw user pressing Esc abandons the polygon without
     // also wiping their pre-existing filter or tags.
     if (Lasso.cancel())  { consumed = true; }
+    // Iter 198: reset the Timeline scrubber to off when ESC fires and
+    // it's currently filtering. Sits between lasso and filter so a
+    // single ESC clears the scrub before falling through to text.
+    if (Timeline.playhead > 0) { Timeline.reset(); consumed = true; }
     if (Files.filter)    { Files.filter = ""; consumed = true; }
     if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
     if (pendingTrash.active) {
