@@ -2218,6 +2218,29 @@ const Files = {
     const q = this.filter;
     return src.files.filter(f => f.toLowerCase().includes(q));
   },
+  // Iter 172: TRIZ "cushion in advance" — guess which target cluster the
+  // user probably wants for the file being carried, based on which cluster
+  // already has the most files of the same extension. Excludes the source
+  // cluster and trash. Returns null if all candidates are tied at zero
+  // affinity (e.g. brand-new extension, nothing to learn from yet).
+  suggestTarget(file, srcCluster) {
+    if (!file) return null;
+    const dot = file.lastIndexOf(".");
+    if (dot <= 0) return null;
+    const ext = file.slice(dot).toLowerCase();
+    let best = null, bestN = 0;
+    for (const c of CLUSTER_DEFS) {
+      if (c === srcCluster) continue;
+      if (c.kind === "trash") continue;
+      let n = 0;
+      for (const f of c.files) {
+        const di = f.lastIndexOf(".");
+        if (di > 0 && f.slice(di).toLowerCase() === ext) n++;
+      }
+      if (n > bestN) { bestN = n; best = c; }
+    }
+    return bestN > 0 ? best : null;
+  },
   // Iter 170: unified source-panel layout so hitTest and render iterate
   // the same list with the same scroll window (filter forces top=0).
   _sourceLayout() {
@@ -2812,11 +2835,42 @@ const Files = {
           x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2, color: "#7cd6ff",
         });
       }
+      // Iter 172: tag the highest-affinity target so it can be rendered with
+      // an extra "magnet" pulse on top of the regular ping/halo. The flag
+      // is consumed by the inner loop just below.
+      const suggested = this.suggestTarget(this.grab.file, this.grab.from);
+      for (const t of candidates) {
+        const z = this.zoneRects().find(zr => zr.cluster.color === t.color
+                                              && (zr.x1 + zr.x2) / 2 === t.x);
+        t.suggested = !!(suggested && z && z.cluster === suggested);
+      }
       // Background pings on every target + proximity halo
       const cursor = { x: this.grab.x, y: this.grab.y };
       for (const t of candidates) {
         drawTargetPing(t.x, t.y, t.color);
         drawProximityHalo(t.x, t.y, cursor, t.color);
+        if (t.suggested) {
+          // Smart-suggest magnet halo: extra ring that breathes faster than
+          // the ambient ping, plus a soft outer glow so the eye locks on.
+          const breath = 0.5 + 0.5 * Math.sin(performance.now() / 240);
+          ctx.save();
+          ctx.shadowColor = t.color;
+          ctx.shadowBlur = 18 + 12 * breath;
+          ctx.strokeStyle = t.color;
+          ctx.globalAlpha = 0.5 + 0.35 * breath;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, 56 + 8 * breath, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+          // Tiny "→ suggested" label above the magnet so the user knows
+          // why this cluster is glowing brighter than the others.
+          ctx.fillStyle = t.color;
+          ctx.font = "600 9px 'JetBrains Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillText("SUGGESTED", t.x, t.y - 64);
+          ctx.textAlign = "left";
+        }
       }
       // Foreground beam to the nearest
       let best = null, bestD = Infinity;
