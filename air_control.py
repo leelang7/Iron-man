@@ -2391,8 +2391,13 @@ class FilesMode:
         text(img, sort_label,
              (self.SOURCE_RECT[2] - 14 - sw, 108),
              0.42, (124, 208, 255), 1)
-        text(img, ("<-- drop to return" if src_hover else "drop here to return"),
-             (32, self.SOURCE_RECT[3] - 14), 0.42, C["accent"] if src_hover else C["muted"])
+        # Iter 159: only show the "drop here to return" hint while a file is
+        # actually being carried — when idle it was reading like a permanent
+        # instruction even though there's nothing to drop.
+        if self.drag_pos is not None and self.grabbed_from not in (None, "source"):
+            text(img, ("<-- drop to return" if src_hover else "drop here to return"),
+                 (32, self.SOURCE_RECT[3] - 14), 0.42,
+                 C["accent"] if src_hover else C["muted"])
         for p, (x1, y1, x2, y2) in self._card_rects():
             is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
             col = C["panelHi"] if is_drag else (50, 46, 64)
