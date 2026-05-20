@@ -4432,6 +4432,7 @@ const Help = {
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
         ["Shift+L", "clear persisted history"],
+        ["ESC", "close help / history / trash modal"],
       ],
     },
     {
@@ -4505,6 +4506,20 @@ const Help = {
 // ============================================================ keys
 addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
+  // ESC: universal "close whatever modal is open". Falls through to no-op
+  // when nothing is open so the browser's default Esc behavior still works
+  // for the user (e.g. exiting fullscreen).
+  if (e.key === "Escape") {
+    let consumed = false;
+    if (Help.visible)    { Help.visible = false; consumed = true; }
+    if (History.visible) { History.visible = false; consumed = true; }
+    if (pendingTrash.active) {
+      pendingTrash.active = false;
+      Toasts.push("trash cancelled", "#888", 1100);
+      consumed = true;
+    }
+    if (consumed) { SFX.click(); return; }
+  }
   // '?' is Shift+/ -- match e.key directly for the shifted form.
   if (e.key === "?" || k === "h") {
     Help.visible = !Help.visible;
