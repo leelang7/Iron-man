@@ -1576,6 +1576,13 @@ def render_stats(img):
         ("UN", str(_STATS["undos"]),  (124, 208, 255)),
         ("UP", uptime,                (255, 214, 124)),
     ]
+    # Iter 124: surface the undo-stack depth so the user knows whether Z
+    # has anything to do. Only adds the cell when the stack is non-empty,
+    # so it doesn't take HUD real estate while idle. Mirrors web's
+    # bottom-HUD undo-count badge.
+    depth = len(_UNDO_STACK)
+    if depth > 0:
+        cells.append(("Z", str(depth), (160, 255, 124)))
     # Lay out left-to-right with a single rounded pill behind.
     x0, y0 = 32, 102
     pad_x, pad_y = 10, 4
