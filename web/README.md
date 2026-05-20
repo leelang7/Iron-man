@@ -75,6 +75,7 @@ so it's hard to miss.
 | `V`       | peek file under cursor (text head / image thumbnail)    |
 | `C`       | copy file content to clipboard (text body / image / name) |
 | `N`       | download hovered (or tagged batch) to OS Downloads      |
+| `Shift+S` | share hovered file via OS share sheet (Web Share API)   |
 | `T`       | tag / untag hovered source file for batch dispatch      |
 | `Shift+T` | tag every currently visible source file (honors `F` filter) |
 | drag-drop | drop OS files onto the page to import them into source  |

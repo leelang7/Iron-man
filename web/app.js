@@ -5216,6 +5216,7 @@ const Help = {
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
         ["Shift+T", "tag all currently visible source files (honors F filter)"],
         ["drag-drop", "drop OS files on the page to import them into source"],
+        ["Shift+S", "share hovered file via OS share sheet (Web Share API)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -5607,6 +5608,56 @@ addEventListener("keydown", async (e) => {
     Prefs.set("face_iron", Face.iron);
     Prefs.set("face_privacy", Face.privacy);
     Toasts.push("iron-man: " + (Face.iron ? "on" : "off"), "#7cd6ff", 900);
+    SFX.click();
+  }
+  else if (k === "s" && e.shiftKey) {
+    // Iter 179: Shift+S = share the hovered file via the OS share sheet
+    // (navigator.share). Falls back to download when the API isn't
+    // available — handy on desktop Firefox / older browsers.
+    if (modeIdx !== 0) {
+      Toasts.push("share: switch to FILES mode first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null;
+    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
+    if (!hit) {
+      Toasts.push("share: hover a file row first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    if (!WS.handle || !WS.subs[hit.from.name]) {
+      Toasts.push("share: open a workspace first (press O)", "#ffd07c", 1500);
+      SFX.click();
+      return;
+    }
+    try {
+      const fh = await WS.subs[hit.from.name].getFileHandle(hit.file);
+      const f = await fh.getFile();
+      const data = { files: [f], title: hit.file };
+      if (navigator.canShare && navigator.canShare(data)) {
+        try {
+          await navigator.share(data);
+          Toasts.push("shared: " + hit.file, "#a0ff7c", 1500);
+        } catch (err) {
+          // User cancelled the share sheet is also an AbortError; treat
+          // that quietly. Other errors get surfaced.
+          if (err && err.name !== "AbortError") {
+            Toasts.push("share failed: " + (err.message || err), "#ff7c8a", 2200);
+          }
+        }
+      } else {
+        // Fallback path: download. At least the user gets the file out.
+        Toasts.push("share API unavailable — falling back to download",
+                    "#ffd07c", 1800);
+        await downloadFile(hit.from, hit.file);
+      }
+    } catch (err) {
+      Toasts.push("share read failed: " + (err.message || err), "#ff7c8a", 2200);
+    }
     SFX.click();
   }
   else if (k === "s") {
