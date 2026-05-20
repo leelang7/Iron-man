@@ -4234,6 +4234,11 @@ class App:
             self.cam_brightness = float(_PREFS.get("cam_brightness", 0.38))
         except (TypeError, ValueError):
             self.cam_brightness = 0.38
+        # Hand-debug strip toggle (Iter 107). Default ON because the
+        # ratio/conf/state numbers are essential when first learning the
+        # gesture vocabulary; advanced users can toggle off with 'D' for
+        # a cleaner screenshot-ready frame.
+        self.show_hand_debug = bool(_PREFS.get("show_hand_debug", True))
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -4372,6 +4377,7 @@ class App:
             ("X", "cycle Files sort (name/size/mtime)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
+            ("D", "toggle hand-debug strip"),
             ("?  H  /", "this overlay"),
             ("ESC", "cancel modal / close help / quit"),
         ]),
@@ -4580,7 +4586,8 @@ class App:
             render_fps_chart(img)
             render_activity(img)
             render_undo_toast(img)
-            self._draw_hand_debug(img, hands)
+            if self.show_hand_debug:
+                self._draw_hand_debug(img, hands)
             if tab_bar is not None:
                 x1, y1, x2, y2, prog = tab_bar
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
@@ -4731,6 +4738,15 @@ class App:
                 _PREFS["cam_brightness"] = self.cam_brightness
                 prefs_save(_PREFS)
                 _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
+                SFX.click()
+            elif k in (ord('d'), ord('D')):
+                # Iter 107: toggle the bottom hand-debug strip. ON for new
+                # users (gesture learning), OFF for clean screenshots.
+                self.show_hand_debug = not self.show_hand_debug
+                _PREFS["show_hand_debug"] = self.show_hand_debug
+                prefs_save(_PREFS)
+                _set_undo_toast(
+                    "hand debug: on" if self.show_hand_debug else "hand debug: off")
                 SFX.click()
         self.cap.release()
         cv2.destroyAllWindows()
