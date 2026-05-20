@@ -2150,6 +2150,13 @@ class FilesMode:
         # of bubbling up to other key shortcuts.
         self.filter = ""
         self.filter_active = False
+        # Iter 185: tag-batch (parity w/ web Iter 175/176). T toggles the
+        # file under the fingertip into self.tagged; Shift+T tags every
+        # currently visible source row. Pinching any tagged source file
+        # carries the whole batch on the same dispatch — grabbed_bonus
+        # holds the extra paths consumed by _execute_move on drop.
+        self.tagged = set()
+        self.grabbed_bonus = []
 
     def visible_source_files(self):
         if not self.filter:
@@ -2317,45 +2324,82 @@ class FilesMode:
     def _execute_move(self, src, dst_name, col, rect):
         x1, y1, x2, y2 = rect
         dst_dir = FILES_SOURCE if dst_name == "source" else (FILES_WORKSPACE / dst_name)
+        # Iter 185: include any tagged bonus files in the same dispatch.
+        # Single-file flow unchanged when grabbed_bonus is empty.
+        batch = [src] + [b for b in (self.grabbed_bonus or [])
+                         if b != src and b.exists()]
+        moved = []
         try:
-            if src.parent.resolve() == dst_dir.resolve():
+            for s in batch:
+                try:
+                    if s.parent.resolve() == dst_dir.resolve():
+                        continue
+                    dst = self._unique_dest(s, dst_dir)
+                    shutil.move(str(s), str(dst))
+                    moved.append((dst, s))
+                except OSError as e:
+                    self.error_flash.append((f"move failed: {e}", time.time()))
+            if not moved:
                 return
-            dst = self._unique_dest(src, dst_dir)
-            original_src = src
-            shutil.move(str(src), str(dst))
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            self.parts.burst((cx, cy), col, n=40, speed=7, direction=self.drag_vel)
-            push_flight(self.drag_pos, (cx, cy), col, src.name)
+            self.parts.burst((cx, cy), col, n=40 + 6 * (len(moved) - 1),
+                             speed=7, direction=self.drag_vel)
+            push_flight(self.drag_pos, (cx, cy), col,
+                        (src.name if len(moved) == 1
+                         else f"{len(moved)} files"))
             push_shockwave(self.drag_pos, col, r1=110)
             push_shockwave((cx, cy), col, r1=70, life=0.46, width=2)
             self.success_flash.append((dst_name, time.time()))
-            push_activity(src.parent.name, dst_name, [src.name], "move")
-            push_undo([(dst, original_src)])
-            stats_bump("move")
+            push_activity(src.parent.name, dst_name,
+                          [original_src.name for (_d, original_src) in moved],
+                          "move")
+            push_undo(moved)
+            stats_bump("move", len(moved))
             SFX.drop()
-            push_delta_badge(src.parent.name, -1)
-            push_delta_badge(dst_name, +1)
+            push_delta_badge(src.parent.name, -len(moved))
+            push_delta_badge(dst_name, +len(moved))
             self.refresh()
-        except OSError as e:
-            self.error_flash.append((f"move failed: {e}", time.time()))
+            # Clear tagged set after a successful batch dispatch — the
+            # selection is consumed (mirrors web Iter 175 tagged.clear()).
+            if len(moved) > 1:
+                self.tagged.clear()
+        finally:
+            self.grabbed_bonus = []
 
     def _execute_trash(self, src, name, col, rect):
         x1, y1, x2, y2 = rect
+        # Iter 185: bonus files trashed alongside the main one.
+        batch = [src] + [b for b in (self.grabbed_bonus or [])
+                         if b != src and b.exists()]
+        trashed = []
         try:
-            send2trash.send2trash(str(src))
+            for s in batch:
+                try:
+                    send2trash.send2trash(str(s))
+                    trashed.append(s)
+                except Exception as e:
+                    self.error_flash.append((f"trash failed: {e}", time.time()))
+            if not trashed:
+                return
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            self.parts.burst((cx, cy), col, n=60, speed=9, direction=self.drag_vel)
-            push_flight(self.drag_pos, (cx, cy), col, src.name)
+            self.parts.burst((cx, cy), col, n=60 + 6 * (len(trashed) - 1),
+                             speed=9, direction=self.drag_vel)
+            push_flight(self.drag_pos, (cx, cy), col,
+                        (src.name if len(trashed) == 1
+                         else f"{len(trashed)} files"))
             push_shockwave(self.drag_pos, col, r1=130, width=4)
             push_shockwave((cx, cy), col, r1=80, life=0.48, width=2)
             self.success_flash.append((name, time.time()))
-            push_activity(src.parent.name, "trash", [src.name], "trash")
-            stats_bump("trash")
+            push_activity(src.parent.name, "trash",
+                          [t.name for t in trashed], "trash")
+            stats_bump("trash", len(trashed))
             SFX.trash()
-            push_delta_badge(src.parent.name, -1)
+            push_delta_badge(src.parent.name, -len(trashed))
             self.refresh()
-        except Exception as e:
-            self.error_flash.append((f"trash failed: {e}", time.time()))
+            if len(trashed) > 1:
+                self.tagged.clear()
+        finally:
+            self.grabbed_bonus = []
 
     @staticmethod
     def _pinch_pos(hand):
@@ -2471,6 +2515,19 @@ class FilesMode:
                         self.grabbed_by = h
                         self.drag_pos = pos[h]
                         self.drag_vel = None
+                        # Iter 185: tag-batch resolution at grab time.
+                        # If the grabbed file is part of the tagged set AND
+                        # we're grabbing from source, carry every other
+                        # tagged file along for the ride. Otherwise the
+                        # grab dismisses the selection (desktop-file-manager
+                        # convention — clicking outside the selection
+                        # clears it).
+                        if origin == "source" and p in self.tagged:
+                            self.grabbed_bonus = [t for t in self.tagged
+                                                  if t != p and t.exists()]
+                        else:
+                            self.tagged.clear()
+                            self.grabbed_bonus = []
                         break
 
         # --- still grabbing: identity-track the grab hand by proximity ---
@@ -2628,13 +2685,39 @@ class FilesMode:
                  C["accent"] if src_hover else C["muted"])
         for p, (x1, y1, x2, y2) in self._card_rects():
             is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
+            is_tagged = p in self.tagged
             col = C["panelHi"] if is_drag else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=10, thickness=-1)
+            # Iter 185: tagged-row outer ring + tag dot in the top-right
+            # so multi-selection reads at a glance. Mirrors the web
+            # Iter 175 strokeRound + tag badge.
+            if is_tagged:
+                rounded_rect(img, (x1 + 1, y1 + 1), (x2 - 1, y2 - 1),
+                             C["accent"], radius=10, thickness=2)
+                cv2.circle(img, (x2 - 14, y1 + 14), 5, C["accent"], -1,
+                           cv2.LINE_AA)
             ec = EXT_COLORS.get(p.suffix.lower(), (180, 180, 180))
             rounded_rect(img, (x1 + 10, y1 + 10), (x1 + 50, y2 - 10), ec, radius=6, thickness=-1)
             text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
             text(img, p.name, (x1 + 62, y1 + 26), 0.52, C["fg"])
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
+        # Iter 185: tag-count badge in the source header (right side, beside
+        # the sort/filter chips) so the active tagged-batch size is always
+        # visible even when the user has scrolled past the tagged rows.
+        if self.tagged:
+            tag_label = f"+{len(self.tagged)} tagged"
+            (tw, _), _ = cv2.getTextSize(tag_label, cv2.FONT_HERSHEY_DUPLEX,
+                                         0.40, 1)
+            tag_x1 = self.SOURCE_RECT[0] + 24
+            tag_y1 = 132
+            tag_x2 = tag_x1 + tw + 18
+            tag_y2 = tag_y1 + 22
+            rounded_rect(img, (tag_x1, tag_y1), (tag_x2, tag_y2),
+                         (28, 40, 50), radius=6, thickness=-1)
+            rounded_rect(img, (tag_x1, tag_y1), (tag_x2, tag_y2),
+                         C["accent"], radius=6, thickness=1)
+            text(img, tag_label, (tag_x1 + 9, tag_y1 + 16),
+                 0.40, C["accent"], 1)
         # Iter 119: empty-state placeholder so an emptied source doesn't
         # look broken. Z restores any trashed files; R refreshes from disk.
         if not self.source_files:
@@ -4808,6 +4891,8 @@ class App:
             ("F", "Files filter (type to narrow, Esc clears)"),
             ("V", "peek file under fingertip (text / image)"),
             ("A", "auto-sort source by extension affinity"),
+            ("T", "tag source file under fingertip for batch dispatch"),
+            ("Shift+T", "tag all currently visible source files"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -5139,6 +5224,16 @@ class App:
                     mode.filter_active = False
                     _set_undo_toast("filter cleared")
                     consumed = True
+                # Iter 185: ESC also drops any tagged batch. Sits between
+                # filter and grab in the layered cancel — a user with both
+                # a filter and a tag set needs two ESCs (filter first, then
+                # tags), which matches the visual prominence (filter chip
+                # is bigger than tag count).
+                if isinstance(mode, FilesMode) and mode.tagged:
+                    n = len(mode.tagged)
+                    mode.tagged.clear()
+                    _set_undo_toast(f"tags cleared ({n})")
+                    consumed = True
                 # Each mode tracks its own pending_trash; cancel whichever
                 # is active. Both FilesMode and OrbitMode use the same name.
                 # Iter 160: tag the ESC cancel just like the palm/timeout
@@ -5352,6 +5447,62 @@ class App:
                         SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
+            elif k == ord('t'):
+                # Iter 185: tag/untag the source file under any fingertip.
+                # Only source rows are tag-eligible (the dispatch batch
+                # assumes a single source cluster).
+                if isinstance(mode, FilesMode):
+                    cand_ptrs = []
+                    for h_label in ("Left", "Right"):
+                        h = hands.get(h_label)
+                        if h is None:
+                            continue
+                        cand_ptrs.append(FilesMode._pinch_pos(h))
+                        cand_ptrs.append(h.tip)
+                    hit_path, hit_origin = None, None
+                    for p in cand_ptrs:
+                        if p is None:
+                            continue
+                        path, origin = mode._hit_test_grab(p)
+                        if path is not None:
+                            hit_path, hit_origin = path, origin
+                            break
+                    if hit_path is None or hit_origin != "source":
+                        _set_undo_toast("tag: hover a source row first (Shift+T = all)")
+                        SFX.click()
+                    else:
+                        if hit_path in mode.tagged:
+                            mode.tagged.discard(hit_path)
+                            verb = "untagged"
+                        else:
+                            mode.tagged.add(hit_path)
+                            verb = "tagged"
+                        _set_undo_toast(
+                            f"{verb} '{hit_path.name}' (total {len(mode.tagged)})")
+                        SFX.click()
+            elif k == ord('T'):
+                # Iter 185: Shift+T tags every currently visible source file
+                # (honors the F filter). If they're all already tagged, the
+                # press clears the visible tags instead — toggles in bulk.
+                if isinstance(mode, FilesMode):
+                    visible = mode.visible_source_files()
+                    if not visible:
+                        _set_undo_toast("tag-all: source is empty")
+                        SFX.click()
+                    else:
+                        all_tagged = all(p in mode.tagged for p in visible)
+                        if all_tagged:
+                            for p in visible:
+                                mode.tagged.discard(p)
+                            _set_undo_toast(
+                                f"tags cleared from visible ({len(visible)})")
+                        else:
+                            for p in visible:
+                                mode.tagged.add(p)
+                            _set_undo_toast(
+                                f"tagged {len(visible)} visible "
+                                f"(total {len(mode.tagged)})")
+                        SFX.click()
             elif k in (ord('a'), ord('A')):
                 # Iter 183: AUTO-SORT. One keystroke flows every source file
                 # to its highest-affinity target (suggest_target) in a
