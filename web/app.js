@@ -3736,6 +3736,49 @@ const Files = {
           ctx.font = "11px 'JetBrains Mono', monospace";
           ctx.fillText("(drop files here)", z.x1 + 18, z.y1 + 92);
         }
+        // Iter 204: CARRY GHOST PREVIEW — when carrying a file whose
+        // suggestTarget points at THIS cluster, render a low-alpha ghost
+        // chip in the next empty slot showing where the file will land.
+        // Pure preview of the after-state; drop logic unchanged.
+        if (this.grab && this.grab.from !== c
+            && c.files.length < zw_.top + zw_.maxRows) {
+          const sug = this.suggestTarget(this.grab.file, this.grab.from);
+          if (sug === c) {
+            const visibleN = Math.min(c.files.length - zw_.top, zw_.maxRows);
+            if (visibleN < zw_.maxRows) {
+              const y1g = z.y1 + padTop2 + visibleN * (zw_.rowH + zw_.gap);
+              const x1g = z.x1 + 10, x2g = z.x2 - 10;
+              ctx.save();
+              ctx.globalAlpha = 0.55;
+              // Faint backdrop chip
+              ctx.fillStyle = "rgba(124, 214, 255, 0.06)";
+              fillRound(x1g, y1g, x2g - x1g, zw_.rowH, 6);
+              // Dashed outline so it reads as "ghost / preview"
+              ctx.strokeStyle = c.color;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([3, 4]);
+              strokeRound(x1g + 0.5, y1g + 0.5, x2g - x1g - 1, zw_.rowH - 1, 6);
+              ctx.setLineDash([]);
+              // Ext color badge
+              const dot = this.grab.file.lastIndexOf(".");
+              const ext = (dot > 0 ? this.grab.file.slice(dot + 1) : "")
+                          .toUpperCase().slice(0, 4);
+              ctx.fillStyle = EXT_COLOR(ext);
+              fillRound(x1g + 6, y1g + 4, 36, zw_.rowH - 8, 4);
+              ctx.fillStyle = "rgba(20, 20, 20, 0.8)";
+              ctx.font = "600 9px 'JetBrains Mono', monospace";
+              ctx.textAlign = "center";
+              ctx.fillText(ext || "·", x1g + 24, y1g + zw_.rowH / 2 + 3);
+              ctx.textAlign = "left";
+              // Arrow + filename
+              ctx.fillStyle = c.color;
+              ctx.font = "11px 'JetBrains Mono', monospace";
+              ctx.fillText("-> " + this.grab.file.slice(0, 26),
+                           x1g + 50, y1g + zw_.rowH / 2 + 4);
+              ctx.restore();
+            }
+          }
+        }
       }
     }
 

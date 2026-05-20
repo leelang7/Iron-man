@@ -3361,6 +3361,48 @@ class FilesMode:
                     chip_ab = self._age_brightness(p)
                     chip_col = tuple(int(c * chip_ab) for c in C["fg"])
                     text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, chip_col)
+                # Iter 204: CARRY GHOST PREVIEW — when carrying a file whose
+                # suggest_target points at THIS zone, render a low-alpha
+                # ghost chip showing where the file will land. Pure visual
+                # preview of the after-state. Suppressed if the target
+                # already has 3 chips (the '+N more' caption handles the
+                # overflow message). Suppressed for trash (kind branch
+                # above) and source-of-grab (no self-drop).
+                if (self.grabbed_path is not None
+                        and self.grabbed_from != name
+                        and len(self.target_files.get(name, [])) < 3):
+                    sug = self.suggest_target(
+                        self.grabbed_path, self.grabbed_from)
+                    if sug is not None and sug[0] == name:
+                        # Find the next empty chip slot.
+                        existing = len(shown)
+                        zx1, zy1, zx2, zy2 = x1, y1, x2, y2
+                        cx1g = zx1 + 14
+                        cx2g = zx2 - 14
+                        cy0g = zy1 + 78
+                        chg, gapg = 26, 4
+                        gy1 = cy0g + existing * (chg + gapg)
+                        gy2 = gy1 + chg
+                        carry = self.grabbed_path
+                        ge_col = EXT_COLORS.get(
+                            carry.suffix.lower(), (180, 180, 180))
+                        # Dashed outer outline for ghostliness.
+                        overlay = img.copy()
+                        rounded_rect(overlay, (cx1g, gy1), (cx2g, gy2),
+                                     (62, 58, 80), radius=8, thickness=-1)
+                        cv2.addWeighted(overlay, 0.45, img, 0.55, 0, img)
+                        rounded_rect(img, (cx1g, gy1), (cx2g, gy2),
+                                     col, radius=8, thickness=1)
+                        # Faint ext color stripe + filename.
+                        stripe = img.copy()
+                        rounded_rect(stripe, (cx1g + 6, gy1 + 4),
+                                     (cx1g + 30, gy2 - 4),
+                                     ge_col, radius=4, thickness=-1)
+                        cv2.addWeighted(stripe, 0.55, img, 0.45, 0, img)
+                        ghost_col = tuple(int(c * 0.7) for c in col)
+                        label = "-> " + carry.name[:20]
+                        text(img, label, (cx1g + 38, gy1 + 18),
+                             0.42, ghost_col, 1)
                 if len(self.target_files.get(name, [])) > 3:
                     extra = len(self.target_files[name]) - 3
                     text(img, f"+ {extra} more", (x1 + 18, y2 - 16), 0.42, C["muted"])
