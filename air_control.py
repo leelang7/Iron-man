@@ -4527,6 +4527,12 @@ class App:
                     mode.pending_trash = None
                     _set_undo_toast("trash cancelled")
                     consumed = True
+                # GraphMode: stop a running algorithm trace.
+                if isinstance(mode, GraphMode) and mode.animation is not None:
+                    mode.animation = None
+                    mode._render_state = None
+                    _set_undo_toast("graph animation cancelled")
+                    consumed = True
                 if not consumed:
                     break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
