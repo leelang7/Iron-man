@@ -1696,14 +1696,22 @@ async function listDir(dir, clusterName = null) {
 
 async function refreshClustersFromDisk() {
   if (!WS.handle) return;
-  for (const c of CLUSTER_DEFS) {
-    const h = WS.subs[c.name];
-    if (h) c.files = await listDir(h, c.name);
+  // Mark in-flight so the workspace banner can show the pip during the
+  // poll AND during explicit pickWorkspace / tryRestoreWorkspace refreshes.
+  const wasBusy = _autoRefreshBusy;
+  _autoRefreshBusy = true;
+  try {
+    for (const c of CLUSTER_DEFS) {
+      const h = WS.subs[c.name];
+      if (h) c.files = await listDir(h, c.name);
+    }
+    // Re-apply the current sort mode now that metadata for size/mtime exists.
+    Files.applySort();
+    if (Orbit.initialized) Orbit.rebuildNodes();
+    if (Topo.initialized)  Topo.rebuildNodes();
+  } finally {
+    _autoRefreshBusy = wasBusy;
   }
-  // Re-apply the current sort mode now that metadata for size/mtime exists.
-  Files.applySort();
-  if (Orbit.initialized) Orbit.rebuildNodes();
-  if (Topo.initialized)  Topo.rebuildNodes();
 }
 
 // Poll the workspace for external changes (e.g. user dropped a file into the
@@ -4870,6 +4878,15 @@ function drawWorkspaceBanner() {
     ctx.fillStyle = "#a0ff7c";
     ctx.fillText(`workspace: ${WS.handle.name} · ${total} files · moves hit disk`,
                  W / 2, py + 16);
+    // Refresh-in-flight pip on the right edge. A small breathing dot during
+    // the (cheap) auto-poll, brighter cyan during an explicit refresh.
+    if (_autoRefreshBusy) {
+      const breath = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+      ctx.fillStyle = "rgba(124, 214, 255, " + (0.4 + 0.6 * breath).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(px + pw - 14, py + ph / 2, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     ctx.fillStyle = "rgba(255, 200, 80, 0.10)";
     fillRound(px, py, pw, ph, 6);
