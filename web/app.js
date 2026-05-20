@@ -528,6 +528,12 @@ const Boot = {
           ctx.fillText("starting  ·  " + mn, 0, 54);
         }
       }
+      // Iter 117: small "?" hint reminding returning users about the
+      // help overlay. First-time users see the overlay auto-opened (Iter
+      // 115); this is the gentle reminder for subsequent launches.
+      ctx.fillStyle = `rgba(180, 180, 180, ${(a * 0.5).toFixed(3)})`;
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.fillText("?  for help", 0, 74);
       ctx.textAlign = "left";
       ctx.restore();
     }

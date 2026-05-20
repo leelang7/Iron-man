@@ -1501,6 +1501,14 @@ def render_boot(img):
                         cv2.FONT_HERSHEY_DUPLEX, 0.42,
                         tuple(int(c * a * 0.65) for c in (124, 214, 255)),
                         1, cv2.LINE_AA)
+        # Iter 117: gentle "? for help" reminder for returning users.
+        hint = "?  for help"
+        sz4, _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
+        cv2.putText(img, hint,
+                    (W // 2 - sz4[0] // 2, y + 82),
+                    cv2.FONT_HERSHEY_DUPLEX, 0.36,
+                    tuple(int(c * a * 0.55) for c in (200, 200, 200)),
+                    1, cv2.LINE_AA)
 
 
 # Mode-transition wipe: a brief diagonal sweep across the canvas whenever
