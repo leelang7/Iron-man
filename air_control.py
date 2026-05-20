@@ -2249,9 +2249,14 @@ class FilesMode:
                 self._execute_trash(path, name, col, rect)
                 self.pending_trash = None
             elif ch is not None and ch.is_palm:
+                # Iter 131: surface cancel/timeout reasons so the
+                # confirmation modal doesn't just vanish silently.
                 self.pending_trash = None
+                _set_undo_toast("trash cancelled (palm)")
+                SFX.click()
             elif elapsed > TRASH_CONFIRM_SEC:
                 self.pending_trash = None
+                _set_undo_toast("trash cancelled (timeout)")
             for h in ("Left", "Right"):
                 self.last_pinch[h] = pinch[h]
             return pos["Right"] or pos["Left"]
@@ -3807,9 +3812,13 @@ class OrbitMode:
                 self.drill_selected.clear()
                 self.pending_trash = None
             elif ch is not None and ch.is_palm:
+                # Iter 131: see FilesMode — surface why the modal vanished.
                 self.pending_trash = None
+                _set_undo_toast("trash cancelled (palm)")
+                SFX.click()
             elif elapsed > TRASH_CONFIRM_SEC:
                 self.pending_trash = None
+                _set_undo_toast("trash cancelled (timeout)")
             for h in ("Left", "Right"):
                 self.last_pinch[h] = pinch[h]
                 self.last_palm[h] = hands[h] is not None and hands[h].is_palm
