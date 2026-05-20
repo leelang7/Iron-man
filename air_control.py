@@ -4942,9 +4942,12 @@ class App:
                     if mode.strokes:
                         mode.strokes.pop()
                         mode._rebuild()
-                        SFX.click()
                     else:
                         _set_undo_toast("nothing to undo")
+                    # Iter 162: fire SFX.click in both branches so the
+                    # keystroke is audibly acknowledged even when there
+                    # was nothing to pop (parity with web Z in PAINT).
+                    SFX.click()
                 else:
                     status = undo_last_move()
                     _set_undo_toast(status)
