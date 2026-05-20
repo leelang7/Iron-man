@@ -1947,6 +1947,9 @@ async function pickWorkspace() {
   }
   await refreshClustersFromDisk();
   statusEl.textContent = "ws: " + (WS.handle.name || "/");
+  // Iter 206: HUD breadcrumb chip — always visible, switches to the
+  // active folder name on attach, reverts to "(demo)" on eject.
+  setWorkspaceBadge(WS.handle.name || "/");
   SFX.armed();
   Toasts.push("workspace armed: " + (WS.handle.name || "/"), "#a0ff7c", 1800);
   // Persist for auto-restore on next page load. Best effort; fail-soft.
@@ -1989,8 +1992,25 @@ async function ejectWorkspace() {
   // Forget the persisted handle so a reload starts in demo too.
   await IDB.set("ws_handle", null);
   statusEl.textContent = "ws: (demo)";
+  setWorkspaceBadge(null);
   Toasts.push("ejected: " + name, "#ffd07c", 1500);
   SFX.click();
+}
+
+// Iter 206: HUD breadcrumb chip helper. null = demo mode.
+function setWorkspaceBadge(name) {
+  const el = document.getElementById("workspace-badge");
+  if (!el) return;
+  if (name && name !== "/") {
+    el.textContent = "ws: " + name;
+    el.title = "active workspace: " + name;
+  } else if (name === "/") {
+    el.textContent = "ws: /";
+    el.title = "active workspace: root";
+  } else {
+    el.textContent = "ws: (demo)";
+    el.title = "demo mode - no real workspace attached, press O to pick";
+  }
 }
 
 async function tryRestoreWorkspace() {
@@ -2008,6 +2028,7 @@ async function tryRestoreWorkspace() {
     }
     await refreshClustersFromDisk();
     statusEl.textContent = "ws: " + (WS.handle.name || "/");
+    setWorkspaceBadge(WS.handle.name || "/");
     Toasts.push("restored: " + (WS.handle.name || "/"), "#a0ff7c", 1500);
     return true;
   } catch { return false; }

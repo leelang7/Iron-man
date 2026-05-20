@@ -5653,11 +5653,32 @@ class App:
         # Iter 123: also require the tracker to have been running for at
         # least 0.6s so the badge doesn't flash at cold boot while
         # MediaPipe is still spinning up its first detect.
+        # Iter 206: rx initializes the right-edge cursor that the badge
+        # chain decrements. Was implicit/latent before; now explicit so
+        # the chain is robust to any one badge being skipped.
+        rx = W - 30
         now_ts = time.time()
         detector_running = (self._first_face_attempt_t > 0.0
                             and now_ts - self._first_face_attempt_t > 0.6)
         face_stale = (self.iron_man or self.privacy or self.style) and (
             detector_running and now_ts - self._last_face_t > 0.6)
+        # Iter 206: WORKSPACE BREADCRUMB chip. Always visible, in the
+        # rightmost slot. Shows the FILES_WORKSPACE folder name so the
+        # user knows which folder real file ops will land on.
+        try:
+            ws_label = "ws: " + FILES_WORKSPACE.name
+        except Exception:
+            ws_label = "ws: ?"
+        (ww, _), _ = cv2.getTextSize(ws_label, cv2.FONT_HERSHEY_DUPLEX,
+                                     0.42, 1)
+        ws_bw = ww + 20
+        rounded_rect(img, (rx - ws_bw, 24), (rx, 60),
+                     (28, 40, 50), radius=10, thickness=-1)
+        rounded_rect(img, (rx - ws_bw, 24), (rx, 60),
+                     C["accent"], radius=10, thickness=1)
+        text_center(img, ws_label, (rx - ws_bw // 2, 46),
+                    0.42, C["accent"], 1)
+        rx -= ws_bw + 10
         if self.style:
             bw = 110
             rounded_rect(img, (rx - bw, 24), (rx, 60), (180, 80, 220), radius=10, thickness=-1)

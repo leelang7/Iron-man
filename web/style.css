@@ -78,6 +78,25 @@ html, body {
 }
 .muted-badge[hidden] { display: none; }
 
+/* Iter 206: WORKSPACE BREADCRUMB chip in HUD top-right. Always visible —
+   defaults to "ws: (demo)", switches to the active FSA folder name on O,
+   reverts on Shift+O. Pure info chip, no interaction. */
+.ws-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid rgba(124, 214, 255, 0.45);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.10em;
+  text-transform: lowercase;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .kbd {
   display: inline-block;
   min-width: 18px;
