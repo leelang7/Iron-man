@@ -1989,7 +1989,18 @@ class FilesMode:
         # sub-row edge-point scrolling; integer top index drives the slice.
         self.source_scroll = 0
         self.source_scroll_f = 0.0
-        self.refresh()
+        # Iter 180: live name filter (parity w/ web Iter 170). F opens the
+        # input, typing narrows the visible list, Backspace deletes,
+        # Esc clears. While active, alphanumerics feed the buffer instead
+        # of bubbling up to other key shortcuts.
+        self.filter = ""
+        self.filter_active = False
+
+    def visible_source_files(self):
+        if not self.filter:
+            return self.source_files
+        q = self.filter
+        return [p for p in self.source_files if q in p.name.lower()]
 
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
 
@@ -2047,7 +2058,10 @@ class FilesMode:
 
     def _source_visible_window(self):
         """Returns (visible_files, max_rows, top_index) for the source panel.
-        Clamps source_scroll if files were removed since last frame."""
+        Clamps source_scroll if files were removed since last frame.
+        Iter 180: respects the live filter — narrowed list is what the
+        renderer + hit-tests see, and scroll is forced to 0 while
+        filtered so the matched files always start at the top."""
         x1, x2 = 30, 320
         y1 = 130
         gap, row = 8, 60
@@ -2055,13 +2069,19 @@ class FilesMode:
         # bottom return hint.
         usable = (self.SOURCE_RECT[3] - 22) - y1
         max_rows = max(1, (usable + gap) // (row + gap))
-        total = len(self.source_files)
-        max_top = max(0, total - max_rows)
-        if self.source_scroll > max_top:
-            self.source_scroll = max_top
-            self.source_scroll_f = float(max_top)
+        pool = self.visible_source_files()
+        total = len(pool)
+        if self.filter:
+            # Filtered view always starts at top — narrowed list typically fits.
+            self.source_scroll = 0
+            self.source_scroll_f = 0.0
+        else:
+            max_top = max(0, total - max_rows)
+            if self.source_scroll > max_top:
+                self.source_scroll = max_top
+                self.source_scroll_f = float(max_top)
         top = self.source_scroll
-        return self.source_files[top:top + max_rows], max_rows, top
+        return pool[top:top + max_rows], max_rows, top
 
     def _card_rects(self):
         x1, x2 = 30, 320
@@ -2386,14 +2406,42 @@ class FilesMode:
         # ("12.3 MB · 8 files · 3m") and inherits the existing
         # _CLUSTER_BYTES_CACHE / _CLUSTER_MTIME_CACHE invalidation logic
         # instead of carrying its own one-off cache.
-        text(img, cluster_count_subtitle(self.source_files),
-             (32, 128), 0.40, C["muted"], 1)
+        # Iter 180: when a filter is active the subtitle also shows the
+        # match count so the user knows how aggressively the buffer narrowed
+        # the list ("3 / 28 match 'rep'").
+        if self.filter:
+            n_match = len(self.visible_source_files())
+            n_total = len(self.source_files)
+            sub = f"{n_match} / {n_total} match '{self.filter}'"
+        else:
+            sub = cluster_count_subtitle(self.source_files)
+        text(img, sub, (32, 128), 0.40, C["muted"], 1)
         # Sort mode badge on the right of the source header.
         sort_label = f"sort {self.sort_mode}"
         (sw, _), _ = cv2.getTextSize(sort_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
         text(img, sort_label,
              (self.SOURCE_RECT[2] - 14 - sw, 108),
              0.42, (124, 208, 255), 1)
+        # Iter 180: filter chip — appears as a thin accent pill below the
+        # SOURCE header. Caret blinks while filter_active so it reads as
+        # a live text input. Always visible while a buffer exists so the
+        # user can see they're in a narrowed view even after Enter-commit.
+        if self.filter or self.filter_active:
+            caret = "_" if (self.filter_active and (int(time.time() * 2) % 2 == 0)) else ""
+            chip_text = f"filter: {self.filter}{caret}"
+            (cw_t, _), _ = cv2.getTextSize(chip_text, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+            chip_pad = 10
+            chip_x1 = self.SOURCE_RECT[2] - 14 - cw_t - chip_pad * 2
+            chip_y1 = 132
+            chip_x2 = self.SOURCE_RECT[2] - 14
+            chip_y2 = chip_y1 + 22
+            rounded_rect(img, (chip_x1, chip_y1), (chip_x2, chip_y2),
+                         (30, 28, 44), radius=6, thickness=-1)
+            chip_col = C["accent"] if self.filter_active else (124, 208, 255)
+            rounded_rect(img, (chip_x1, chip_y1), (chip_x2, chip_y2),
+                         chip_col, radius=6, thickness=1)
+            text(img, chip_text, (chip_x1 + chip_pad, chip_y1 + 16),
+                 0.42, chip_col, 1)
         # Iter 159: only show the "drop here to return" hint while a file is
         # actually being carried — when idle it was reading like a permanent
         # instruction even though there's nothing to drop.
@@ -4553,6 +4601,7 @@ class App:
             ("S", "style overlay"),
             ("R", "reset current mode"),
             ("X", "Files sort: name -> size -> mtime"),
+            ("F", "Files filter (type to narrow, Esc clears)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -4825,6 +4874,37 @@ class App:
                 # Any real keypress also counts as "user is here", so the
                 # idle hint hides while the user is configuring overlays.
                 idle_hint_mark()
+            # Iter 180: F-filter intercept (parity w/ web Iter 170). While
+            # the filter input is open on FilesMode, swallow alphanumerics +
+            # editing keys here so they don't bubble up to mode shortcuts
+            # like 1/2/3/4, R, X, etc. Esc closes & clears, Enter commits
+            # (keeps the filter but releases the live capture), Backspace
+            # pops the last char.
+            if (k != 0xFF
+                    and isinstance(mode, FilesMode)
+                    and mode.filter_active):
+                if k == 27:                       # Esc: clear + close
+                    mode.filter = ""
+                    mode.filter_active = False
+                    SFX.click()
+                    continue
+                if k in (13, 10):                 # Enter: keep filter, exit input
+                    mode.filter_active = False
+                    SFX.click()
+                    continue
+                if k == 8:                        # Backspace
+                    if mode.filter:
+                        mode.filter = mode.filter[:-1]
+                        SFX.click()
+                    continue
+                if 32 <= k <= 126:                # printable ASCII
+                    if len(mode.filter) < 32:
+                        mode.filter += chr(k).lower()
+                        SFX.click()
+                    continue
+                # Any other key while filter is active — swallow it so it
+                # doesn't trip mode shortcuts mid-type.
+                continue
             if k == 27:  # ESC
                 # If a destructive modal is open, treat ESC as "cancel it"
                 # first. Only quit when there's nothing modal to dismiss.
@@ -4832,6 +4912,16 @@ class App:
                 consumed = False
                 if self.help_visible:
                     self.help_visible = False
+                    consumed = True
+                # Iter 180: a committed-but-still-active F filter (the user
+                # pressed Enter to release the input but the buffer is still
+                # narrowing the list) is part of the layered ESC chain too.
+                # Drop it BEFORE the grab-cancel branch so a stray ESC clears
+                # the filter first instead of jumping straight to grab.
+                if isinstance(mode, FilesMode) and mode.filter:
+                    mode.filter = ""
+                    mode.filter_active = False
+                    _set_undo_toast("filter cleared")
                     consumed = True
                 # Each mode tracks its own pending_trash; cancel whichever
                 # is active. Both FilesMode and OrbitMode use the same name.
@@ -5006,6 +5096,15 @@ class App:
                 if isinstance(mode, FilesMode):
                     new_mode = mode.cycle_sort()
                     _set_undo_toast("sort: " + new_mode)
+                    SFX.click()
+            elif k in (ord('f'), ord('F')):
+                # Iter 180: open the live filter input on FILES. While
+                # filter_active, the intercept block above captures every
+                # key (Esc clears, Enter commits, Backspace pops). The
+                # filtered list drives both render + hit-tests via
+                # FilesMode.visible_source_files / _source_visible_window.
+                if isinstance(mode, FilesMode):
+                    mode.filter_active = True
                     SFX.click()
             elif k == ord('['):
                 # Iter 156: tag the toast with '(min)' when the clamp held so
