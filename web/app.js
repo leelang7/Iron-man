@@ -519,6 +519,15 @@ const Boot = {
       ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.fillStyle = `rgba(220, 220, 220, ${(a * 0.85).toFixed(3)})`;
       ctx.fillText("vision: mediapipe   gpu", 0, 32);
+      // Iter 114: third line confirms the restored mode so the user can
+      // see at a glance which mode they'll land in (parity w/ cv2 Iter 113).
+      if (typeof MODES !== "undefined") {
+        const mn = MODES[modeIdx];
+        if (mn) {
+          ctx.fillStyle = `rgba(124, 214, 255, ${(a * 0.65).toFixed(3)})`;
+          ctx.fillText("starting  ·  " + mn, 0, 54);
+        }
+      }
       ctx.textAlign = "left";
       ctx.restore();
     }
