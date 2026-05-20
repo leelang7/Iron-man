@@ -2052,7 +2052,10 @@ const Files = {
     this.applySort();
     Prefs.set("sortMode", this.sortMode);
   },
-  sourceRect: () => ({ x1: 30, y1: 90, x2: 300, y2: H - 40 }),
+  // Iter 169: y1 pushed from 90 to 130 so the source-panel header
+  // ('source' label + 'N files · size' subtitle) clears the Stats pill
+  // at (32, 102, ~150, 22) on the left edge. Stats overlaid the header.
+  sourceRect: () => ({ x1: 30, y1: 130, x2: 300, y2: H - 40 }),
   zoneRects() {
     const x1 = W - 320, x2 = W - 30;
     const y0 = 100, row = 160, gap = 20;
