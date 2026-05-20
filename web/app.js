@@ -4739,8 +4739,11 @@ addEventListener("keydown", async (e) => {
     if (Help.visible)    { Help.visible = false; consumed = true; }
     if (History.visible) { History.visible = false; consumed = true; }
     if (pendingTrash.active) {
+      // Iter 160: tag the ESC cancel like the palm/timeout paths do,
+      // so the three trash-cancel reasons (palm / timeout / esc) all
+      // read uniformly in the toast.
       pendingTrash.active = false;
-      Toasts.push("trash cancelled", "#888", 1100);
+      Toasts.push("trash cancelled (esc)", "#888", 1100);
       consumed = true;
     }
     // Iter 112: panic-cancel any in-flight pinch grab (Files / Orbit / Topo).

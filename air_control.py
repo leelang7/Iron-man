@@ -4824,9 +4824,11 @@ class App:
                     consumed = True
                 # Each mode tracks its own pending_trash; cancel whichever
                 # is active. Both FilesMode and OrbitMode use the same name.
+                # Iter 160: tag the ESC cancel just like the palm/timeout
+                # paths from Iter 131 do, so all three reasons read uniformly.
                 if hasattr(mode, "pending_trash") and mode.pending_trash is not None:
                     mode.pending_trash = None
-                    _set_undo_toast("trash cancelled")
+                    _set_undo_toast("trash cancelled (esc)")
                     consumed = True
                 # GraphMode: stop a running algorithm trace.
                 if isinstance(mode, GraphMode) and mode.animation is not None:
