@@ -4510,6 +4510,16 @@ class App:
             self._draw_help(img)
             render_boot(img)
             flush_text(img)
+            # Dynamic window title: "<MODE>  ·  Air Control".
+            # Only push to cv2.setWindowTitle when the wanted string changes;
+            # repeated SetWindowTextW calls on Windows have non-zero cost.
+            wanted_title = self.modes[self.mode_i].NAME + "  ·  Air Control"
+            if getattr(self, "_last_title", None) != wanted_title:
+                self._last_title = wanted_title
+                try:
+                    cv2.setWindowTitle("Air Control", wanted_title)
+                except Exception:
+                    pass
             cv2.imshow("Air Control", img)
             k = cv2.waitKey(1) & 0xFF
             if k != 0xFF:
