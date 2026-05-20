@@ -2739,7 +2739,7 @@ const Orbit = {
   // Hologram-style grid floor: 8x8 cells centered on origin at y=+groundY.
   // Pure visual; sits underneath the folders so they read as floating.
   _drawHoloFloor() {
-    drawHoloFloor((p) => this.project(p));
+    if (showFloor) drawHoloFloor((p) => this.project(p));
   },
 
   _folderRadius(s) { return Math.max(40, Math.floor(90 * s)); },
@@ -3280,20 +3280,23 @@ const Orbit = {
       W / 2 - 140, H - 60);
 
     // Legend (left)
+    // Iter 168: shifted down from y=100 to y=132 so it no longer overlaps
+    // the Stats pill at (32, 102, ~150, 22) — first row 'palm (any) pan'
+    // was rendering under the pill background.
     ctx.fillStyle = "rgba(0,0,0,0.5)";
-    ctx.fillRect(20, 100, 260, 130);
+    ctx.fillRect(20, 132, 260, 130);
     ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.strokeRect(20, 100, 260, 130);
+    ctx.strokeRect(20, 132, 260, 130);
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
     const lines = [
       "palm (any)       pan",
       "both palms       zoom",
-      "fist 0.7s        reset",
+      "fist 0.7s / R    reset",
       "point + dwell    drill",
       "pinch folder     drag 3D",
     ];
-    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 124 + i * 18);
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 32, 156 + i * 18);
 
     // Pulses travelling along cluster connection lines.
     Pulses.renderPulses((p) => this.project(p), (c) => c.pos3);
@@ -3907,7 +3910,7 @@ const Topo = {
   render() {
     this._tickResetAnim();
     // Holographic grid floor first so nodes / clusters sit on top of it.
-    drawHoloFloor((p) => this.project(p), { color: "rgba(160, 220, 255," });
+    if (showFloor) drawHoloFloor((p) => this.project(p), { color: "rgba(160, 220, 255," });
     // Faint cluster-to-cluster connection lines (mid-layer).
     Pulses.renderConnections((p) => this.project(p), (c) => c._topo3);
     // Cluster spokes
@@ -4360,6 +4363,10 @@ let showMesh = Prefs.get("show_mesh", "false") === "true", showMask = false;
 // Hand-debug strip toggle (Iter 108) — parity with cv2 Iter 107. Default
 // ON so newcomers can see ratio/state/conf; D-key flips and persists.
 let showHandDebug = Prefs.get("showHandDebug", "true") === "true";
+// Iter 168: holographic floor grid toggle. Default ON because it's the
+// signature Minority-Report visual, but G flips and persists for users
+// who want a cleaner 3D scene.
+let showFloor = Prefs.get("showFloor", "true") === "true";
 
 async function initVision() {
   statusEl.textContent = "loading mediapipe…";
@@ -4653,6 +4660,7 @@ const Help = {
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
+        ["G", "toggle holographic floor grid (Orbit / Topo)"],
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
         ["Shift+L", "clear persisted history"],
@@ -4940,6 +4948,14 @@ addEventListener("keydown", async (e) => {
     showHandDebug = !showHandDebug;
     Prefs.set("showHandDebug", showHandDebug);
     Toasts.push("hand debug: " + (showHandDebug ? "on" : "off"), "#7cd6ff", 1100);
+    SFX.click();
+  }
+  else if (k === "g") {
+    // Iter 168: toggle holographic floor grid (Orbit + Topo). On by default
+    // since it's the signature look; off for users who want a cleaner scene.
+    showFloor = !showFloor;
+    Prefs.set("showFloor", showFloor);
+    Toasts.push("grid floor: " + (showFloor ? "on" : "off"), "#7cd6ff", 1100);
     SFX.click();
   }
   else if (k === "[" || k === "]") {

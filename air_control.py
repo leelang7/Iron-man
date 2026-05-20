@@ -67,6 +67,9 @@ def prefs_save(prefs):
 
 
 _PREFS = prefs_load()
+# Iter 168: holographic floor grid toggle (G key). Module-level so the
+# OrbitMode renderer can read it without holding an App back-reference.
+_SHOW_FLOOR = bool(_PREFS.get("show_floor", True))
 
 # winsound is Windows-only and stdlib. Import is best-effort so non-Windows
 # environments still run; on those platforms SFX silently no-ops.
@@ -4048,7 +4051,10 @@ class OrbitMode:
             return
 
         # Holographic grid floor first so folders sit on top.
-        self._draw_holo_floor(img)
+        # Iter 168: gated by the module-level _SHOW_FLOOR flag so users
+        # can clean up the 3D scene via the G key.
+        if _SHOW_FLOOR:
+            self._draw_holo_floor(img)
         # Faint cluster-to-cluster connection lines (mid-layer).
         prune_pulses()
         self._draw_cluster_connections(img)
@@ -4550,6 +4556,7 @@ class App:
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
+            ("G", "toggle holographic floor (Orbit)"),
             ("?  H  /", "this overlay"),
             ("ESC", "cancel modal / grab / stroke -> quit"),
         ]),
@@ -5028,6 +5035,16 @@ class App:
                 prefs_save(_PREFS)
                 _set_undo_toast(
                     "hand debug: on" if self.show_hand_debug else "hand debug: off")
+                SFX.click()
+            elif k in (ord('g'), ord('G')):
+                # Iter 168: toggle holographic floor grid (Orbit). Signature
+                # visual but some users want a cleaner scene. Parity w/ web.
+                global _SHOW_FLOOR
+                _SHOW_FLOOR = not _SHOW_FLOOR
+                _PREFS["show_floor"] = _SHOW_FLOOR
+                prefs_save(_PREFS)
+                _set_undo_toast(
+                    "grid floor: on" if _SHOW_FLOOR else "grid floor: off")
                 SFX.click()
         self.cap.release()
         cv2.destroyAllWindows()
