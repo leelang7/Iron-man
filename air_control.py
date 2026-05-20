@@ -4589,7 +4589,11 @@ class App:
                 cy += 26
                 for (key, desc) in items:
                     text(img, key, (cx, cy), 0.45, (124, 208, 255), 1)
-                    text(img, desc, (cx + 200, cy), 0.45, C["fg"])
+                    # Iter 167: desc column starts 70px earlier (130 vs 200)
+                    # so longer descriptions like 'undo last move (paint:
+                    # last stroke)' or the new Iter 166 X/ESC entries fit
+                    # the available column width instead of bleeding past.
+                    text(img, desc, (cx + 130, cy), 0.45, C["fg"])
                     cy += 22
                 cy += 14
 
