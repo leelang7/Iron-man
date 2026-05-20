@@ -82,6 +82,7 @@ so it's hard to miss.
 | `Q`       | lasso: drag a freeform polygon over source rows to tag them |
 | `Y`       | lock / unlock hovered source file (blocks accidental grab) |
 | `K`       | screenshot the canvas into source as a PNG              |
+| `B`       | beam hovered source file to all other air-control tabs (same browser, BroadcastChannel) |
 | drag-drop | drop OS files onto the page to import them into source  |
 
 ### Workspace + history

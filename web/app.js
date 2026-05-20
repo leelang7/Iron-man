@@ -2281,6 +2281,134 @@ async function _writeBlob(dir, name, blob) {
   return name;
 }
 
+// Iter 207: BROADCAST BEAM — send a source file across same-origin tabs
+// of air-control via BroadcastChannel. No backend, no server, no LAN
+// configuration. Open two tabs of the page, press B over a source file
+// in one tab and the other tab(s) receive it into their source cluster.
+// Real transfer (in-memory blob travels across the channel); the
+// receiving tab writes to disk if it has a workspace attached, otherwise
+// keeps it in demo source for the session.
+const _BEAM_CH = (() => {
+  try { return new BroadcastChannel("aircontrol-beam"); }
+  catch { return null; }
+})();
+// Animated arc that fires when a beam goes out or comes in. Lives the
+// length of the canvas → cluster center, so the user sees the file
+// physically leave / arrive.
+const BeamFX = {
+  arcs: [],   // {fromX, fromY, toX, toY, color, startT, life, dir}
+  emit(opts) {
+    this.arcs.push({
+      fromX: opts.fromX, fromY: opts.fromY,
+      toX:   opts.toX,   toY:   opts.toY,
+      color: opts.color || "#7cd6ff",
+      startT: performance.now(),
+      life: opts.life || 700,
+      label: opts.label || "",
+      dir: opts.dir || "out",  // "out" or "in"
+    });
+  },
+  update() {
+    const now = performance.now();
+    this.arcs = this.arcs.filter(a => now - a.startT < a.life);
+  },
+  render() {
+    const now = performance.now();
+    for (const a of this.arcs) {
+      const t = Math.min(1, (now - a.startT) / a.life);
+      // Outbound: line travels TO the edge. Inbound: line travels FROM
+      // the edge to the receiving cluster. Both ease cubic.
+      const e = 1 - Math.pow(1 - t, 3);
+      const head = {
+        x: a.fromX + (a.toX - a.fromX) * e,
+        y: a.fromY + (a.toY - a.fromY) * e,
+      };
+      ctx.save();
+      ctx.strokeStyle = a.color;
+      ctx.globalAlpha = 0.85 * (1 - t * 0.6);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = -(now / 20) % 14;
+      ctx.beginPath();
+      ctx.moveTo(a.fromX, a.fromY);
+      ctx.lineTo(head.x, head.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Head sparkle
+      ctx.shadowColor = a.color;
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = a.color;
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      // Label rides with the head
+      if (a.label) {
+        ctx.fillStyle = a.color;
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        ctx.textAlign = "center";
+        ctx.fillText((a.dir === "out" ? "BEAM> " : "<RECV ") + a.label,
+                     head.x, head.y - 14);
+        ctx.textAlign = "left";
+      }
+      ctx.restore();
+    }
+  },
+};
+
+// Wire the receive path once at module load.
+if (_BEAM_CH) {
+  _BEAM_CH.addEventListener("message", async (ev) => {
+    const m = ev.data || {};
+    if (m.kind !== "beam" || !m.name || !m.data) return;
+    try {
+      const blob = new Blob([m.data], { type: m.type || "application/octet-stream" });
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (!src) return;
+      let finalName = m.name;
+      if (!WS.handle) {
+        // Demo mode: register filename only, synthesize meta.
+        if (src.files.includes(finalName)) {
+          // Walk for a unique demo name.
+          const dot = finalName.lastIndexOf(".");
+          const stem = dot > 0 ? finalName.slice(0, dot) : finalName;
+          const ext  = dot > 0 ? finalName.slice(dot) : "";
+          for (let i = 1; i < 1000; i++) {
+            const cand = stem + "-" + i + ext;
+            if (!src.files.includes(cand)) { finalName = cand; break; }
+          }
+        }
+        src.files.push(finalName);
+        _META.set("source/" + finalName,
+                  { size: blob.size, mtime: Date.now() });
+      } else {
+        const f = new File([blob], finalName,
+                           { type: m.type || "application/octet-stream" });
+        const written = await importBlobToSource(f).catch(() => null);
+        if (!written) return;
+        finalName = written;
+        if (!src.files.includes(finalName)) src.files.push(finalName);
+      }
+      Files.applySort();
+      if (Orbit.initialized) Orbit.rebuildNodes();
+      if (Topo.initialized)  Topo.rebuildNodes();
+      Toasts.push("beam in: " + finalName, "#a0ff7c", 1800);
+      SFX.drop(1);
+      // FX: arc from top-right (where outbound beams went out) to the
+      // source-panel center, so the user sees the file physically arrive.
+      const r = Files.sourceRect();
+      BeamFX.emit({
+        fromX: W - 40, fromY: 40,
+        toX:   (r.x1 + r.x2) / 2, toY: (r.y1 + r.y2) / 2,
+        label: finalName.slice(0, 20),
+        dir:   "in",
+      });
+    } catch (err) {
+      Toasts.push("beam in failed", "#ff7c8a", 1500);
+    }
+  });
+}
+
 // ============================================================ trash confirm
 const TRASH_CONFIRM_MS = 3000;
 const pendingTrash = { active: false, files: [], target: null,
@@ -6120,6 +6248,7 @@ const Help = {
         ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
         ["Y", "lock / unlock hovered source file (blocks accidental grab)"],
         ["K", "screenshot the canvas into source as a PNG"],
+        ["B", "beam hovered source file to all other air-control tabs"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -6362,6 +6491,80 @@ addEventListener("keydown", async (e) => {
     // polygon; releasing tags every visible source row whose center
     // is inside. Esc cancels mid-draw.
     Lasso.arm();
+  }
+  else if (k === "b") {
+    // Iter 207: BROADCAST BEAM — send the source file under the pointer
+    // to every other air-control tab on the same origin via the
+    // BroadcastChannel API. No backend; works as long as the receiving
+    // tab is open in the same browser. Useful for hand-off between two
+    // monitors / windows.
+    if (modeIdx !== 0) {
+      Toasts.push("beam: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    if (!_BEAM_CH) {
+      Toasts.push("beam: BroadcastChannel unsupported in this browser",
+                  "#888", 1500);
+      SFX.click(); return;
+    }
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null, hitPos = null;
+    for (const p of ptrs) {
+      const h = Files.hitTest(p);
+      if (h) { hit = h; hitPos = p; break; }
+    }
+    if (!hit || hit.from.name !== "source") {
+      Toasts.push("beam: hover a source row first", "#888", 1300);
+      SFX.click(); return;
+    }
+    // Resolve the file blob. Workspace path: read via FSA. Demo path:
+    // synthesize a placeholder blob so the receiver still gets *something*
+    // identifiable on the other end (its name + a tiny payload).
+    (async () => {
+      const name = hit.file;
+      let blob = null;
+      let type = "";
+      try {
+        if (WS.handle && WS.subs.source) {
+          const fh = await WS.subs.source.getFileHandle(name);
+          const f  = await fh.getFile();
+          blob = f;
+          type = f.type || "";
+        } else {
+          // Demo: tiny placeholder so the receiver gets a real file with
+          // a sensible name; size won't match real disk size but the
+          // round-trip still works for the gesture demo.
+          blob = new Blob(
+            ["beam placeholder: " + name + "\n"],
+            { type: "text/plain" });
+          type = "text/plain";
+        }
+        const buf = await blob.arrayBuffer();
+        _BEAM_CH.postMessage({
+          kind: "beam", name, type, data: buf,
+        });
+        // FX: arc from the pointer (or source-row mid as fallback) out
+        // to the top-right corner so the user sees the file physically
+        // leave the canvas toward 'other tabs out there'.
+        const r = Files.sourceRect();
+        const fromX = hitPos ? hitPos.x : (r.x1 + r.x2) / 2;
+        const fromY = hitPos ? hitPos.y : (r.y1 + r.y2) / 2;
+        BeamFX.emit({
+          fromX, fromY,
+          toX: W - 40, toY: 40,
+          label: name.slice(0, 20),
+          dir: "out",
+        });
+        Toasts.push("beam out: " + name, "#7cd6ff", 1500);
+        SFX.click();
+      } catch (err) {
+        Toasts.push("beam out failed: " + (err && err.message || err),
+                    "#ff7c8a", 1800);
+        SFX.click();
+      }
+    })();
   }
   else if (k === "k") {
     // Iter 205: SCREENSHOT TO SOURCE — save the current canvas as a PNG
@@ -7356,6 +7559,11 @@ async function loop() {
   drawTrashModal();
   ModeWipe.render();
   IdleHint.render();
+  // Iter 207: BROADCAST BEAM arcs sit just under the lasso so an
+  // in-progress beam doesn't get hidden by mid-draw lasso ink, but
+  // above the file-mode chrome so the line crosses the canvas cleanly.
+  BeamFX.update();
+  BeamFX.render();
   // Iter 187: LASSO polygon sits above mode content + toasts so it stays
   // visible while drawing, but below the modal overlays (help / history /
   // preview) so opening one of those during a lasso doesn't get obscured.
