@@ -4212,7 +4212,7 @@ class App:
             ("X", "cycle Files sort (name/size/mtime)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("?  H  /", "this overlay"),
-            ("ESC", "quit"),
+            ("ESC", "cancel modal / close help / quit"),
         ]),
     ]
 
@@ -4437,7 +4437,21 @@ class App:
                 # idle hint hides while the user is configuring overlays.
                 idle_hint_mark()
             if k == 27:  # ESC
-                break
+                # If a destructive modal is open, treat ESC as "cancel it"
+                # first. Only quit when there's nothing modal to dismiss.
+                # Mirrors the web Iter 75 panic-close.
+                consumed = False
+                if self.help_visible:
+                    self.help_visible = False
+                    consumed = True
+                # Each mode tracks its own pending_trash; cancel whichever
+                # is active. Both FilesMode and OrbitMode use the same name.
+                if hasattr(mode, "pending_trash") and mode.pending_trash is not None:
+                    mode.pending_trash = None
+                    _set_undo_toast("trash cancelled")
+                    consumed = True
+                if not consumed:
+                    break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
                 self.mode_i = (self.mode_i + 1) % len(self.modes)
                 fire_mode_wipe()
