@@ -1981,6 +1981,16 @@ def cluster_count_subtitle(files):
 # centered modal pops up with the head of the file (text) or a decoded
 # thumbnail (image). Esc / V again closes. Keeps the renderer trivial —
 # all heavy IO happens once in open(), the per-frame render is pure draw.
+# Iter 201: extensions auto-locked on every FilesMode.refresh(). Files
+# carrying secrets / credentials / private keys should not be flung
+# across the canvas by a noisy fingertip; the lock layer makes the
+# accidental dispatch impossible without an explicit Y press to unlock.
+SENSITIVE_EXTENSIONS = {
+    ".env", ".key", ".pem", ".pfx", ".p12", ".crt", ".cer",
+    ".secret", ".asc", ".keystore", ".jks",
+}
+
+
 _PREVIEW_TEXT_EXT = {
     ".txt", ".md", ".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".yaml",
     ".yml", ".csv", ".html", ".css", ".log", ".xml", ".sh", ".bat", ".ini",
@@ -2472,6 +2482,12 @@ class FilesMode:
         # renders on the right edge of the row. Session-local — locks
         # reset on reload.
         self.locked = set()
+        # Iter 201: AUTO-LOCK heuristic — files with extensions like
+        # .env / .key / .pem are protected by default on every refresh.
+        # _user_touched_locks tracks files the user has explicitly toggled
+        # so subsequent refreshes don't undo their choice (unlock an .env
+        # once and it stays unlocked even if FilesMode.refresh re-scans).
+        self._user_touched_locks = set()
 
     def visible_source_files(self):
         if not self.filter:
@@ -2680,6 +2696,19 @@ class FilesMode:
         # it here keeps the scrollbar accurate on the very next render.
         if hasattr(self, "_source_visible_window"):
             self._source_visible_window()
+        # Iter 201: re-apply AUTO-LOCK heuristic on every refresh. Files
+        # in SENSITIVE_EXTENSIONS that the user hasn't explicitly toggled
+        # get added to self.locked. Once the user presses Y on a file,
+        # its path joins _user_touched_locks so subsequent refreshes
+        # respect their choice in either direction.
+        for p in self.source_files:
+            if p in self._user_touched_locks:
+                continue
+            if p.suffix.lower() in SENSITIVE_EXTENSIONS:
+                self.locked.add(p)
+        # Drop any stale lock entries for files that have left source.
+        existing = set(self.source_files)
+        self.locked = {p for p in self.locked if p in existing}
 
     def _source_visible_window(self):
         """Returns (visible_files, max_rows, top_index) for the source panel.
@@ -6279,6 +6308,10 @@ class App:
                         else:
                             mode.locked.add(hit_path)
                             _set_undo_toast(f"locked '{hit_path.name}'")
+                        # Iter 201: remember the user touched this lock so
+                        # the AUTO-LOCK heuristic on refresh respects the
+                        # choice (won't re-lock an explicitly unlocked .env).
+                        mode._user_touched_locks.add(hit_path)
                         SFX.click()
             elif k in (ord('q'), ord('Q')):
                 # Iter 188: arm LASSO multi-tag. Pinch-down starts the

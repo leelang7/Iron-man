@@ -2039,6 +2039,34 @@ function formatTimeAgo(t) {
 // glow bright (1.0); a day old fades to 0.85; a week old to 0.70; older
 // rows fade to 0.55. Always-visible chronology in the row itself — no
 // separate timeline scrubber needed.
+// Iter 201: extensions auto-locked on every source-list refresh. Files
+// carrying secrets / credentials / private keys should not be flung
+// across the canvas by a noisy fingertip; the lock layer makes the
+// accidental dispatch impossible without an explicit Y press to unlock.
+const SENSITIVE_EXTENSIONS = new Set([
+  ".env", ".key", ".pem", ".pfx", ".p12", ".crt", ".cer",
+  ".secret", ".asc", ".keystore", ".jks",
+]);
+
+// Apply the auto-lock heuristic to the current source-cluster files,
+// honouring user toggles via Files._userTouchedLocks. Called whenever the
+// source list changes (workspace attach, demo init, real-FS refresh,
+// drag-drop import). Drops stale locks for files that have left source.
+function applyAutoLock() {
+  const src = CLUSTER_DEFS.find(c => c.name === "source");
+  if (!src) return;
+  for (const f of src.files) {
+    if (Files._userTouchedLocks.has(f)) continue;
+    const dot = f.lastIndexOf(".");
+    const ext = dot >= 0 ? f.slice(dot).toLowerCase() : "";
+    if (SENSITIVE_EXTENSIONS.has(ext)) Files.locked.add(f);
+  }
+  const existing = new Set(src.files);
+  for (const f of [...Files.locked]) {
+    if (!existing.has(f)) Files.locked.delete(f);
+  }
+}
+
 function _ageBrightness(mtime) {
   if (!mtime) return 0.55;
   const age = (Date.now() - mtime) / 1000;
@@ -2915,6 +2943,10 @@ const Files = {
   // a grab, so an accidental pinch over a sensitive row can't dispatch.
   // Y toggles the lock on the file under any pointer. Session-local.
   locked: new Set(),
+  // Iter 201: AUTO-LOCK heuristic — sensitive extensions get locked by
+  // default on every refresh. _userTouchedLocks remembers files the user
+  // has explicitly toggled so refresh doesn't undo their choice.
+  _userTouchedLocks: new Set(),
   visibleSourceFiles(src) {
     if (!this.filter) return src.files;
     const q = this.filter;
@@ -3014,6 +3046,11 @@ const Files = {
         });
       }
     }
+    // Iter 201: applySort is the canonical "source list has changed" hook
+    // (called from workspace attach, demo init, drag-drop import, every
+    // dispatch). Piggy-back AUTO-LOCK so newly-arrived .env / .key / .pem
+    // are protected immediately.
+    if (typeof applyAutoLock === "function") applyAutoLock();
   },
   cycleSort() {
     const order = ["name", "size", "mtime"];
@@ -6257,6 +6294,9 @@ addEventListener("keydown", async (e) => {
       Files.locked.add(hit.file);
       Toasts.push("locked '" + hit.file + "'", "#ffd07c", 1200);
     }
+    // Iter 201: remember the user explicitly touched this lock so the
+    // AUTO-LOCK heuristic on next applySort doesn't undo it.
+    Files._userTouchedLocks.add(hit.file);
     SFX.click();
   }
   else if (k === "a") {
