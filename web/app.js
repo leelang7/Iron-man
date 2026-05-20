@@ -316,6 +316,10 @@ const Toasts = {
   items: [],
   push(text, color = "#a0ff7c", life = 1700) {
     this.items.push({ text, color, startT: performance.now(), life });
+    // Iter 141: cap stack at 8 so a rapid spam (e.g. an undo-all over 30
+    // ops) doesn't push toasts off the bottom of the screen and stay
+    // there for seconds. Oldest dropped first.
+    if (this.items.length > 8) this.items.splice(0, this.items.length - 8);
   },
   render() {
     const now = performance.now();
