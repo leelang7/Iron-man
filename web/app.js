@@ -4419,6 +4419,7 @@ const Help = {
         ["/", "toggle UI sound"],
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
+        ["Shift+L", "clear persisted history"],
       ],
     },
     {
@@ -4500,9 +4501,18 @@ addEventListener("keydown", async (e) => {
     return;
   }
   if (k === "l") {
-    History.visible = !History.visible;
-    if (History.visible) Help.visible = false;
-    SFX.click();
+    if (e.shiftKey) {
+      // Shift+L = clear the persisted activity log (housekeeping / privacy).
+      const n = ActivityLog.items.length;
+      ActivityLog.items = [];
+      ActivityLog._persist();
+      Toasts.push("history cleared (" + n + ")", "#ffd07c", 1500);
+      SFX.click();
+    } else {
+      History.visible = !History.visible;
+      if (History.visible) Help.visible = false;
+      SFX.click();
+    }
     return;
   }
   if      (k === "m") { showMesh = !showMesh; if (showMesh) await ensureFaceLm(); }
