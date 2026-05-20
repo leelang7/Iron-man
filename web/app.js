@@ -2440,6 +2440,105 @@ const Lasso = {
   },
 };
 
+// Iter 189: HOVER TOOLTIP — dwell ≥400ms with any pointer (mouse or
+// fingertip) on a file row and a small tooltip pops up next to the
+// pointer with the full untruncated filename, size, mtime, and an
+// extension color stripe. No key press needed — the file shows
+// itself when you look at it. TRIZ "continuous useful action".
+const HoverTip = {
+  file: null,
+  from: null,
+  startMs: 0,
+  pos: null,
+  DWELL_MS: 400,
+  // Suppress conditions: actively carrying, lasso open, modal up.
+  _suppressed() {
+    if (Files.grab) return true;
+    if (Lasso.active || Lasso.drawing) return true;
+    if (typeof Preview !== "undefined" && Preview.visible) return true;
+    if (typeof Help !== "undefined" && Help.visible) return true;
+    if (typeof History !== "undefined" && History.visible) return true;
+    if (modeIdx !== 0) return true;
+    return false;
+  },
+  tick() {
+    if (this._suppressed()) { this.file = null; return; }
+    // Try every pointer in order: hand fingertips first (more intentional),
+    // mouse cursor last (so a parked mouse doesn't auto-trigger).
+    const ptrs = [];
+    if (typeof _LAST_HAND_PTRS !== "undefined") {
+      for (const p of _LAST_HAND_PTRS) ptrs.push(p);
+    }
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null, hitPos = null;
+    for (const p of ptrs) {
+      const h = Files.hitTest(p);
+      if (h) { hit = h; hitPos = p; break; }
+    }
+    if (!hit) { this.file = null; return; }
+    if (this.file !== hit.file || this.from !== hit.from) {
+      this.file = hit.file;
+      this.from = hit.from;
+      this.startMs = performance.now();
+    }
+    this.pos = hitPos;
+  },
+  render() {
+    if (!this.file || !this.pos) return;
+    const dwell = performance.now() - this.startMs;
+    if (dwell < this.DWELL_MS) return;
+    // Fade-in across the first 200ms past the dwell threshold.
+    const alpha = Math.min(1, (dwell - this.DWELL_MS) / 200);
+    const meta = (typeof _META !== "undefined" && this.from)
+      ? _META.get(this.from.name + "/" + this.file) : null;
+    const sizeTxt = meta && meta.size != null ? formatSize(meta.size) : "";
+    const ageTxt  = meta && meta.mtime ? formatTimeAgo(meta.mtime) : "";
+    const dot = this.file.lastIndexOf(".");
+    const ext = (dot > 0 ? this.file.slice(dot + 1) : "").toUpperCase();
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Position the tip up-and-right of the pointer; clamp to canvas.
+    const padX = 12, padY = 8;
+    ctx.font = "12px 'JetBrains Mono', monospace";
+    const nameW = ctx.measureText(this.file).width;
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    const subStr = [ext || "?", sizeTxt, ageTxt].filter(Boolean).join("  ·  ");
+    const subW = ctx.measureText(subStr).width;
+    const tipW = Math.min(W - 40, Math.max(160, Math.max(nameW, subW) + padX * 2 + 12));
+    const tipH = 44;
+    let x = this.pos.x + 18;
+    let y = this.pos.y - tipH - 12;
+    if (x + tipW > W - 8) x = this.pos.x - tipW - 18;
+    if (y < 8) y = this.pos.y + 18;
+    // Backdrop
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = "rgba(10, 12, 18, 0.94)";
+    fillRound(x, y, tipW, tipH, 8);
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.45)";
+    ctx.lineWidth = 1;
+    strokeRound(x + 0.5, y + 0.5, tipW - 1, tipH - 1, 8);
+    // Extension color stripe (left edge)
+    ctx.fillStyle = EXT_COLOR(ext);
+    ctx.fillRect(x + 4, y + 6, 4, tipH - 12);
+    // Filename (truncated to fit if extreme)
+    ctx.fillStyle = "#f0f0f0";
+    ctx.font = "12px 'JetBrains Mono', monospace";
+    let name = this.file;
+    while (ctx.measureText(name).width > tipW - padX * 2 - 16 && name.length > 8) {
+      name = name.slice(0, -2);
+    }
+    if (name !== this.file) name = name.slice(0, -1) + "…";
+    ctx.fillText(name, x + padX + 8, y + 18);
+    // Sub line
+    ctx.fillStyle = "#888";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.fillText(subStr, x + padX + 8, y + 34);
+    ctx.restore();
+  },
+};
+
 // ============================================================ FILES mode
 const Files = {
   grab: null,    // { file, fromCluster, byHand, x, y }
@@ -6554,6 +6653,10 @@ async function loop() {
   // visible while drawing, but below the modal overlays (help / history /
   // preview) so opening one of those during a lasso doesn't get obscured.
   Lasso.render();
+  // Iter 189: HOVER TOOLTIP sits above lasso so a parked pointer always
+  // gets its tip on top, even mid-lasso (the lasso suppresses itself).
+  HoverTip.tick();
+  HoverTip.render();
   Help.render();
   History.render();
   Preview.render();
