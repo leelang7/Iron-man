@@ -1270,7 +1270,9 @@ const UndoStack = {
   items: [],            // {from, to, files, kind}  from/to are CLUSTER refs (live)
   push(from, to, files, kind = "move") {
     this.items.push({ from, to, files: files.slice(), kind });
-    if (this.items.length > 10) this.items.shift();
+    // Iter 142: align cap with cv2 _UNDO_CAP=20 so both tracks honour the
+    // same depth.  Previously 10, which got hit easily during demos.
+    if (this.items.length > 20) this.items.shift();
   },
   pop() { return this.items.pop() || null; },
   size() { return this.items.length; },
