@@ -2242,6 +2242,10 @@ const Files = {
   // the filter buffer instead of falling through to mode-switch shortcuts.
   filter: "",          // current filter substring (lowercase)
   filterActive: false, // whether the input is focused
+  // Iter 175: multi-select. T over a source file toggles its membership
+  // in this set. When the user grabs ANY tagged file, the rest ride
+  // along on the same dispatch (move / trash / flick / download).
+  tagged: new Set(),
   visibleSourceFiles(src) {
     if (!this.filter) return src.files;
     const q = this.filter;
@@ -2531,7 +2535,10 @@ const Files = {
         // tray. Checked before drop-target so a flick across the bottom
         // doesn't get hijacked by a target cluster.
         if (this.grab.y > H - 40 && (this.grab._vy || 0) > 4) {
-          downloadFile(this.grab.from, this.grab.file).catch(() => {});
+          // Iter 175: download the whole batch when tags are present.
+          const batch = [this.grab.file, ...(this.grab.bonusFiles || [])];
+          for (const f of batch) downloadFile(this.grab.from, f).catch(() => {});
+          this.tagged.clear();
           this.grab = null;
           return;
         }
@@ -2550,24 +2557,33 @@ const Files = {
           if (flicked) dst = flicked;
         }
         if (dst && dst !== this.grab.from) {
+          // Iter 175: batch dispatch — include tagged bonus files alongside
+          // the directly-grabbed one. Single-file flow unchanged when
+          // bonusFiles is empty.
+          const batch = [this.grab.file, ...(this.grab.bonusFiles || [])];
           if (dst.kind === "trash") {
-            armTrash([this.grab.file], { from: this.grab.from, to: dst },
+            armTrash(batch, { from: this.grab.from, to: dst },
                      best.lab === "L" ? "R" : "L");
+            this.tagged.clear();
           } else {
-            const from = this.grab.from, fname = this.grab.file;
-            from.files = from.files.filter(f => f !== fname);
-            dst.files.push(fname);
-            ActivityLog.push(from.name, dst.name, [fname], "move");
-            UndoStack.push(from, dst, [fname], "move");
+            const from = this.grab.from;
+            for (const fname of batch) {
+              from.files = from.files.filter(f => f !== fname);
+              if (!dst.files.includes(fname)) dst.files.push(fname);
+            }
+            ActivityLog.push(from.name, dst.name, batch, "move");
+            UndoStack.push(from, dst, batch, "move");
             Pulses.push(from, dst);
-            Stats.bump("move");
-            DeltaBadges.push(from, -1);
-            DeltaBadges.push(dst, +1);
+            Stats.bump("move", batch.length);
+            DeltaBadges.push(from, -batch.length);
+            DeltaBadges.push(dst, +batch.length);
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
-            Particles.burst(this.grab.x, this.grab.y, dst.color, 28, dir);
+            Particles.burst(this.grab.x, this.grab.y, dst.color,
+                            24 + 8 * batch.length, dir);
             Shockwave.push(this.grab.x, this.grab.y, dst.color);
-            SFX.drop();
+            SFX.drop(batch.length);
+            this.tagged.clear();
             // Flight ghost: small card animates from release point to dst center
             let dstRect = null;
             for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
@@ -2576,17 +2592,26 @@ const Files = {
               const dcx = (dstRect.x1 + dstRect.x2) / 2;
               const dcy = (dstRect.y1 + dstRect.y2) / 2;
               Flights.push({
-                file: fname, color: dst.color,
+                file: batch.length === 1 ? batch[0] : (batch.length + " files"),
+                color: dst.color,
                 x: this.grab.x, y: this.grab.y,
                 tx: dcx, ty: dcy,
               });
               Shockwave.push(dcx, dcy, dst.color,
-                             { r1: 60, life: 460, width: 2 });
+                             { r1: 60 + 4 * batch.length, life: 460, width: 2 });
             }
             flashCluster(dst);
-            Toasts.push(fname + "  ->  " + dst.name, dst.color);
-            if (WS.handle) enqueueOp("move", () => realMove(from.name, dst.name, fname));
-            else Toasts.push("(visual only - press O to open a workspace)", "#888", 2200);
+            const label = batch.length === 1
+              ? (batch[0] + "  ->  " + dst.name)
+              : (batch.length + " files  ->  " + dst.name);
+            Toasts.push(label, dst.color);
+            if (WS.handle) {
+              enqueueOp("move", async () => {
+                for (const f of batch) await realMove(from.name, dst.name, f);
+              });
+            } else {
+              Toasts.push("(visual only - press O to open a workspace)", "#888", 2200);
+            }
           }
         }
         this.grab = null;
@@ -2602,7 +2627,18 @@ const Files = {
         const pos = pinchPoint(lms);
         const hit = this.hitTest(pos);
         if (hit) {
-          this.grab = { ...hit, byHand: lab, x: pos.x, y: pos.y };
+          // Iter 175: if the grabbed file is part of the tagged set,
+          // batch-dispatch the rest as 'bonus' files on the same drop.
+          // Otherwise clear tags (single-grab outside the selection
+          // dismisses the batch — same convention as desktop file
+          // managers when you click outside a multi-selection).
+          let bonus = [];
+          if (this.tagged.has(hit.file) && hit.from.name === "source") {
+            for (const t of this.tagged) if (t !== hit.file) bonus.push(t);
+          } else {
+            this.tagged.clear();
+          }
+          this.grab = { ...hit, byHand: lab, x: pos.x, y: pos.y, bonusFiles: bonus };
           this.lostFrames = 0;
           break;
         }
@@ -2617,6 +2653,18 @@ const Files = {
     const w = x2 - x1;
     ctx.fillStyle = this._rowBg(isDrag);
     fillRound(x1, y, w, rowH, 6);
+    // Iter 175: tagged-row outer ring so multi-selection is visible at a glance.
+    // Tag set is only meaningful for source files.
+    const tagged = c.name === "source" && this.tagged.has(file);
+    if (tagged) {
+      ctx.save();
+      ctx.shadowColor = "rgba(124, 214, 255, 0.8)";
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = "#7cd6ff";
+      ctx.lineWidth = 1.5;
+      strokeRound(x1 + 0.5, y + 0.5, w - 1, rowH - 1, 6);
+      ctx.restore();
+    }
     // Type badge (extension)
     const ext = (file.includes(".") ? file.split(".").pop() : "").toUpperCase().slice(0, 4);
     const badgeW = 36, badgeH = rowH - 8;
@@ -2980,6 +3028,12 @@ const Files = {
     if (this.grab) {
       const x = this.grab.x, y = this.grab.y;
       const bw = 200, bh = 38;
+      // Iter 175: when carrying a batch (tagged + grabbed), show a stacked
+      // card visual UNDER the bubble plus a '+N' count badge.
+      const batchN = 1 + (this.grab.bonusFiles ? this.grab.bonusFiles.length : 0);
+      if (batchN > 1) {
+        drawCarryStack(x, y, batchN, "#7cd6ff", { w: bw, h: bh, offsetY: 12 });
+      }
       ctx.save();
       ctx.shadowColor = "rgba(0,0,0,0.6)";
       ctx.shadowBlur = 18;
@@ -3001,7 +3055,10 @@ const Files = {
       ctx.fillStyle = "#fff";
       ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.textAlign = "left";
-      ctx.fillText(this.grab.file, x - bw / 2 + 6 + badgeW + 8, y + 4);
+      const titleTxt = batchN === 1
+        ? this.grab.file
+        : (this.grab.file + "  + " + (batchN - 1) + " more");
+      ctx.fillText(titleTxt, x - bw / 2 + 6 + badgeW + 8, y + 4);
     }
   },
 };
@@ -5037,6 +5094,7 @@ const Help = {
         ["V", "peek file content (text / image) under cursor"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
+        ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -5157,6 +5215,7 @@ addEventListener("keydown", async (e) => {
     if (History.visible) { History.visible = false; consumed = true; }
     if (Preview.visible) { Preview.close(); consumed = true; }
     if (Files.filter)    { Files.filter = ""; consumed = true; }
+    if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
     if (pendingTrash.active) {
       // Iter 160: tag the ESC cancel like the palm/timeout paths do,
       // so the three trash-cancel reasons (palm / timeout / esc) all
@@ -5257,6 +5316,36 @@ addEventListener("keydown", async (e) => {
     // Iter 171: 'peek' the file currently under cursor / fingertip.
     // Shows first 8 KB of text, or an image thumbnail, in a modal.
     await Preview.tryPeekAtCursor();
+    SFX.click();
+  }
+  else if (k === "t") {
+    // Iter 175: tag/untag hovered source file for batch dispatch.
+    // Only source rows are tag-eligible (the dispatch logic assumes a
+    // single source cluster, mirroring how desktop file managers handle
+    // multi-select across folders).
+    if (modeIdx !== 0) {
+      Toasts.push("tag: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null;
+    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
+    if (!hit) {
+      Toasts.push("tag: hover a file row first", "#888", 1100);
+      SFX.click(); return;
+    }
+    if (hit.from.name !== "source") {
+      Toasts.push("tag: source files only", "#888", 1100);
+      SFX.click(); return;
+    }
+    if (Files.tagged.has(hit.file)) Files.tagged.delete(hit.file);
+    else Files.tagged.add(hit.file);
+    const n = Files.tagged.size;
+    Toasts.push(n ? n + " file" + (n === 1 ? "" : "s") + " tagged"
+                  : "tags cleared",
+                "#7cd6ff", 900);
     SFX.click();
   }
   else if (k === "n") {
