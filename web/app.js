@@ -558,6 +558,200 @@ const Boot = {
   },
 };
 
+// Iter 171: File content preview ("peek").  Hover a file (gesture finger or
+// mouse cursor) over a row, press V — a modal slides up showing the first
+// few KB of text content or an image thumbnail. ESC closes. Falls back
+// gracefully in demo mode (no FSA): shows the metadata we have.
+const Preview = {
+  visible: false,
+  cluster: null,     // CLUSTER_DEFS ref the file lives in
+  file: null,        // filename
+  kind: null,        // "text" | "image" | "binary" | "no-workspace" | "error"
+  content: null,     // text body OR object URL
+  size: 0,
+  mtime: 0,
+  loading: false,
+  _objectUrl: null,  // tracked so we can revokeObjectURL on close
+  close() {
+    if (this._objectUrl) { try { URL.revokeObjectURL(this._objectUrl); } catch {} }
+    this._objectUrl = null;
+    this.visible = false;
+    this.cluster = null;
+    this.file = null;
+    this.kind = null;
+    this.content = null;
+    this.size = 0;
+    this.mtime = 0;
+    this.loading = false;
+  },
+  async open(cluster, file) {
+    if (!cluster || !file) return;
+    // Same cluster+file already open: toggle off.
+    if (this.visible && this.cluster === cluster && this.file === file) {
+      this.close(); return;
+    }
+    this.close();
+    this.cluster = cluster;
+    this.file = file;
+    this.visible = true;
+    this.loading = true;
+    // Without a workspace handle we can't read disk; show what we know.
+    if (!WS.handle || !WS.subs[cluster.name]) {
+      this.kind = "no-workspace";
+      this.loading = false;
+      return;
+    }
+    try {
+      const fh = await WS.subs[cluster.name].getFileHandle(file);
+      const f = await fh.getFile();
+      this.size = f.size;
+      this.mtime = f.lastModified;
+      const ext = (file.includes(".") ? file.split(".").pop() : "").toLowerCase();
+      const IMG_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+      const TEXT_EXT = new Set([
+        "txt", "md", "py", "js", "ts", "tsx", "jsx", "json", "yaml", "yml",
+        "csv", "html", "css", "log", "xml", "sh", "bat", "ini", "toml",
+        "rs", "go", "java", "c", "cpp", "h", "hpp", "rb", "php"]);
+      if (IMG_EXT.has(ext) && f.size <= 4 * 1024 * 1024) {
+        this._objectUrl = URL.createObjectURL(f);
+        this.kind = "image";
+        this.content = this._objectUrl;
+      } else if (TEXT_EXT.has(ext) || (f.type && f.type.startsWith("text/"))) {
+        // Limit to first 8 KB so the modal stays responsive on big files.
+        const slice = f.slice(0, 8 * 1024);
+        this.content = await slice.text();
+        this.kind = "text";
+      } else {
+        this.kind = "binary";
+        this.content = null;
+      }
+    } catch (err) {
+      this.kind = "error";
+      this.content = String(err && err.message || err);
+    } finally {
+      this.loading = false;
+    }
+  },
+  // Pop a preview for the file currently under the cursor / fingertip.
+  async tryPeekAtCursor() {
+    if (modeIdx !== 0) {
+      // Only FILES mode has hitTest on file rows.
+      Toasts.push("peek: switch to FILES mode first", "#888", 1100);
+      return;
+    }
+    // Build a list of candidate pointers: each tracked hand fingertip,
+    // plus the mouse cursor when present.
+    const ptrs = [];
+    if (typeof _LAST_HAND_PTRS !== "undefined") {
+      for (const p of _LAST_HAND_PTRS) ptrs.push(p);
+    }
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    for (const p of ptrs) {
+      const hit = Files.hitTest(p);
+      if (hit) { await this.open(hit.from, hit.file); return; }
+    }
+    Toasts.push("peek: hover a file row first", "#888", 1100);
+  },
+  render() {
+    if (!this.visible) return;
+    // Backdrop
+    ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+    ctx.fillRect(0, 0, W, H);
+    // Card
+    const cardW = Math.min(720, W - 80);
+    const cardH = Math.min(540, H - 100);
+    const x = (W - cardW) / 2;
+    const y = (H - cardH) / 2;
+    ctx.save();
+    ctx.shadowColor = "rgba(124, 214, 255, 0.5)";
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = "rgba(10, 12, 18, 0.96)";
+    fillRound(x, y, cardW, cardH, 14);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.6)";
+    ctx.lineWidth = 1.5;
+    strokeRound(x + 0.5, y + 0.5, cardW - 1, cardH - 1, 14);
+    // Header
+    ctx.fillStyle = "#7cd6ff";
+    ctx.font = "600 13px 'JetBrains Mono', monospace";
+    const nameTxt = (this.file || "").slice(0, 50);
+    ctx.fillText(nameTxt, x + 22, y + 28);
+    ctx.fillStyle = "#888";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    const sub = (this.cluster ? this.cluster.name : "?")
+              + (this.size ? "  ·  " + formatSize(this.size) : "")
+              + (this.mtime ? "  ·  " + formatTimeAgo(this.mtime) : "");
+    ctx.fillText(sub, x + 22, y + 46);
+    ctx.fillStyle = "#666";
+    ctx.textAlign = "right";
+    ctx.fillText("press Esc / V to close", x + cardW - 22, y + 46);
+    ctx.textAlign = "left";
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x + 16, y + 58); ctx.lineTo(x + cardW - 16, y + 58); ctx.stroke();
+    // Body
+    const bx = x + 22, by = y + 78, bw = cardW - 44, bh = cardH - 100;
+    if (this.loading) {
+      ctx.fillStyle = "#666";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText("loading…", bx, by + 20);
+      return;
+    }
+    if (this.kind === "no-workspace") {
+      ctx.fillStyle = "#ffd07c";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText("preview needs a real workspace —", bx, by + 24);
+      ctx.fillStyle = "#bbb";
+      ctx.fillText("press O to pick a folder, then V to peek.", bx, by + 44);
+    } else if (this.kind === "image") {
+      // Cache the image element on first paint so we don't redecode every frame.
+      if (!this._img) {
+        this._img = new Image();
+        this._img.src = this.content;
+      }
+      const img = this._img;
+      if (img.complete && img.naturalWidth > 0) {
+        const iw = img.naturalWidth, ih = img.naturalHeight;
+        const scale = Math.min(bw / iw, bh / ih, 1);
+        const dw = iw * scale, dh = ih * scale;
+        ctx.drawImage(img, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh);
+      } else {
+        ctx.fillStyle = "#666";
+        ctx.font = "12px 'JetBrains Mono', monospace";
+        ctx.fillText("decoding image…", bx, by + 20);
+      }
+    } else if (this.kind === "text") {
+      ctx.fillStyle = "#dcdcdc";
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      const lines = (this.content || "").split("\n");
+      const lineH = 15;
+      const maxLines = Math.floor(bh / lineH);
+      for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+        const line = lines[i].length > 110 ? lines[i].slice(0, 108) + "…" : lines[i];
+        ctx.fillText(line, bx, by + 14 + i * lineH);
+      }
+      if (lines.length > maxLines) {
+        ctx.fillStyle = "#666";
+        ctx.fillText("+ " + (lines.length - maxLines) + " more lines", bx, by + bh - 4);
+      }
+    } else if (this.kind === "binary") {
+      ctx.fillStyle = "#888";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText("binary file — no text/image preview", bx, by + 24);
+      ctx.fillStyle = "#666";
+      ctx.fillText("size: " + formatSize(this.size), bx, by + 44);
+    } else if (this.kind === "error") {
+      ctx.fillStyle = "#ff7c8a";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.fillText("preview error: " + this.content, bx, by + 24);
+    }
+  },
+};
+// Snapshot of the last per-hand fingertip screen positions, used by
+// Preview.tryPeekAtCursor (and any future feature that needs to know
+// where the user was pointing without re-running MediaPipe).
+let _LAST_HAND_PTRS = [];
+
 // Mode transition wipe: a brief diagonal sweep across the canvas whenever
 // modeIdx changes. Pure ambient polish so the mode change feels like a
 // system transition rather than a content swap.
@@ -4720,6 +4914,7 @@ const Help = {
         ["R", "reset / re-scatter current mode"],
         ["X", "cycle Files sort (name / size / mtime)"],
         ["F", "filter source files by name (Files mode)"],
+        ["V", "peek file content (text / image) under cursor"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -4838,6 +5033,7 @@ addEventListener("keydown", async (e) => {
     let consumed = false;
     if (Help.visible)    { Help.visible = false; consumed = true; }
     if (History.visible) { History.visible = false; consumed = true; }
+    if (Preview.visible) { Preview.close(); consumed = true; }
     if (Files.filter)    { Files.filter = ""; consumed = true; }
     if (pendingTrash.active) {
       // Iter 160: tag the ESC cancel like the palm/timeout paths do,
@@ -4933,6 +5129,12 @@ addEventListener("keydown", async (e) => {
     // narrow.
     if (modeIdx !== 0) setModeIdx(0);
     Files.filterActive = true;
+    SFX.click();
+  }
+  else if (k === "v") {
+    // Iter 171: 'peek' the file currently under cursor / fingertip.
+    // Shows first 8 KB of text, or an image thumbnail, in a modal.
+    await Preview.tryPeekAtCursor();
     SFX.click();
   }
   else if (k === "p") {
@@ -5435,6 +5637,10 @@ async function loop() {
   // Overrides whatever the camera saw on the right so the user can test
   // without a webcam or while no one is in view.
   applyMouseFallback(hands);
+  // Iter 171: snapshot fingertip positions for Preview.tryPeekAtCursor.
+  _LAST_HAND_PTRS = [];
+  if (hands.L) _LAST_HAND_PTRS.push(lmToScreen(hands.L, 8));
+  if (hands.R) _LAST_HAND_PTRS.push(lmToScreen(hands.R, 8));
   // Face mesh runs whenever ANY face overlay needs it.
   const wantFace = showMesh || showMask || Face.iron || Face.privacy || Face.style;
   let faceRes = null;
@@ -5547,6 +5753,7 @@ async function loop() {
   IdleHint.render();
   Help.render();
   History.render();
+  Preview.render();
   Boot.render();
 
   requestAnimationFrame(loop);
