@@ -4060,13 +4060,23 @@ class OrbitMode:
                 draw_hover_tooltip(img, sx, sy, n["name"], sub, n["color"])
 
         # Legend (left)
+        # Iter 138: same two-column layout as the Paint legend (Iter 137).
+        # FONT_HERSHEY_DUPLEX's proportional spacing pushed the verbs out
+        # of alignment when 'fist (any hand)' grew to 'fist / R' in Iter 136.
         panel(img, (20, 90), (300, 252), alpha=0.72)
         text(img, "ORBIT", (38, 124), 0.6, C["muted"], 2)
-        text(img, "palm  (any hand)   pan",   (38, 154), 0.45, C["fg"])
-        text(img, "both palms         zoom",  (38, 176), 0.45, C["fg"])
-        text(img, "fist / R           reset", (38, 198), 0.45, C["fg"])
-        text(img, "point + dwell      open",  (38, 220), 0.45, C["fg"])
-        text(img, "pinch folder       drag",  (38, 242), 0.45, C["fg"])
+        gx, vx = 38, 190                   # gesture column / verb column
+        rows = [
+            ("palm (any hand)", "pan"),
+            ("both palms",      "zoom"),
+            ("fist / R",        "reset"),
+            ("point + dwell",   "open"),
+            ("pinch folder",    "drag"),
+        ]
+        for i, (g, v) in enumerate(rows):
+            y = 154 + i * 22
+            text(img, g, (gx, y), 0.45, C["fg"])
+            text(img, v, (vx, y), 0.45, C["fg"])
 
         # Status line (bottom-center)
         text(img, f"yaw {math.degrees(self.yaw):+5.0f} deg    pitch {math.degrees(self.pitch):+5.0f} deg    zoom {self.zoom:.2f}x",
