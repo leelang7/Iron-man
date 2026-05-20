@@ -450,6 +450,14 @@ const IdleHint = {
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.fillStyle = `rgba(220, 220, 220, ${(a * 0.7).toFixed(3)})`;
     ctx.fillText("raise a hand or move the mouse to wake", W / 2, H / 2 + 18);
+    // Mode-aware cue (Iter 105). Mirrors cv2 Iter 104 — third line reminds
+    // the user which mode's gesture vocabulary is currently active.
+    const cue = (typeof MODE_HINTS !== "undefined") ? MODE_HINTS[modeIdx] : null;
+    if (cue) {
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillStyle = `rgba(180, 220, 255, ${(a * 0.65).toFixed(3)})`;
+      ctx.fillText("[" + (MODES[modeIdx] || "") + "]  " + cue, W / 2, H / 2 + 44);
+    }
     ctx.textAlign = "left";
     ctx.restore();
   },
