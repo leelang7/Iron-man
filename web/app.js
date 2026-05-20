@@ -2014,6 +2014,34 @@ const Files = {
   // _scrollF is the float accumulator so edge-scroll has sub-row velocity.
   scroll: new Map(),
   scrollF: new Map(),
+  // Iter 170: live filter for the source panel. F focuses, typing narrows,
+  // Esc clears. While active, alphanumeric / punctuation keystrokes feed
+  // the filter buffer instead of falling through to mode-switch shortcuts.
+  filter: "",          // current filter substring (lowercase)
+  filterActive: false, // whether the input is focused
+  visibleSourceFiles(src) {
+    if (!this.filter) return src.files;
+    const q = this.filter;
+    return src.files.filter(f => f.toLowerCase().includes(q));
+  },
+  // Iter 170: unified source-panel layout so hitTest and render iterate
+  // the same list with the same scroll window (filter forces top=0).
+  _sourceLayout() {
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    const r = this.sourceRect();
+    const visible = this.visibleSourceFiles(src);
+    const padTop = 56;
+    let sw;
+    if (this.filter) {
+      const rowH = 28, gap = 6;
+      const usable = r.y2 - r.y1 - padTop - 22;
+      const maxRows = Math.max(1, Math.floor((usable + gap) / (rowH + gap)));
+      sw = { top: 0, maxRows, rowH, gap };
+    } else {
+      sw = this._scrollWin(src, r, padTop, 22);
+    }
+    return { src, r, visible, padTop, sw };
+  },
   // Sort mode for the visible file lists. Cycles via the X key.
   // Mutates underlying cluster.files in place so hit-tests + render stay
   // in sync without needing a separate sorted view.
@@ -2083,17 +2111,15 @@ const Files = {
     return { top, maxRows, rowH, gap };
   },
   hitTest(pos) {
-    // source list
-    const src = CLUSTER_DEFS.find(c => c.name === "source");
-    const r = this.sourceRect();
-    const w = this._scrollWin(src, r, 56, 22);
+    // source list  (Iter 170: uses _sourceLayout so filtered rows hit-test correctly)
+    const { src, r, visible, padTop, sw: w } = this._sourceLayout();
     if (pos.x >= r.x1 && pos.x <= r.x2) {
       for (let i = 0; i < w.maxRows; i++) {
         const idx = w.top + i;
-        if (idx >= src.files.length) break;
-        const y1 = r.y1 + 56 + i * (w.rowH + w.gap);
+        if (idx >= visible.length) break;
+        const y1 = r.y1 + padTop + i * (w.rowH + w.gap);
         const y2 = y1 + w.rowH;
-        if (pos.y >= y1 && pos.y <= y2) return { file: src.files[idx], from: src };
+        if (pos.y >= y1 && pos.y <= y2) return { file: visible[idx], from: src };
       }
     }
     // chips inside target zones
@@ -2392,6 +2418,30 @@ const Files = {
     ctx.fillStyle = "#7cd6ff";
     ctx.font = "600 13px 'JetBrains Mono', monospace";
     ctx.fillText("source", r.x1 + 18, r.y1 + 26);
+    // Iter 170: filter chip — visible whenever a filter is set OR the
+    // input is focused. Renders a pill with the current filter text and
+    // a blinking caret while active.
+    if (this.filterActive || this.filter) {
+      const cx = r.x1 + 78, cy = r.y1 + 12, cw = r.x2 - cx - 90, ch = 22;
+      ctx.fillStyle = this.filterActive ? "rgba(124,214,255,0.18)"
+                                        : "rgba(124,214,255,0.10)";
+      fillRound(cx, cy, cw, ch, 4);
+      ctx.strokeStyle = this.filterActive ? "#7cd6ff" : "rgba(124,214,255,0.35)";
+      ctx.lineWidth = 1;
+      strokeRound(cx + 0.5, cy + 0.5, cw - 1, ch - 1, 4);
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      ctx.fillStyle = "#7cd6ff";
+      ctx.fillText("/", cx + 6, cy + 15);
+      ctx.fillStyle = "#dcdcdc";
+      const txt = this.filter || "type to filter";
+      ctx.fillStyle = this.filter ? "#dcdcdc" : "#666";
+      ctx.fillText(txt, cx + 18, cy + 15);
+      if (this.filterActive && Math.floor(performance.now() / 500) % 2 === 0) {
+        const tw = ctx.measureText(this.filter || "").width;
+        ctx.fillStyle = "#7cd6ff";
+        ctx.fillRect(cx + 18 + tw + 1, cy + 4, 1, 14);
+      }
+    }
     // Sort mode badge on the right of the header.
     ctx.fillStyle = "#ffd07c";
     ctx.font = "10px 'JetBrains Mono', monospace";
@@ -2406,33 +2456,42 @@ const Files = {
       ctx.fillText("<- drop here to return", r.x1 + 18, r.y2 - 14);
     }
 
-    // Source file rows (scrollable window)
-    const padTop = 56;
-    const sw_ = this._scrollWin(src, r, padTop, 22);
+    // Source file rows (scrollable window).  Iter 170: render the
+    // FILTERED list so typing in the filter narrows the visible rows.
+    const { visible: visibleSrc, padTop, sw: sw_ } = this._sourceLayout();
     for (let i = 0; i < sw_.maxRows; i++) {
       const idx = sw_.top + i;
-      if (idx >= src.files.length) break;
+      if (idx >= visibleSrc.length) break;
       const y1 = r.y1 + padTop + i * (sw_.rowH + sw_.gap);
-      const isDrag = this.grab && this.grab.file === src.files[idx] && this.grab.from === src;
-      this._drawRow(src, src.files[idx], r.x1 + 10, r.x2 - 10, y1, sw_.rowH, isDrag);
+      const fname = visibleSrc[idx];
+      const isDrag = this.grab && this.grab.file === fname && this.grab.from === src;
+      this._drawRow(src, fname, r.x1 + 10, r.x2 - 10, y1, sw_.rowH, isDrag);
     }
-    // Iter 119: empty-state placeholder so the panel doesn't look broken
-    // after the user has moved/trashed everything.
-    if (!src.files.length) {
+    // Iter 170: distinct empty-state text when the filter cleared the list
+    // vs when source itself has no files. Iter 119: source-empty placeholder.
+    if (!visibleSrc.length) {
       ctx.fillStyle = "#666";
       ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
-      ctx.fillText("(source is empty)", (r.x1 + r.x2) / 2, r.y1 + padTop + 24);
-      ctx.fillStyle = "#444";
-      // In demo mode R restores the original files (Iter 67); in a real
-      // workspace there's nothing for R to bring back, so suggest Z instead.
-      const tip = WS.handle ? "press Z to undo" : "press R to restore demo files";
-      ctx.fillText(tip, (r.x1 + r.x2) / 2, r.y1 + padTop + 44);
+      if (this.filter) {
+        ctx.fillText('no match for "' + this.filter + '"',
+                     (r.x1 + r.x2) / 2, r.y1 + padTop + 24);
+        ctx.fillStyle = "#444";
+        ctx.fillText("press Esc to clear filter",
+                     (r.x1 + r.x2) / 2, r.y1 + padTop + 44);
+      } else {
+        ctx.fillText("(source is empty)", (r.x1 + r.x2) / 2, r.y1 + padTop + 24);
+        ctx.fillStyle = "#444";
+        // In demo mode R restores the original files (Iter 67); in a real
+        // workspace there's nothing for R to bring back, so suggest Z instead.
+        const tip = WS.handle ? "press Z to undo" : "press R to restore demo files";
+        ctx.fillText(tip, (r.x1 + r.x2) / 2, r.y1 + padTop + 44);
+      }
       ctx.textAlign = "left";
     }
     drawScrollbar(r.x2 - 6, r.y1 + padTop,
                   r.y2 - 22 - (r.y1 + padTop),
-                  src.files.length, sw_.maxRows, sw_.top, "#7cd6ff");
+                  visibleSrc.length, sw_.maxRows, sw_.top, "#7cd6ff");
 
     // Target zones — same chrome as Orbit folders
     for (const z of this.zoneRects()) {
@@ -4660,6 +4719,7 @@ const Help = {
         ["S", "style overlay (scanlines + vignette)"],
         ["R", "reset / re-scatter current mode"],
         ["X", "cycle Files sort (name / size / mtime)"],
+        ["F", "filter source files by name (Files mode)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -4742,6 +4802,35 @@ const Help = {
 // ============================================================ keys
 addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
+  // Iter 170: Files filter input — when active, alphanumeric keystrokes
+  // feed the filter buffer instead of falling through to mode shortcuts.
+  // Triggered by 'F' in FILES mode; Esc clears+closes; Backspace removes.
+  if (Files.filterActive) {
+    if (e.key === "Escape") {
+      Files.filterActive = false;
+      Files.filter = "";
+      SFX.click();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      Files.filterActive = false;
+      SFX.click();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Backspace") {
+      Files.filter = Files.filter.slice(0, -1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Only accept printable single-char keys.
+      Files.filter += e.key.toLowerCase();
+      e.preventDefault();
+      return;
+    }
+  }
   // ESC: universal "close whatever modal is open". Falls through to no-op
   // when nothing is open so the browser's default Esc behavior still works
   // for the user (e.g. exiting fullscreen).
@@ -4749,6 +4838,7 @@ addEventListener("keydown", async (e) => {
     let consumed = false;
     if (Help.visible)    { Help.visible = false; consumed = true; }
     if (History.visible) { History.visible = false; consumed = true; }
+    if (Files.filter)    { Files.filter = ""; consumed = true; }
     if (pendingTrash.active) {
       // Iter 160: tag the ESC cancel like the palm/timeout paths do,
       // so the three trash-cancel reasons (palm / timeout / esc) all
@@ -4836,8 +4926,17 @@ addEventListener("keydown", async (e) => {
     Toasts.push("face mesh: " + (showMesh ? "on" : "off"), "#7cd6ff", 900);
     SFX.click();
   }
-  else if (k === "f" || k === "p") {
-    // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
+  else if (k === "f") {
+    // Iter 170: F now opens the FILES-mode filter input. The privacy
+    // overlay alias dropped — P remains the canonical privacy key.
+    // If we're not in FILES, jump there first so filter has something to
+    // narrow.
+    if (modeIdx !== 0) setModeIdx(0);
+    Files.filterActive = true;
+    SFX.click();
+  }
+  else if (k === "p") {
+    // Privacy overlay (canonical key). Was aliased on 'F' pre-Iter 170.
     Face.privacy = !Face.privacy;
     if (Face.privacy) { Face.iron = false; await ensureFaceLm(); }
     Prefs.set("face_privacy", Face.privacy);
