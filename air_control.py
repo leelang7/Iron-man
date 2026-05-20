@@ -4444,9 +4444,18 @@ class App:
                 else:
                     state, col = "",      C["fg"]
                 conf = self.tracker.last_conf.get(label, 0.0)
-                text(img, (f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  "
-                           f"{state}  conf {int(conf * 100):3d}%"),
-                     (x, H - 13), 0.42, col, thick=2 if pa else 1)
+                head = (f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  "
+                        f"{state}  conf ")
+                text(img, head, (x, H - 13), 0.42, col, thick=2 if pa else 1)
+                # Iter 109: adaptive color on the conf% tail so low-confidence
+                # detection becomes visible at a glance (BGR colors).
+                (hw, _), _ = cv2.getTextSize(head, cv2.FONT_HERSHEY_DUPLEX,
+                                             0.42, 2 if pa else 1)
+                conf_col = ((124, 255, 160) if conf >= 0.7
+                            else (124, 208, 255) if conf >= 0.5
+                            else (138, 124, 255))
+                text(img, f"{int(conf * 100):3d}%",
+                     (x + hw, H - 13), 0.42, conf_col, thick=2 if pa else 1)
             x += 270
 
     def _draw_pinch_ring(self, img, hand):

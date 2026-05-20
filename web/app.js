@@ -5038,11 +5038,19 @@ function drawHandDebug(hands) {
                     isFist(lms)     ? "FIST"  :
                     isPoint(lms)    ? "POINT" : "—";
       const col = Pinch.on[lab] ? "#a0ff7c" : "#7cd6ff";
-      ctx.fillStyle = col;
       const conf = HandConf[lab] || 0;
       const confPct = Math.round(conf * 100);
-      ctx.fillText(`${lab}  ratio ${r.toFixed(2)}   ${state}   conf ${confPct}%`,
-                   x, py + 17);
+      // Iter 109: split into two spans so low confidence reads as a red
+      // tail without re-tinting the whole line. ratio/state stay in the
+      // pinch-aware base colour; conf gets adaptive green/gold/red.
+      ctx.fillStyle = col;
+      const head = `${lab}  ratio ${r.toFixed(2)}   ${state}   conf `;
+      ctx.fillText(head, x, py + 17);
+      const headW = ctx.measureText(head).width;
+      ctx.fillStyle = conf >= 0.7 ? "#a0ff7c"
+                     : conf >= 0.5 ? "#ffd07c"
+                     : "#ff7c8a";
+      ctx.fillText(`${confPct}%`, x + headW, py + 17);
     }
     x += PW / 2;
   }
