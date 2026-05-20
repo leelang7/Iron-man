@@ -4967,16 +4967,21 @@ class App:
                     mode.canvas[:] = 0
                     mode.strokes.clear()
                     mode.current = None
-                    _set_undo_toast(f"paint cleared ({n})")
+                    # Iter 164: same empty-canvas fix as Iter 150 (R-key)
+                    # — distinguish 'paint cleared (N)' from already-empty.
+                    _set_undo_toast(f"paint cleared ({n})" if n else "paint already empty")
                     SFX.click()
                 else:
                     depth = len(_UNDO_STACK)
                     if depth == 0:
                         _set_undo_toast("nothing to undo")
+                        # Iter 164: click on empty-stack failure (matches
+                        # web Shift+Z empty path which fires SFX.click).
+                        SFX.click()
                     else:
                         while _UNDO_STACK:
                             undo_last_move()
-                        _set_undo_toast(f"undid {depth} ops")
+                        _set_undo_toast(f"undid {depth} op" + ("" if depth == 1 else "s"))
                     if hasattr(mode, "refresh"):
                         try: mode.refresh()
                         except Exception: pass
