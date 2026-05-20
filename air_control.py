@@ -4299,7 +4299,10 @@ class App:
         # OR bbox). Drives a "NO FACE" annotation on the IRON/STYLE/PRIVACY
         # pill when the user toggles a face overlay but isn't actually in
         # frame so they know the overlay is silently no-op'ing.
+        # Iter 123: also track when the tracker first ran so the badge
+        # doesn't flash at cold boot before MediaPipe has even loaded.
         self._last_face_t = 0.0
+        self._first_face_attempt_t = 0.0
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -4372,8 +4375,14 @@ class App:
         # Right side: FPS + mode badges. Keep it short so tabs feel centered.
         # Iter 110: "no face" annotation if a face overlay is on but face
         # detection has been stale for > 0.6s (overlay is a silent no-op).
+        # Iter 123: also require the tracker to have been running for at
+        # least 0.6s so the badge doesn't flash at cold boot while
+        # MediaPipe is still spinning up its first detect.
+        now_ts = time.time()
+        detector_running = (self._first_face_attempt_t > 0.0
+                            and now_ts - self._first_face_attempt_t > 0.6)
         face_stale = (self.iron_man or self.privacy or self.style) and (
-            time.time() - self._last_face_t > 0.6)
+            detector_running and now_ts - self._last_face_t > 0.6)
         if self.style:
             bw = 110
             rounded_rect(img, (rx - bw, 24), (rx, 60), (180, 80, 220), radius=10, thickness=-1)
@@ -4606,12 +4615,16 @@ class App:
             # share across both. privacy uses cheaper bbox detector instead.
             face_lms = None
             if self.iron_man or self.style:
+                if self._first_face_attempt_t == 0.0:
+                    self._first_face_attempt_t = time.time()
                 face_lms = self.face_tracker.landmarks(frame)
             if face_lms is not None:
                 self._last_face_t = time.time()
             if self.iron_man and face_lms is not None:
                 draw_iron_man(img, face_lms)
             elif self.privacy:
+                if self._first_face_attempt_t == 0.0:
+                    self._first_face_attempt_t = time.time()
                 bbox = self.face_tracker.bbox(frame)
                 if bbox is not None:
                     self._last_face_t = time.time()

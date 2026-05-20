@@ -30,12 +30,21 @@ function refreshMutedBadge() {
 // privacy, any face) were actually found. When a face overlay is on but
 // detection has been stale for > 0.6s the HUD shows a 'no face' pill so
 // the user knows the overlay is silently no-op'ing.
+//
+// Iter 123: ALSO track when the face landmarker first attempted a detect.
+// Without this the badge flashes at cold boot before MediaPipe has even
+// loaded — lastFaceT stays 0 so (now - 0) is always > 600. The badge now
+// only shows once detection has actually been running for > 600ms AND
+// hasn't seen a face in that window.
 let lastFaceT = 0;
+let firstFaceAttemptT = 0;
 function refreshNoFaceBadge() {
   if (!noFaceBadgeEl) return;
   const wantAny = (typeof Face !== "undefined") &&
                   (Face.iron || Face.privacy || Face.style);
-  const stale = wantAny && performance.now() - lastFaceT > 600;
+  const now = performance.now();
+  const detectorRunning = firstFaceAttemptT > 0 && now - firstFaceAttemptT > 600;
+  const stale = wantAny && detectorRunning && now - lastFaceT > 600;
   noFaceBadgeEl.hidden = !stale;
 }
 
@@ -5225,6 +5234,7 @@ async function loop() {
   const wantFace = showMesh || showMask || Face.iron || Face.privacy || Face.style;
   let faceRes = null;
   if (wantFace && faceLm && video.readyState >= 2) {
+    if (firstFaceAttemptT === 0) firstFaceAttemptT = performance.now();
     faceRes = faceLm.detectForVideo(video, now);
   }
   if (faceRes && faceRes.faceLandmarks && faceRes.faceLandmarks.length) {
