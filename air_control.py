@@ -4635,12 +4635,15 @@ class App:
             cv2.line(img, lm[a], lm[b], (90, 110, 140), 1, cv2.LINE_AA)
         for x, y in lm:
             cv2.circle(img, (x, y), 4, (180, 180, 220), -1, cv2.LINE_AA)
-        col = C["accent"]
-        if self.pinch.active.get(hand.label, False):
-            col = C["good"]
+        # Iter 140: thicken the thumb-tip cue when pinching so the
+        # 'grabbed' state reads stronger than 'hovering'. col stays C["good"]
+        # (green) while pinching; line jumps from 1px to 2px.
+        is_pinch = self.pinch.active.get(hand.label, False)
+        col = C["good"] if is_pinch else C["accent"]
+        line_w = 2 if is_pinch else 1
         cv2.circle(img, hand.tip, 11, col, 2, cv2.LINE_AA)
         cv2.circle(img, hand.thumb, 7, col, 1, cv2.LINE_AA)
-        cv2.line(img, hand.thumb, hand.tip, col, 1, cv2.LINE_AA)
+        cv2.line(img, hand.thumb, hand.tip, col, line_w, cv2.LINE_AA)
         trail = self.tip_trail[hand.label]
         trail.append(hand.tip)
         for i in range(1, len(trail)):
