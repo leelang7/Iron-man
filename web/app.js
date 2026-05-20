@@ -4185,7 +4185,8 @@ function drawHand(lms, label) {
 
 // ============================================================ MediaPipe
 let handLm = null, faceLm = null, visionRoot = null;
-let showMesh = false, showMask = false;
+// showMesh persisted across reloads (Iter 96) — same pattern as face_iron/privacy/style.
+let showMesh = Prefs.get("show_mesh", "false") === "true", showMask = false;
 
 async function initVision() {
   statusEl.textContent = "loading mediapipe…";
@@ -4621,7 +4622,7 @@ addEventListener("keydown", async (e) => {
     }
     return;
   }
-  if      (k === "m") { showMesh = !showMesh; if (showMesh) await ensureFaceLm(); }
+  if      (k === "m") { showMesh = !showMesh; Prefs.set("show_mesh", showMesh); if (showMesh) await ensureFaceLm(); }
   else if (k === "f" || k === "p") {
     // 'P' is the canonical privacy key (matches air_control.py); 'F' kept as alias.
     Face.privacy = !Face.privacy;
@@ -5186,6 +5187,12 @@ async function loop() {
   try {
     await startCam();
     await initVision();
+    // If any face-dependent overlay was persisted on (Iter 92/93/96), eagerly
+    // load the face landmarker now so it works immediately after boot instead
+    // of waiting for the user to re-toggle the key.
+    if (showMesh || Face.iron || Face.privacy || Face.style) {
+      ensureFaceLm().catch(() => {});
+    }
     Topo.layoutClusters(true);
     Orbit.layout(true);
     ActivityLog.init();
