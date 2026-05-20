@@ -1465,7 +1465,13 @@ class Dwell {
 
 // ============================================================ top tabs
 const MODES = ["FILES", "ORBIT", "TOPO", "PAINT"];
-let modeIdx = 1;   // start in ORBIT (true 3D, cv2 parity)
+// Restore last active mode (Iter 95). Clamped against MODES.length so a
+// stale index from an older build can never crash.
+let modeIdx = (() => {
+  const raw = parseInt(Prefs.get("modeIdx", "1"), 10);
+  return Number.isFinite(raw) && raw >= 0 && raw < MODES.length ? raw : 1;
+})();
+function setModeIdx(i) { modeIdx = i; Prefs.set("modeIdx", i); }
 const tabDwell = new Dwell(600, 28);
 let tabDwellProg = 0;
 let tabDwellTarget = null;
@@ -1506,7 +1512,7 @@ function updateTabs(hands) {
   tabDwellTarget = target;
   if (fired && target != null) {
     if (modeIdx !== target) { SFX.modeSwitch(); ModeWipe.fire(); }
-    modeIdx = target;
+    setModeIdx(target);
   }
 }
 
@@ -4270,7 +4276,7 @@ canvas.addEventListener("mousedown", (e) => {
     for (let i = 0; i < MODES.length; i++) {
       const r = tabRects()[i];
       if (pos.x >= r.x1 && pos.x <= r.x2 && pos.y >= r.y1 && pos.y <= r.y2) {
-        modeIdx = i;
+        setModeIdx(i);
         return;
       }
     }
@@ -4690,11 +4696,11 @@ addEventListener("keydown", async (e) => {
       await undoLast();
     }
   }
-  else if (k === "tab") { e.preventDefault(); modeIdx = (modeIdx + 1) % MODES.length; SFX.modeSwitch(); ModeWipe.fire(); }
-  else if (k === "1") { if (modeIdx !== 0) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 0; }
-  else if (k === "2") { if (modeIdx !== 1) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 1; }
-  else if (k === "3") { if (modeIdx !== 2) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 2; }
-  else if (k === "4") { if (modeIdx !== 3) { SFX.modeSwitch(); ModeWipe.fire(); } modeIdx = 3; }
+  else if (k === "tab") { e.preventDefault(); setModeIdx((modeIdx + 1) % MODES.length); SFX.modeSwitch(); ModeWipe.fire(); }
+  else if (k === "1") { if (modeIdx !== 0) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(0); }
+  else if (k === "2") { if (modeIdx !== 1) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(1); }
+  else if (k === "3") { if (modeIdx !== 2) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(2); }
+  else if (k === "4") { if (modeIdx !== 3) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(3); }
   else if (k === "/") {
     SFX.muted = !SFX.muted;
     Prefs.set("muted", SFX.muted);
