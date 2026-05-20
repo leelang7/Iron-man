@@ -2651,13 +2651,16 @@ class FilesMode:
         Clamps source_scroll if files were removed since last frame.
         Iter 180: respects the live filter — narrowed list is what the
         renderer + hit-tests see, and scroll is forced to 0 while
-        filtered so the matched files always start at the top."""
+        filtered so the matched files always start at the top.
+        Iter 197: footer pad bumped from 22 to 54 to reserve room for the
+        Timeline strip — one row fewer fits, but the strip pays for itself
+        with always-visible chronology."""
         x1, x2 = 30, 320
         y1 = 130
         gap, row = 8, 60
-        # Usable vertical span inside SOURCE_RECT, leaving room for the
-        # bottom return hint.
-        usable = (self.SOURCE_RECT[3] - 22) - y1
+        # Usable vertical span inside SOURCE_RECT, leaving room for both
+        # the return-hint footer and the Timeline strip at the bottom.
+        usable = (self.SOURCE_RECT[3] - 54) - y1
         max_rows = max(1, (usable + gap) // (row + gap))
         pool = self.visible_source_files()
         total = len(pool)
@@ -3183,7 +3186,9 @@ class FilesMode:
         if total > max_rows:
             track_x = self.SOURCE_RECT[2] - 14
             track_y1 = 130
-            track_y2 = self.SOURCE_RECT[3] - 26
+            # Iter 197: also end the scroll track above the Timeline strip
+            # so the thumb doesn't extend behind the chronology dots.
+            track_y2 = self.SOURCE_RECT[3] - 58
             cv2.rectangle(img, (track_x, track_y1), (track_x + 4, track_y2),
                           (50, 46, 64), -1)
             frac_h = max_rows / total
@@ -3443,6 +3448,62 @@ class FilesMode:
                     return ((zx1 + zx2) // 2, zy1 + 32)
             return None
         render_delta_badges(img, _files_center)
+
+        # Iter 197: TIMELINE STRIP — horizontal mtime density plot at the
+        # bottom of the source panel (parity w/ web Iter 196). Each source
+        # file plots a small colored dot positioned by its mtime between
+        # the oldest and the newest. Pairs with Iter 195 age brightness:
+        # brightness = HOW OLD (absolute), strip = WHEN relative to peers.
+        if self.source_files and len(self.source_files) >= 2:
+            sx1 = self.SOURCE_RECT[0] + 14
+            sx2 = self.SOURCE_RECT[2] - 14
+            sy2 = self.SOURCE_RECT[3] - 8
+            sy1 = sy2 - 24
+            pts = []
+            min_t, max_t = float("inf"), float("-inf")
+            for p in self.source_files:
+                try:
+                    mt = p.stat().st_mtime
+                except OSError:
+                    mt = time.time()
+                pts.append((p, mt))
+                if mt < min_t: min_t = mt
+                if mt > max_t: max_t = mt
+            if min_t == max_t:
+                max_t = min_t + 1
+            # Track line
+            cv2.line(img, (sx1, (sy1 + sy2) // 2),
+                     (sx2, (sy1 + sy2) // 2),
+                     (60, 60, 70), 1, cv2.LINE_AA)
+            # End ticks
+            cv2.line(img, (sx1, sy1), (sx1, sy2),
+                     (90, 160, 200), 1, cv2.LINE_AA)
+            cv2.line(img, (sx2, sy1), (sx2, sy2),
+                     (90, 160, 200), 1, cv2.LINE_AA)
+            cy = (sy1 + sy2) // 2
+            now = time.time()
+            for p, mt in pts:
+                tval = (mt - min_t) / (max_t - min_t)
+                x = int(sx1 + (sx2 - sx1) * tval)
+                if mt > now - 3600:
+                    col = C["accent"]
+                else:
+                    col = EXT_COLORS.get(p.suffix.lower(),
+                                          (180, 180, 180))
+                cv2.circle(img, (x, cy), 3, col, -1, cv2.LINE_AA)
+            # Endpoint labels: oldest left, newest right, caption center.
+            text(img, _format_age(min_t), (sx1, sy2 + 12),
+                 0.36, (140, 140, 140), 1)
+            right_label = _format_age(max_t)
+            (rw, _), _ = cv2.getTextSize(right_label,
+                                         cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
+            text(img, right_label, (sx2 - rw, sy2 + 12),
+                 0.36, (140, 140, 140), 1)
+            caption = f"TIMELINE  *  {len(pts)} files"
+            (cw_, _), _ = cv2.getTextSize(caption,
+                                          cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
+            text(img, caption, ((sx1 + sx2) // 2 - cw_ // 2, sy2 + 12),
+                 0.36, (100, 100, 110), 1)
 
         # Iter 188: LASSO render. Sits above everything else so an
         # in-progress polygon overlays the source panel cleanly.
