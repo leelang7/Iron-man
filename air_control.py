@@ -4770,6 +4770,10 @@ class App:
                 if isinstance(mode, PaintMode) and mode.current is not None:
                     mode.current = None
                     consumed = True
+                # Iter 130: audible click whenever ESC actually consumed
+                # something. Mirrors the web SFX.click() on ESC cancel.
+                if consumed:
+                    SFX.click()
                 if not consumed:
                     break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
