@@ -1969,15 +1969,24 @@ function drawTrashModal() {
   ctx.textAlign = "center";
   ctx.fillStyle = "#ff7c8a";
   ctx.font = "600 22px 'JetBrains Mono', monospace";
-  ctx.fillText(`TRASH ${pendingTrash.files.length} FILE${pendingTrash.files.length > 1 ? "S" : ""}`,
-               W / 2, my + 50);
+  // Iter 146: single-file trash names the file directly in the title;
+  // mirrors cv2 Iter 145.
+  const n = pendingTrash.files.length;
+  const title = n === 1
+    ? `TRASH  ${pendingTrash.files[0]}`
+    : `TRASH ${n} FILES`;
+  ctx.fillText(title, W / 2, my + 50);
   ctx.fillStyle = "#bbb";
   ctx.font = "12px 'JetBrains Mono', monospace";
   ctx.fillText(`${pendingTrash.confirmHand === "L" ? "LEFT" : "RIGHT"} FIST = CONFIRM   ·   PALM / WAIT = CANCEL`,
                W / 2, my + 78);
-  ctx.fillStyle = "#888";
-  ctx.font = "11px 'JetBrains Mono', monospace";
-  ctx.fillText(pendingTrash.files.join("  ·  "), W / 2, my + 102);
+  // Suppress the duplicate file-list row when the title already names the
+  // single file; for 2+ files keep the joined preview row.
+  if (n > 1) {
+    ctx.fillStyle = "#888";
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText(pendingTrash.files.join("  ·  "), W / 2, my + 102);
+  }
   // Countdown bar
   ctx.fillStyle = "rgba(255,124,138,0.35)";
   ctx.fillRect(mx + 20, my + mh - 18, mw - 40, 4);
