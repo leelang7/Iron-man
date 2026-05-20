@@ -2531,6 +2531,13 @@ const Files = {
         drawScrollbar(z.x2 - 6, z.y1 + padTop2,
                       z.y2 - 18 - (z.y1 + padTop2),
                       c.files.length, zw_.maxRows, zw_.top, c.color);
+        // Iter 158: faint '(drop files here)' placeholder for empty zones
+        // so the panel doesn't look like a render bug. Parity with cv2.
+        if (!c.files.length) {
+          ctx.fillStyle = "rgba(160, 160, 175, 0.55)";
+          ctx.font = "11px 'JetBrains Mono', monospace";
+          ctx.fillText("(drop files here)", z.x1 + 18, z.y1 + 92);
+        }
       }
     }
 

@@ -2476,7 +2476,12 @@ class FilesMode:
                 text(img, ("DROP HERE" if hover else "drop -> two-hand confirm"),
                      (x1 + 18, y2 - 16), 0.5, C["muted"])
             elif not hover:
-                pass  # the "+N more" or chips already fill the hint slot
+                # Iter 158: empty target zones get a faint placeholder so
+                # the panel doesn't read as a render gap. Non-empty zones
+                # already have chips or '+N more' filling the slot.
+                if not self.target_files.get(name, []):
+                    text(img, "(drop files here)", (x1 + 18, y1 + 96),
+                         0.42, (90, 90, 100))
             else:
                 text(img, "DROP HERE", (x2 - 110, y2 - 16), 0.5, col, 2)
         self.success_flash = [(n, t) for (n, t) in self.success_flash if time.time() - t < 0.7]
