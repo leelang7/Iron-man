@@ -70,18 +70,38 @@ so it's hard to miss.
 | Key       | Effect                                                  |
 | --------- | ------------------------------------------------------- |
 | `O`       | open a real workspace folder (Chrome / Edge FSA)        |
+| `Shift+O` | eject workspace, return to demo files                   |
 | `Z`       | undo last move (also restores from trash)               |
 | `Shift+Z` | undo every op on the stack                              |
 | `I`       | iron-man helmet overlay (mutually exclusive with `P`)   |
 | `P`       | privacy mosaic over your face                           |
 | `S`       | style overlay (scanlines + vignette)                    |
 | `M`       | face-mesh tesselation wireframe                         |
-| `R`       | reset / re-scatter the current mode                     |
+| `R`       | reset / re-scatter current mode + ease cam back to home |
+| `X`       | cycle Files sort: name -> size -> mtime                 |
+| `D`       | toggle hand-debug strip (pinch ratio / state / conf%)   |
+| `[` / `]` | decrease / increase camera feed opacity                 |
+| `L`       | activity history overlay (persisted across reloads)     |
+| `Shift+L` | clear persisted activity history                        |
+| `E`       | copy activity history to clipboard (tab-separated)      |
 | `/`       | toggle UI sound effects                                 |
 | `?` / `H` | in-app help overlay                                     |
-| `1`/`2`/`3`/`4` | jump to Files / Orbit / Topo / Paint              |
+| `1`/`2`/`3`/`4` | jump to Files / Orbit / Topo / Paint (persisted)  |
 | `TAB`     | next mode                                               |
-| `ESC`     | close the browser tab / window                          |
+| `ESC`     | layered cancel: close help, history, trash modal, or grab |
+
+## What persists
+
+State carried across reloads via `localStorage` (key prefix `aircontrol.`):
+
+- active mode, Files sort, paint color, camera opacity, sound-muted flag
+- face overlay toggles (`I` / `P` / `S` / `M`)
+- hand-debug strip visibility (`D`)
+- activity history (capped to 50 entries; render shows newest 6)
+- last picked workspace folder (handle stored in IndexedDB; auto-re-attaches
+  if browser still has permission)
+- a `hasLaunched` flag — present after first ever launch so the help
+  overlay only auto-opens once
 
 ## Mouse fallback
 
