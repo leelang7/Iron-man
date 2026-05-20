@@ -4446,6 +4446,7 @@ const Help = {
         ["? or H", "this overlay"],
         ["L", "full activity history (persisted)"],
         ["Shift+L", "clear persisted history"],
+        ["E", "copy activity history to clipboard"],
         ["ESC", "close help / history / trash modal"],
       ],
     },
@@ -4539,6 +4540,35 @@ addEventListener("keydown", async (e) => {
     Help.visible = !Help.visible;
     if (Help.visible) History.visible = false;
     SFX.click();
+    return;
+  }
+  if (k === "e") {
+    // Copy persisted ActivityLog to clipboard as plain text. One row
+    // per dispatch: ISO timestamp, kind, source -> destination, files.
+    const items = ActivityLog.items;
+    if (!items.length) {
+      Toasts.push("nothing to copy", "#888", 1200);
+      SFX.click();
+      return;
+    }
+    const lines = ["timestamp\tkind\tfrom -> to\tfiles"];
+    for (const it of items) {
+      const ts = new Date(it.ts).toISOString();
+      const arrow = it.kind === "trash"
+        ? it.fromName + " -> trash"
+        : it.fromName + " -> " + it.toName;
+      lines.push([ts, it.kind, arrow, it.files.join(", ")].join("\t"));
+    }
+    const text = lines.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      Toasts.push("copied " + items.length + " row" + (items.length === 1 ? "" : "s"),
+                  "#a0ff7c", 1500);
+      SFX.click();
+    } catch {
+      Toasts.push("clipboard write failed", "#ff7c8a", 1800);
+      SFX.click();
+    }
     return;
   }
   if (k === "l") {
