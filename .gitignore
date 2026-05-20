@@ -20,3 +20,6 @@ iron_man.png
 
 # Claude runtime artifacts (scheduled wakeups etc.)
 .claude/
+
+# cv2 user-preferences sidecar (Iter 78)
+air_control_prefs.json

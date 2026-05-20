@@ -34,9 +34,39 @@ import heapq
 import send2trash
 import threading
 import queue as _queue
+import json
 from collections import deque, OrderedDict
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+# ============================================================
+# User prefs sidecar
+# ============================================================
+# Small JSON file alongside this script that persists user-toggled state
+# (cam brightness, Files sort mode, etc) across launches. Fail-soft on any
+# read / write error so a missing or corrupted file never crashes the app.
+_PREFS_PATH = Path(__file__).resolve().parent / "air_control_prefs.json"
+
+
+def prefs_load():
+    try:
+        if _PREFS_PATH.exists():
+            with _PREFS_PATH.open("r", encoding="utf-8") as f:
+                return json.load(f) or {}
+    except Exception:
+        pass
+    return {}
+
+
+def prefs_save(prefs):
+    try:
+        with _PREFS_PATH.open("w", encoding="utf-8") as f:
+            json.dump(prefs, f, indent=2)
+    except Exception:
+        pass
+
+
+_PREFS = prefs_load()
 
 # winsound is Windows-only and stdlib. Import is best-effort so non-Windows
 # environments still run; on those platforms SFX silently no-ops.
@@ -1903,7 +1933,9 @@ class FilesMode:
         self.pending_trash = None  # (path, target_tuple, start_ts, confirm_hand)
         # Sort mode cycled via X. Mutates the in-memory file lists in place
         # so hit-tests + rendering stay in sync without a separate view.
-        self.sort_mode = "name"    # "name" | "size" | "mtime"
+        # Restored from sidecar prefs (Iter 78).
+        saved = str(_PREFS.get("sort_mode", "name"))
+        self.sort_mode = saved if saved in ("name", "size", "mtime") else "name"
         self.refresh()
 
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
@@ -1932,6 +1964,8 @@ class FilesMode:
         self._sort_files(self.source_files)
         for k, files in self.target_files.items():
             self._sort_files(files)
+        _PREFS["sort_mode"] = self.sort_mode
+        prefs_save(_PREFS)
         return self.sort_mode
 
     def refresh(self):
@@ -4080,7 +4114,12 @@ class App:
         # Camera feed brightness multiplier. Default 0.38 matches the
         # original hard-coded fade ((frame * 38 // 100)). [ / ] keys
         # adjust live; mirrors the web Iter 71 cam-opacity control.
-        self.cam_brightness = 0.38
+        # Restored from sidecar prefs JSON (Iter 78) so the last setting
+        # survives relaunches.
+        try:
+            self.cam_brightness = float(_PREFS.get("cam_brightness", 0.38))
+        except (TypeError, ValueError):
+            self.cam_brightness = 0.38
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -4464,10 +4503,14 @@ class App:
                     SFX.click()
             elif k == ord('['):
                 self.cam_brightness = max(0.05, self.cam_brightness - 0.10)
+                _PREFS["cam_brightness"] = self.cam_brightness
+                prefs_save(_PREFS)
                 _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
                 SFX.click()
             elif k == ord(']'):
                 self.cam_brightness = min(1.00, self.cam_brightness + 0.10)
+                _PREFS["cam_brightness"] = self.cam_brightness
+                prefs_save(_PREFS)
                 _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
                 SFX.click()
         self.cap.release()
