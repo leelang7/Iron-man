@@ -5087,6 +5087,11 @@ async function loop() {
   lastT = now;
   fps = fps * 0.9 + (1000 / Math.max(1, dt)) * 0.1;
   fpsEl.textContent = fps.toFixed(0) + " fps";
+  // Adaptive color cue (Iter 102): green ≥30, gold 20-29, red <20.
+  // Cheap visual hint that perf is degrading without needing the chart open.
+  fpsEl.style.color = fps >= 30 ? "var(--green)"
+                    : fps >= 20 ? "var(--gold)"
+                    : "var(--red)";
   FpsChart.push(fps);
   // Mirror the undo-stack depth into the bottom HUD hint.
   {

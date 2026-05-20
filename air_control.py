@@ -4310,7 +4310,12 @@ class App:
             rounded_rect(img, (rx - bw, 24), (rx, 60), C["bad"], radius=10, thickness=-1)
             text_center(img, "MUTED  \\", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
             rx -= bw + 10
-        text(img, f"{self.fps:4.1f} FPS", (rx - 90, 48), 0.5, C["muted"])
+        # Adaptive fps color (Iter 102): green >=30, gold 20-29, red <20.
+        # Parity with web's fps element; gives a perf cue at a glance.
+        fps_col = (C["good"] if self.fps >= 30
+                   else (60, 180, 240) if self.fps >= 20    # BGR gold-ish
+                   else (90, 100, 240))                     # BGR red-pink
+        text(img, f"{self.fps:4.1f} FPS", (rx - 90, 48), 0.5, fps_col)
 
     HELP_SECTIONS = [
         ("MODES", [
