@@ -2451,6 +2451,17 @@ const HoverTip = {
   startMs: 0,
   pos: null,
   DWELL_MS: 400,
+  // Iter 191: two-stage escalation. At STAGE2_MS the tip grows to also
+  // show the head of the file (text lines or an image thumbnail). The
+  // longer you look, the more it tells you — TRIZ continuous useful
+  // action that costs nothing on quick passes.
+  STAGE2_MS: 1200,
+  contentKind: null,    // "text" | "image" | "binary" | "no-workspace" | "error" | null
+  contentText: null,    // up to 4 lines
+  contentImg: null,     // HTMLImageElement
+  _contentObjectUrl: null,
+  _contentLoading: false,
+  _contentFor: null,    // [from.name, file] tuple this content was fetched for
   // Suppress conditions: actively carrying, lasso open, modal up.
   _suppressed() {
     if (Files.grab) return true;
@@ -2461,8 +2472,61 @@ const HoverTip = {
     if (modeIdx !== 0) return true;
     return false;
   },
+  _clearContent() {
+    if (this._contentObjectUrl) {
+      try { URL.revokeObjectURL(this._contentObjectUrl); } catch {}
+    }
+    this._contentObjectUrl = null;
+    this.contentKind = null;
+    this.contentText = null;
+    this.contentImg = null;
+    this._contentLoading = false;
+    this._contentFor = null;
+  },
+  async _fetchContent(file, from) {
+    const key = [from.name, file];
+    this._contentLoading = true;
+    if (!WS.handle || !WS.subs[from.name]) {
+      this.contentKind = "no-workspace";
+      this._contentLoading = false;
+      this._contentFor = key;
+      return;
+    }
+    try {
+      const fh = await WS.subs[from.name].getFileHandle(file);
+      const f  = await fh.getFile();
+      const ext = (file.includes(".") ? file.split(".").pop() : "").toLowerCase();
+      const IMG = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+      const TXT = new Set([
+        "txt", "md", "py", "js", "ts", "tsx", "jsx", "json", "yaml", "yml",
+        "csv", "html", "css", "log", "xml", "sh", "bat", "ini", "toml",
+        "rs", "go", "java", "c", "cpp", "h", "hpp", "rb", "php"]);
+      if (IMG.has(ext) && f.size <= 4 * 1024 * 1024) {
+        this._contentObjectUrl = URL.createObjectURL(f);
+        const img = new Image();
+        img.src = this._contentObjectUrl;
+        this.contentImg = img;
+        this.contentKind = "image";
+      } else if (TXT.has(ext) || (f.type && f.type.startsWith("text/"))) {
+        const txt = await f.slice(0, 1024).text();
+        this.contentText = txt.split("\n").slice(0, 4).map(
+          ln => ln.length > 80 ? ln.slice(0, 78) + "…" : ln);
+        this.contentKind = "text";
+      } else {
+        this.contentKind = "binary";
+      }
+    } catch (err) {
+      this.contentKind = "error";
+    } finally {
+      this._contentLoading = false;
+      this._contentFor = key;
+    }
+  },
   tick() {
-    if (this._suppressed()) { this.file = null; return; }
+    if (this._suppressed()) {
+      if (this.file) this._clearContent();
+      this.file = null; return;
+    }
     // Try every pointer in order: hand fingertips first (more intentional),
     // mouse cursor last (so a parked mouse doesn't auto-trigger).
     const ptrs = [];
@@ -2475,13 +2539,24 @@ const HoverTip = {
       const h = Files.hitTest(p);
       if (h) { hit = h; hitPos = p; break; }
     }
-    if (!hit) { this.file = null; return; }
+    if (!hit) {
+      if (this.file) this._clearContent();
+      this.file = null; return;
+    }
     if (this.file !== hit.file || this.from !== hit.from) {
       this.file = hit.file;
       this.from = hit.from;
       this.startMs = performance.now();
+      this._clearContent();
     }
     this.pos = hitPos;
+    // Kick off content fetch as soon as we cross the stage-2 threshold.
+    const dwell = performance.now() - this.startMs;
+    if (dwell >= this.STAGE2_MS
+        && this.contentKind === null
+        && !this._contentLoading) {
+      this._fetchContent(this.file, this.from);
+    }
   },
   render() {
     if (!this.file || !this.pos) return;
@@ -2495,21 +2570,51 @@ const HoverTip = {
     const ageTxt  = meta && meta.mtime ? formatTimeAgo(meta.mtime) : "";
     const dot = this.file.lastIndexOf(".");
     const ext = (dot > 0 ? this.file.slice(dot + 1) : "").toUpperCase();
+    // Iter 191: stage-2 layout grows the tip downward to fit content.
+    const stage2 = dwell >= this.STAGE2_MS && this.contentKind !== null;
+    let contentLines = [];
+    if (stage2 && this.contentKind === "text" && this.contentText) {
+      contentLines = this.contentText;
+    } else if (stage2 && this.contentKind === "no-workspace") {
+      contentLines = ["preview needs a workspace (press O)"];
+    } else if (stage2 && this.contentKind === "binary") {
+      contentLines = ["binary file"];
+    } else if (stage2 && this.contentKind === "error") {
+      contentLines = ["preview unavailable"];
+    }
+    const imgReady = stage2 && this.contentKind === "image"
+                   && this.contentImg && this.contentImg.complete
+                   && this.contentImg.naturalWidth > 0;
     ctx.save();
     ctx.globalAlpha = alpha;
-    // Position the tip up-and-right of the pointer; clamp to canvas.
-    const padX = 12, padY = 8;
+    const padX = 12;
     ctx.font = "12px 'JetBrains Mono', monospace";
     const nameW = ctx.measureText(this.file).width;
     ctx.font = "10px 'JetBrains Mono', monospace";
     const subStr = [ext || "?", sizeTxt, ageTxt].filter(Boolean).join("  ·  ");
     const subW = ctx.measureText(subStr).width;
-    const tipW = Math.min(W - 40, Math.max(160, Math.max(nameW, subW) + padX * 2 + 12));
-    const tipH = 44;
+    let lineW = 0;
+    for (const ln of contentLines) {
+      lineW = Math.max(lineW, ctx.measureText(ln).width);
+    }
+    // Stage-2 width: extra room for content lines + optional image col.
+    const imgW = imgReady ? 90 : 0;
+    const imgPad = imgReady ? 12 : 0;
+    const headerW = Math.max(nameW, subW);
+    const bodyW = Math.max(lineW, headerW);
+    const tipW = Math.min(W - 40, Math.max(160,
+      bodyW + imgW + imgPad + padX * 2 + 12));
+    const headerH = 44;
+    const lineH = 14;
+    const bodyH = stage2
+      ? (Math.max(contentLines.length * lineH, imgReady ? 70 : 0) + 10)
+      : 0;
+    const tipH = headerH + bodyH;
     let x = this.pos.x + 18;
     let y = this.pos.y - tipH - 12;
     if (x + tipW > W - 8) x = this.pos.x - tipW - 18;
     if (y < 8) y = this.pos.y + 18;
+    if (y + tipH > H - 8) y = Math.max(8, H - 8 - tipH);
     // Backdrop
     ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
     ctx.shadowBlur = 8;
@@ -2519,14 +2624,15 @@ const HoverTip = {
     ctx.strokeStyle = "rgba(124, 214, 255, 0.45)";
     ctx.lineWidth = 1;
     strokeRound(x + 0.5, y + 0.5, tipW - 1, tipH - 1, 8);
-    // Extension color stripe (left edge)
+    // Extension color stripe (left edge), full height
     ctx.fillStyle = EXT_COLOR(ext);
     ctx.fillRect(x + 4, y + 6, 4, tipH - 12);
     // Filename (truncated to fit if extreme)
     ctx.fillStyle = "#f0f0f0";
     ctx.font = "12px 'JetBrains Mono', monospace";
     let name = this.file;
-    while (ctx.measureText(name).width > tipW - padX * 2 - 16 && name.length > 8) {
+    const nameMaxW = tipW - padX * 2 - 16 - imgW - imgPad;
+    while (ctx.measureText(name).width > nameMaxW && name.length > 8) {
       name = name.slice(0, -2);
     }
     if (name !== this.file) name = name.slice(0, -1) + "…";
@@ -2535,6 +2641,47 @@ const HoverTip = {
     ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.fillText(subStr, x + padX + 8, y + 34);
+    // Stage-2: divider + content
+    if (stage2) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y + headerH);
+      ctx.lineTo(x + tipW - 8, y + headerH);
+      ctx.stroke();
+      const cx = x + padX + 8;
+      const cy0 = y + headerH + 6;
+      if (imgReady) {
+        const iw = this.contentImg.naturalWidth;
+        const ih = this.contentImg.naturalHeight;
+        const sc = Math.min(imgW / iw, 70 / ih);
+        const dw = iw * sc, dh = ih * sc;
+        const ix = x + tipW - imgW - 8 + (imgW - dw) / 2;
+        const iy = cy0 + (70 - dh) / 2;
+        ctx.drawImage(this.contentImg, ix, iy, dw, dh);
+      }
+      if (contentLines.length) {
+        ctx.fillStyle = "#bbb";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        for (let i = 0; i < contentLines.length; i++) {
+          ctx.fillText(contentLines[i], cx, cy0 + 12 + i * lineH);
+        }
+      } else if (this.contentKind === "image" && !imgReady) {
+        // Loading state during decode
+        ctx.fillStyle = "#666";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillText("decoding image…", cx, cy0 + 16);
+      } else if (this._contentLoading) {
+        ctx.fillStyle = "#666";
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillText("loading…", cx, cy0 + 16);
+      }
+    } else if (dwell >= this.STAGE2_MS - 200) {
+      // Hint that more is coming: a thin progress bar across the bottom
+      // edge of the tip showing the dwell crawling toward stage 2.
+      const pct = Math.min(1, (dwell - (this.STAGE2_MS - 200)) / 200);
+      ctx.fillStyle = "rgba(124, 214, 255, 0.55)";
+      ctx.fillRect(x + 8, y + tipH - 3, (tipW - 16) * pct, 2);
+    }
     ctx.restore();
   },
 };
