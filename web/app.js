@@ -2729,6 +2729,85 @@ const HoverTip = {
   },
 };
 
+// Iter 196: TIMELINE STRIP — a horizontal mtime density plot at the
+// bottom of the source panel. Each source file plots a small colored dot
+// (extension color) positioned by its mtime between the oldest and the
+// newest in the list. Pairs with Iter 195's age brightness: brightness
+// tells you "how old", the timeline tells you "when relative to the
+// rest". Read-only for now; a scrubber/filter pass can layer on top.
+const Timeline = {
+  H: 30,
+  PAD_TOP: 6,
+  render() {
+    if (modeIdx !== 0) return;
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    if (!src || src.files.length < 2) return;
+    const r = Files.sourceRect();
+    const x1 = r.x1 + 14;
+    const x2 = r.x2 - 14;
+    const y2 = r.y2 - 8;
+    const y1 = y2 - this.H + this.PAD_TOP;
+    // Collect (file, mtime) pairs. Files with no meta fall back to "now"
+    // so a brand-new file with no st_mtime sample still plots somewhere
+    // sensible (the right edge).
+    const pts = [];
+    let minT = Infinity, maxT = -Infinity;
+    for (const f of src.files) {
+      const m = _META.get(src.name + "/" + f);
+      const mt = (m && m.mtime) || Date.now();
+      pts.push({ file: f, mtime: mt });
+      if (mt < minT) minT = mt;
+      if (mt > maxT) maxT = mt;
+    }
+    if (minT === maxT) {
+      // All files share an mtime — show as a single centered cluster
+      // instead of a meaningless flat line. Still useful to confirm
+      // "the inbox is all one batch."
+      maxT = minT + 1;
+    }
+    ctx.save();
+    // Track line
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x1, (y1 + y2) / 2);
+    ctx.lineTo(x2, (y1 + y2) / 2);
+    ctx.stroke();
+    // End ticks
+    ctx.strokeStyle = "rgba(124, 214, 255, 0.45)";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1); ctx.lineTo(x1, y2);
+    ctx.moveTo(x2, y1); ctx.lineTo(x2, y2);
+    ctx.stroke();
+    // Dots
+    const cy = (y1 + y2) / 2;
+    for (const p of pts) {
+      const t = (p.mtime - minT) / (maxT - minT);
+      const x = x1 + (x2 - x1) * t;
+      const dot = (p.mtime > maxT - 3600 * 1000) ? "#7cd6ff"  // <1h: accent
+                  : EXT_COLOR((p.file.includes(".") ? p.file.split(".").pop()
+                               : "").toUpperCase());
+      ctx.fillStyle = dot;
+      ctx.beginPath();
+      ctx.arc(x, cy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Endpoint labels: oldest on the left, newest on the right.
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.font = "9px 'JetBrains Mono', monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(formatTimeAgo(minT), x1, y2 + 9);
+    ctx.textAlign = "right";
+    ctx.fillText(formatTimeAgo(maxT), x2, y2 + 9);
+    // Caption
+    ctx.fillStyle = "rgba(255, 255, 255, 0.30)";
+    ctx.textAlign = "center";
+    ctx.fillText("TIMELINE  ·  " + pts.length + " files", (x1 + x2) / 2, y2 + 9);
+    ctx.textAlign = "left";
+    ctx.restore();
+  },
+};
+
 // ============================================================ FILES mode
 const Files = {
   grab: null,    // { file, fromCluster, byHand, x, y }
@@ -2793,19 +2872,23 @@ const Files = {
   },
   // Iter 170: unified source-panel layout so hitTest and render iterate
   // the same list with the same scroll window (filter forces top=0).
+  // Iter 196: footer pad bumped from 22 to 54 to make room for the
+  // Timeline strip at the bottom of the panel. One row fewer fits, but
+  // the strip pays for itself with always-visible chronology.
   _sourceLayout() {
     const src = CLUSTER_DEFS.find(c => c.name === "source");
     const r = this.sourceRect();
     const visible = this.visibleSourceFiles(src);
     const padTop = 56;
+    const padBot = 54;
     let sw;
     if (this.filter) {
       const rowH = 28, gap = 6;
-      const usable = r.y2 - r.y1 - padTop - 22;
+      const usable = r.y2 - r.y1 - padTop - padBot;
       const maxRows = Math.max(1, Math.floor((usable + gap) / (rowH + gap)));
       sw = { top: 0, maxRows, rowH, gap };
     } else {
-      sw = this._scrollWin(src, r, padTop, 22);
+      sw = this._scrollWin(src, r, padTop, padBot);
     }
     return { src, r, visible, padTop, sw };
   },
@@ -6836,6 +6919,10 @@ async function loop() {
   else if (mode === "ORBIT") Orbit.render();
   else if (mode === "TOPO")  Topo.render();
   else if (mode === "PAINT") Paint.render();
+  // Iter 196: timeline strip rides at the bottom of the source panel in
+  // FILES mode. Renders after the panel so its dots overlay the footer
+  // padding reserved by _sourceLayout (padBot bumped to 54).
+  if (mode === "FILES") Timeline.render();
 
   // +/- delta badges floating above receiving / source clusters. Resolver
   // depends on the active mode -- Files uses 2D zone rects, Orbit / Topo
