@@ -316,7 +316,9 @@ def draw_target_ping(img, center, color):
 # gesture feels acknowledged on cv2 too. Mirrors web Iter 21 vocabulary.
 class _CV2_SFX:
     def __init__(self):
-        self.muted = False
+        # Restore mute state from the prefs sidecar (Iter 78). Defaults to
+        # unmuted if missing or malformed.
+        self.muted = bool(_PREFS.get("muted", False))
         self._q = _queue.Queue(maxsize=16)
         if _winsound is not None:
             t = threading.Thread(target=self._worker, daemon=True)
@@ -4562,6 +4564,8 @@ class App:
             elif k in (ord('\\'), ord('|')):
                 # Mute toggle. '/' is already taken for help on cv2.
                 SFX.muted = not SFX.muted
+                _PREFS["muted"] = SFX.muted
+                prefs_save(_PREFS)
                 _set_undo_toast("sound: off" if SFX.muted else "sound: on")
                 if not SFX.muted:
                     SFX.click()
