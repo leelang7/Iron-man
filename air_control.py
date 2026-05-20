@@ -4268,6 +4268,13 @@ class App:
             rounded_rect(img, (rx - bw, 24), (rx, 60), (90, 90, 120), radius=10, thickness=-1)
             text_center(img, "PRIVACY  P", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
             rx -= bw + 10
+        # Persistent muted indicator: parity with the web Iter 98 badge.
+        # The transient toast still fires on toggle; this is the always-on cue.
+        if SFX.muted:
+            bw = 90
+            rounded_rect(img, (rx - bw, 24), (rx, 60), C["bad"], radius=10, thickness=-1)
+            text_center(img, "MUTED  \\", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
+            rx -= bw + 10
         text(img, f"{self.fps:4.1f} FPS", (rx - 90, 48), 0.5, C["muted"])
 
     HELP_SECTIONS = [
