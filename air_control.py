@@ -4237,7 +4237,13 @@ class App:
         # Independent of iron_man / privacy; can run alongside.
         self.style = bool(_PREFS.get("style", False))
         # Help overlay (toggled with '?' / 'H'). Single in-app reference.
-        self.help_visible = False
+        # Iter 115: surface it automatically on first ever launch so new
+        # users see the gesture vocabulary without needing to know '?'.
+        # Stamped via the sidecar prefs and never auto-opened again.
+        self.help_visible = not bool(_PREFS.get("has_launched", False))
+        if self.help_visible:
+            _PREFS["has_launched"] = True
+            prefs_save(_PREFS)
         # Camera feed brightness multiplier. Default 0.38 matches the
         # original hard-coded fade ((frame * 38 // 100)). [ / ] keys
         # adjust live; mirrors the web Iter 71 cam-opacity control.

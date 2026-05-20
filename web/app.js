@@ -5332,6 +5332,13 @@ async function loop() {
     refreshModeHint();
     loading.classList.add("hidden");
     Boot.begin();
+    // Iter 115: surface the help overlay automatically on first ever
+    // launch so a new user sees the gesture / key vocabulary without
+    // having to know to press '?'. Stamped once and never again.
+    if (Prefs.get("hasLaunched", "false") !== "true") {
+      Help.visible = true;
+      Prefs.set("hasLaunched", "true");
+    }
     requestAnimationFrame(loop);
     // Best-effort: silently re-attach to the last-used workspace if the
     // user previously granted persistent permission. Runs after the boot
