@@ -4708,6 +4708,14 @@ addEventListener("keydown", async (e) => {
     for (const m of [Files, Orbit, Topo]) {
       if (m && m.grab) { m.grab = null; consumed = true; }
     }
+    // Iter 129: also close the active paint stroke (parity w/ cv2 Iter 128).
+    // The just-drawn segment stays on the canvas; the next index-down
+    // gesture starts a fresh stroke instead of extending the previous one.
+    if (Paint && Paint.strokes.length &&
+        Paint.strokes[Paint.strokes.length - 1].length) {
+      Paint.strokes.push([]);
+      consumed = true;
+    }
     if (consumed) { SFX.click(); return; }
   }
   // '?' is Shift+/ -- match e.key directly for the shifted form.
