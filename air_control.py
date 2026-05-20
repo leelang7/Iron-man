@@ -3089,6 +3089,11 @@ class PaintMode:
         self.cursor_pos = rh.tip
         if rh.is_palm:
             if not self._last_palm:
+                # Iter 154: parity with web — fire SFX.click on the palm
+                # clear and fist undo edges so the gesture has an audible
+                # confirmation matching the visual canvas change.
+                if self.strokes:
+                    SFX.click()
                 self.canvas[:] = 0
                 self.strokes.clear()
                 self.current = None
@@ -3099,6 +3104,7 @@ class PaintMode:
             if not self._last_fist and self.strokes:
                 self.strokes.pop()
                 self._rebuild()
+                SFX.click()
             self._last_fist = True
             self.current = None
             return rh.tip
