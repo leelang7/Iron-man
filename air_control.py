@@ -4807,6 +4807,7 @@ class App:
             ("X", "Files sort: name -> size -> mtime"),
             ("F", "Files filter (type to narrow, Esc clears)"),
             ("V", "peek file under fingertip (text / image)"),
+            ("A", "auto-sort source by extension affinity"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -5351,6 +5352,69 @@ class App:
                         SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
+            elif k in (ord('a'), ord('A')):
+                # Iter 183: AUTO-SORT. One keystroke flows every source file
+                # to its highest-affinity target (suggest_target) in a
+                # staggered visual cascade. Files with no extension-match
+                # affinity stay in source. The whole batch lands as a single
+                # entry on the undo stack, so Z reverses the entire sort in
+                # one shot. TRIZ 'universality' — one gesture, many ops.
+                if isinstance(mode, FilesMode):
+                    src_rect = mode.SOURCE_RECT
+                    from_xy = ((src_rect[0] + src_rect[2]) // 2,
+                               (src_rect[1] + src_rect[3]) // 2)
+                    moved = []
+                    skipped = 0
+                    # Snapshot so we can mutate source_files via shutil.move.
+                    for src in list(mode.source_files):
+                        sug = mode.suggest_target(src, "source")
+                        if sug is None:
+                            skipped += 1
+                            continue
+                        zname, zcol, _zkind, (zx1, zy1, zx2, zy2) = sug
+                        dst_dir = FILES_WORKSPACE / zname
+                        try:
+                            if src.parent.resolve() == dst_dir.resolve():
+                                continue
+                            dst = mode._unique_dest(src, dst_dir)
+                            shutil.move(str(src), str(dst))
+                            moved.append((dst, src, zname, zcol,
+                                          (zx1 + zx2) // 2, (zy1 + zy2) // 2))
+                        except OSError:
+                            pass
+                    if moved:
+                        # Staggered cascade: each successive flight gets a
+                        # slightly longer life so the eye reads them as a
+                        # wave rather than a simultaneous teleport.
+                        for i, (dst, original_src, zname, zcol, cx, cy) in enumerate(moved):
+                            life = 0.50 + 0.06 * i
+                            push_flight(from_xy, (cx, cy), zcol,
+                                        original_src.name, life=life)
+                            push_shockwave((cx, cy), zcol, r1=70,
+                                           life=0.42, width=2)
+                            mode.parts.burst((cx, cy), zcol, n=22, speed=5)
+                            push_delta_badge(zname, +1)
+                            push_delta_badge("source", -1)
+                            stats_bump("move")
+                        push_undo([(dst, original_src)
+                                   for (dst, original_src, *_r) in moved])
+                        push_activity("source", "auto-sort",
+                                      [original_src.name
+                                       for (_d, original_src, *_r) in moved],
+                                      "move")
+                        SFX.drop()
+                        tail = f", {skipped} kept" if skipped else ""
+                        _set_undo_toast(f"auto-sort: {len(moved)} moved{tail}")
+                        mode.refresh()
+                    else:
+                        if skipped:
+                            _set_undo_toast(
+                                f"auto-sort: no affinity match ({skipped} files kept)")
+                        else:
+                            _set_undo_toast("auto-sort: source already empty")
+                        SFX.click()
+                else:
+                    _set_undo_toast("auto-sort: switch to FILES mode first")
             elif k == ord('['):
                 # Iter 156: tag the toast with '(min)' when the clamp held so
                 # the user knows further presses won't darken further.
