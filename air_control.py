@@ -3009,7 +3009,13 @@ class GraphMode:
         text(img, f"src {s}   dst {d}   nodes {len(self.nodes)}   edges {len(self.edges)}",
              (260, 130), 0.5, C["muted"])
 
-        text(img, "Point: hover ALG / node / empty space (dwell)  |  Pinch: drag, drop on node = toggle edge, drop in empty = move  |  Double-dwell CLEAR to wipe",
+        # Iter 139: split the bottom-of-canvas hint into two stacked lines
+        # so it scans more like a tip card than a 150-char banner ribbon.
+        text(img, "Point: hover ALG / node / empty space (dwell)  ·  "
+                  "Double-dwell CLEAR to wipe",
+             (250, H - 68), 0.42, C["muted"])
+        text(img, "Pinch: drag a node, drop on another = toggle edge, "
+                  "drop in empty space = move",
              (250, H - 50), 0.42, C["muted"])
 
 
