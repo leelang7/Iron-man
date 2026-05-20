@@ -3164,8 +3164,8 @@ class PaintMode:
         text(img, "PAINT",          (32, 152), 0.4, C["muted"])
         text(img, "index           draw",       (32, 174), 0.42, C["fg"])
         text(img, "two fingers     new stroke", (32, 192), 0.42, C["fg"])
-        text(img, "fist            undo",       (32, 210), 0.42, C["fg"])
-        text(img, "palm            clear all",  (32, 228), 0.42, C["fg"])
+        text(img, "fist / Z        undo",       (32, 210), 0.42, C["fg"])
+        text(img, "palm / Shift+Z  clear all",  (32, 228), 0.42, C["fg"])
         text(img, "pinch tighter = thinner",    (32, 246), 0.40, C["muted"])
 
 

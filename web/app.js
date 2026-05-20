@@ -4202,8 +4202,8 @@ const Paint = {
     ctx.fillStyle = "#dcdcdc";
     ctx.fillText("index           draw",      32, 172);
     ctx.fillText("two fingers     new stroke", 32, 190);
-    ctx.fillText("fist            undo",      32, 208);
-    ctx.fillText("palm            clear all", 32, 226);
+    ctx.fillText("fist / Z        undo",      32, 208);
+    ctx.fillText("palm / Shift+Z  clear all", 32, 226);
     ctx.fillStyle = "#666";
     ctx.fillText("pinch tighter = thinner brush", 32, 244);
   },
