@@ -5211,6 +5211,7 @@ const Help = {
         ["X", "cycle Files sort (name / size / mtime)"],
         ["F", "filter source files by name (Files mode)"],
         ["V", "peek file content (text / image) under cursor"],
+        ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -5439,6 +5440,95 @@ addEventListener("keydown", async (e) => {
     // Shows first 8 KB of text, or an image thumbnail, in a modal.
     await Preview.tryPeekAtCursor();
     SFX.click();
+  }
+  else if (k === "a") {
+    // Iter 184: AUTO-SORT (parity w/ cv2 Iter 183). One keystroke flows
+    // every source file to its highest-affinity cluster in a staggered
+    // visual cascade. Files with no affinity stay in source. Groups by
+    // destination so each destination becomes one UndoStack entry —
+    // Z reverses one group, Shift+Z reverses the whole sort in one go.
+    if (modeIdx !== 0) {
+      Toasts.push("auto-sort: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    if (!src || !src.files.length) {
+      Toasts.push("auto-sort: source already empty", "#888", 1100);
+      SFX.click(); return;
+    }
+    // file -> destination cluster (or null = no affinity, leave in source)
+    const plan = new Map();
+    let skipped = 0;
+    for (const f of src.files) {
+      const sug = Files.suggestTarget(f, src);
+      if (!sug) { skipped++; continue; }
+      plan.set(f, sug);
+    }
+    if (!plan.size) {
+      Toasts.push("auto-sort: no affinity match (" + skipped + " files kept)",
+                  "#888", 1300);
+      SFX.click(); return;
+    }
+    // Group files by destination so each dst becomes one undo entry.
+    const byDst = new Map();
+    for (const [f, dst] of plan) {
+      if (!byDst.has(dst)) byDst.set(dst, []);
+      byDst.get(dst).push(f);
+    }
+    const srcRect = Files.sourceRect();
+    const fromX = (srcRect.x1 + srcRect.x2) / 2;
+    const fromY = (srcRect.y1 + srcRect.y2) / 2;
+    const zones = Files.zoneRects();
+    let i = 0;
+    let totalMoved = 0;
+    for (const [dst, batch] of byDst) {
+      // Visual move + UndoStack push (matches the regular dispatch path)
+      for (const f of batch) {
+        src.files = src.files.filter(x => x !== f);
+        if (!dst.files.includes(f)) dst.files.push(f);
+      }
+      ActivityLog.push(src.name, dst.name, batch, "move");
+      UndoStack.push(src, dst, batch, "move");
+      Pulses.push(src, dst);
+      Stats.bump("move", batch.length);
+      DeltaBadges.push(src, -batch.length);
+      DeltaBadges.push(dst, +batch.length);
+      // Per-group flight + shockwave so the eye sees a cascade rather
+      // than a teleport — stagger life so they don't all land at once.
+      const zone = zones.find(z => z.cluster === dst);
+      if (zone) {
+        const dcx = (zone.x1 + zone.x2) / 2;
+        const dcy = (zone.y1 + zone.y2) / 2;
+        // Stagger lifetime in ms so flights trail apart as a wave.
+        // Flights.push expects ms (it does `opts.life || 420`).
+        const life = 550 + 100 * i;
+        Flights.push({
+          file: batch.length === 1 ? batch[0] : (batch.length + " files"),
+          color: dst.color,
+          x: fromX, y: fromY, tx: dcx, ty: dcy,
+          life,
+        });
+        Shockwave.push(dcx, dcy, dst.color);
+        Particles.burst(dcx, dcy, dst.color, 18 + 4 * batch.length, null);
+      }
+      // Real FS move when a workspace is attached.
+      if (WS.handle) enqueueOp("auto-sort", async () => {
+        for (const f of batch) {
+          try { await realMove(src.name, dst.name, f); } catch (e) {}
+        }
+      });
+      flashCluster(dst, 900);
+      totalMoved += batch.length;
+      i++;
+    }
+    SFX.drop(totalMoved);
+    Toasts.push(
+      "auto-sort: " + totalMoved + " moved" +
+      (skipped ? ", " + skipped + " kept" : "") +
+      "  (Z = undo group, Shift+Z = undo all)",
+      "#7cd6ff", 2000);
+    if (Orbit.initialized) Orbit.rebuildNodes();
+    if (Topo.initialized)  Topo.rebuildNodes();
   }
   else if (k === "t") {
     // Iter 175: tag/untag hovered source file for batch dispatch.

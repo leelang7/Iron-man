@@ -73,6 +73,7 @@ so it's hard to miss.
 | --------- | ------------------------------------------------------- |
 | `F`       | filter source list by name — type to narrow, Esc clears |
 | `V`       | peek file under cursor (text head / image thumbnail)    |
+| `A`       | auto-sort source by extension affinity (Shift+Z undoes all) |
 | `C`       | copy file content to clipboard (text body / image / name) |
 | `N`       | download hovered (or tagged batch) to OS Downloads      |
 | `Shift+S` | share hovered file via OS share sheet (Web Share API)   |
