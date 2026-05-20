@@ -4307,6 +4307,7 @@ class App:
             ("R", "reset current mode"),
             ("X", "cycle Files sort (name/size/mtime)"),
             ("[ / ]", "darken / brighten camera feed"),
+            ("\\  |", "toggle UI sound"),
             ("?  H  /", "this overlay"),
             ("ESC", "cancel modal / close help / quit"),
         ]),
