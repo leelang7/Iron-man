@@ -126,6 +126,69 @@ function resize() {
 resize();
 addEventListener("resize", () => { resize(); Topo.layoutClusters(true); Orbit.layout(true); });
 
+// Iter 177: OS -> browser drag-drop import. Drag any file (or several)
+// from the OS file manager onto the canvas and they land in source.
+// Visual: ImportRim.active flag drives a pulsing cyan ring around the
+// source panel while a drag is over the document.
+const ImportRim = { active: false };
+addEventListener("dragenter", (e) => {
+  if (e.dataTransfer && e.dataTransfer.types &&
+      e.dataTransfer.types.includes("Files")) {
+    ImportRim.active = true;
+  }
+});
+addEventListener("dragover", (e) => {
+  // preventDefault on dragover is REQUIRED to allow the subsequent drop.
+  if (e.dataTransfer && e.dataTransfer.types &&
+      e.dataTransfer.types.includes("Files")) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    ImportRim.active = true;
+  }
+});
+addEventListener("dragleave", (e) => {
+  // Only deactivate when the drag really leaves the window (clientX/Y at edges).
+  if (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= W || e.clientY >= H) {
+    ImportRim.active = false;
+  }
+});
+addEventListener("drop", async (e) => {
+  if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  ImportRim.active = false;
+  const files = Array.from(e.dataTransfer.files);
+  if (!WS.handle) {
+    // Demo mode: just register filenames in the source CLUSTER_DEFS so
+    // they appear in the UI. Nothing hits disk.
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    let added = 0;
+    for (const f of files) {
+      if (!src.files.includes(f.name)) { src.files.push(f.name); added++; }
+    }
+    Files.applySort();
+    Toasts.push("imported " + added + " into demo source (no FSA)", "#ffd07c", 1800);
+    SFX.armed();
+    return;
+  }
+  let added = 0;
+  for (const f of files) {
+    const name = await importBlobToSource(f).catch(() => null);
+    if (name) {
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (!src.files.includes(name)) src.files.push(name);
+      added++;
+    }
+  }
+  Files.applySort();
+  if (Orbit.initialized) Orbit.rebuildNodes();
+  if (Topo.initialized)  Topo.rebuildNodes();
+  Toasts.push("imported " + added + " into source", "#a0ff7c", 1800);
+  SFX.armed();
+  // Force the visible source list to re-render — also makes sure the
+  // empty-state placeholder disappears immediately on the first import.
+  if (modeIdx !== 0) setModeIdx(0);
+});
+
 // ============================================================ shared data
 const CLUSTER_DEFS = [
   { name: "source",  color: "#7cd6ff", kind: "move",
@@ -2097,6 +2160,35 @@ async function realTrash(fromName, fileName) {
   await moveFileFS(src, dst, fileName);
 }
 
+// Iter 177: write a File blob (dragged in from OS file manager, or any
+// other source) into workspace/source. Resolves the name collisions by
+// appending '-N' suffixes so we never silently overwrite a user file.
+async function importBlobToSource(file) {
+  if (!WS.handle || !WS.subs.source) return null;
+  const sourceDir = WS.subs.source;
+  let target = file.name;
+  // Walk through '-1', '-2', ... until we find an unused name.
+  try { await sourceDir.getFileHandle(target); }
+  catch { /* no clash, original name is fine */ return await _writeBlob(sourceDir, target, file); }
+  const dot = target.lastIndexOf(".");
+  const stem = dot > 0 ? target.slice(0, dot) : target;
+  const ext  = dot > 0 ? target.slice(dot)    : "";
+  for (let i = 1; i < 1000; i++) {
+    const candidate = stem + "-" + i + ext;
+    try { await sourceDir.getFileHandle(candidate); }
+    catch { return await _writeBlob(sourceDir, candidate, file); }
+  }
+  return null;
+}
+async function _writeBlob(dir, name, blob) {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w  = await fh.createWritable();
+  await w.write(await blob.arrayBuffer());
+  await w.close();
+  _META.set("source/" + name, { size: blob.size, mtime: blob.lastModified || Date.now() });
+  return name;
+}
+
 // ============================================================ trash confirm
 const TRASH_CONFIRM_MS = 3000;
 const pendingTrash = { active: false, files: [], target: null,
@@ -2711,6 +2803,25 @@ const Files = {
     ctx.restore();
     // Rim + return-mode highlight
     const returning = this.grab && this.grab.from !== src;
+    // Iter 177: import-drag rim — pulse cyan when an OS drag is over the
+    // page, so the user sees "drop here to import" visually.
+    if (typeof ImportRim !== "undefined" && ImportRim.active) {
+      const breath = 0.6 + 0.4 * Math.sin(performance.now() / 200);
+      ctx.save();
+      ctx.shadowColor = "rgba(160, 220, 255, 0.9)";
+      ctx.shadowBlur = 12 + 14 * breath;
+      ctx.strokeStyle = "rgba(160, 220, 255, " + (0.6 + 0.4 * breath).toFixed(3) + ")";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      strokeRound(r.x1 - 4, r.y1 - 4, sw + 8, sh + 8, 16);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(160, 220, 255, " + (0.85 * breath).toFixed(3) + ")";
+      ctx.font = "600 13px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("↓ DROP TO IMPORT", (r.x1 + r.x2) / 2, r.y1 - 12);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
     ctx.strokeStyle = returning ? "#7cd6ff" : "rgba(124,214,255,0.32)";
     ctx.lineWidth = returning ? 2 : 1;
     if (returning) ctx.setLineDash([5, 4]);
@@ -5104,6 +5215,7 @@ const Help = {
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
         ["Shift+T", "tag all currently visible source files (honors F filter)"],
+        ["drag-drop", "drop OS files on the page to import them into source"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
