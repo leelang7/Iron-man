@@ -3160,13 +3160,23 @@ class PaintMode:
             cv2.circle(img, (cx, cy), self.cursor_w + 4, self.color, 1,
                        cv2.LINE_AA)
         # Legend panel (left). Matches the rest of the HUD chrome.
+        # Iter 137: split each row into two text() calls with absolute x
+        # for the verb column so cv2's proportional font (FONT_HERSHEY_DUPLEX)
+        # doesn't smear the columns out of alignment.
         panel(img, (20, 130), (260, 252), alpha=0.72)
-        text(img, "PAINT",          (32, 152), 0.4, C["muted"])
-        text(img, "index           draw",       (32, 174), 0.42, C["fg"])
-        text(img, "two fingers     new stroke", (32, 192), 0.42, C["fg"])
-        text(img, "fist / Z        undo",       (32, 210), 0.42, C["fg"])
-        text(img, "palm / Shift+Z  clear all",  (32, 228), 0.42, C["fg"])
-        text(img, "pinch tighter = thinner",    (32, 246), 0.40, C["muted"])
+        text(img, "PAINT", (32, 152), 0.4, C["muted"])
+        gx, vx = 32, 160                   # gesture column / verb column
+        rows = [
+            ("index",          "draw"),
+            ("two fingers",    "new stroke"),
+            ("fist / Z",       "undo"),
+            ("palm / Shift+Z", "clear all"),
+        ]
+        for i, (g, v) in enumerate(rows):
+            y = 174 + i * 18
+            text(img, g, (gx, y), 0.42, C["fg"])
+            text(img, v, (vx, y), 0.42, C["fg"])
+        text(img, "pinch tighter = thinner", (32, 246), 0.40, C["muted"])
 
 
 # ============================================================
