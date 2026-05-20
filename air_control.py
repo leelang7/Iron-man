@@ -4882,12 +4882,15 @@ class App:
                     _set_undo_toast("source refreshed")
                     SFX.click()
             elif k in (ord('i'), ord('I')):
+                # Iter 152: parity with web Iter 151 — toast + click on toggle.
                 self.iron_man = not self.iron_man
                 if self.iron_man:
                     self.privacy = False
                 _PREFS["iron_man"] = self.iron_man
                 _PREFS["privacy"] = self.privacy
                 prefs_save(_PREFS)
+                _set_undo_toast("iron-man: on" if self.iron_man else "iron-man: off")
+                SFX.click()
             elif k in (ord('p'), ord('P')):
                 self.privacy = not self.privacy
                 if self.privacy:
@@ -4895,10 +4898,14 @@ class App:
                 _PREFS["iron_man"] = self.iron_man
                 _PREFS["privacy"] = self.privacy
                 prefs_save(_PREFS)
+                _set_undo_toast("privacy: on" if self.privacy else "privacy: off")
+                SFX.click()
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style
                 _PREFS["style"] = self.style
                 prefs_save(_PREFS)
+                _set_undo_toast("style: on" if self.style else "style: off")
+                SFX.click()
             elif k == ord('z'):
                 # In Paint mode Z pops the last stroke (matches fist gesture);
                 # everywhere else it undoes the last file op.
