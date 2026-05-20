@@ -2492,6 +2492,8 @@ class GraphMode:
         if fired and target_id is not None:
             kind = target_id[0]
             if kind == "alg":
+                if self.alg != target_id[1]:
+                    SFX.click()
                 self.alg = target_id[1]
             elif kind == "btn":
                 if target_id[1] == "RUN":
@@ -2514,10 +2516,12 @@ class GraphMode:
                 else:
                     self.src, self.dst = i, None
                 self.parts.burst(active_pointer, C["accent"], n=14, speed=4)
+                SFX.click()
             elif kind == "add":
                 self.nodes.append([active_pointer[0], active_pointer[1], self.next_id])
                 self.next_id += 1
                 self.parts.burst(active_pointer, C["node"], n=18, speed=5)
+                SFX.click()
 
         # --- pinch drag (move node / toggle edge) ---
         if rh is not None:
@@ -2569,6 +2573,7 @@ class GraphMode:
 
     def start_animation(self):
         if self.src is None or self.src >= len(self.nodes): return
+        SFX.drop()                              # algorithm launch cue
         adj = self._adj()
         steps = []
         self._final_path = []
@@ -2687,8 +2692,13 @@ class GraphMode:
 
     def reset_or_wipe(self):
         if time.time() - self._last_reset < 1.0:
+            # Hard wipe: drop both nodes and edges. Audio cue matches the
+            # gravity of the action.
             self.nodes.clear(); self.edges.clear(); self.next_id = 0
             self.src = self.dst = None
+            SFX.trash()
+        else:
+            SFX.click()
         self.animation = None
         self._render_state = None
         self._final_path = []
