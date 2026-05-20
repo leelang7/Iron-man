@@ -4054,7 +4054,7 @@ class OrbitMode:
         text(img, "ORBIT", (38, 124), 0.6, C["muted"], 2)
         text(img, "palm  (any hand)   pan",   (38, 154), 0.45, C["fg"])
         text(img, "both palms         zoom",  (38, 176), 0.45, C["fg"])
-        text(img, "fist  (any hand)   reset", (38, 198), 0.45, C["fg"])
+        text(img, "fist / R           reset", (38, 198), 0.45, C["fg"])
         text(img, "point + dwell      open",  (38, 220), 0.45, C["fg"])
         text(img, "pinch folder       drag",  (38, 242), 0.45, C["fg"])
 
