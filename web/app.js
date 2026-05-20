@@ -1298,16 +1298,27 @@ const Pinch = {
 const Face = { iron: false, privacy: false, style: false };
 
 // ============================================================ hand classify
-function classifyHands(lmsArr) {
+// Per-hand confidence from the latest detector result. Indexed by L/R after
+// the same mirrored-x classification as classifyHands. drawHandDebug reads
+// these to surface detection quality in the bottom HUD strip.
+const HandConf = { L: 0, R: 0 };
+
+function classifyHands(lmsArr, handednessArr) {
   const out = { L: null, R: null };
+  HandConf.L = 0; HandConf.R = 0;
   if (!lmsArr || !lmsArr.length) return out;
   // Higher mirrored-x = farther right on screen = user's right hand.
-  const arr = lmsArr.map(l => ({ l, mx: 1 - l[0].x })).sort((a, b) => a.mx - b.mx);
-  if (arr.length === 1) {
-    out[arr[0].mx < 0.5 ? "L" : "R"] = arr[0].l;
+  const entries = lmsArr.map((l, i) => {
+    const h = handednessArr && handednessArr[i] && handednessArr[i][0];
+    return { l, mx: 1 - l[0].x, score: (h && h.score) || 0 };
+  }).sort((a, b) => a.mx - b.mx);
+  if (entries.length === 1) {
+    const lab = entries[0].mx < 0.5 ? "L" : "R";
+    out[lab] = entries[0].l;
+    HandConf[lab] = entries[0].score;
   } else {
-    out.L = arr[0].l;
-    out.R = arr[1].l;
+    out.L = entries[0].l;       HandConf.L = entries[0].score;
+    out.R = entries[1].l;       HandConf.R = entries[1].score;
   }
   return out;
 }
@@ -4817,7 +4828,10 @@ function drawHandDebug(hands) {
                     isPoint(lms)    ? "POINT" : "—";
       const col = Pinch.on[lab] ? "#a0ff7c" : "#7cd6ff";
       ctx.fillStyle = col;
-      ctx.fillText(`${lab}  ratio ${r.toFixed(2)}   ${state}`, x, py + 17);
+      const conf = HandConf[lab] || 0;
+      const confPct = Math.round(conf * 100);
+      ctx.fillText(`${lab}  ratio ${r.toFixed(2)}   ${state}   conf ${confPct}%`,
+                   x, py + 17);
     }
     x += PW / 2;
   }
@@ -4896,7 +4910,7 @@ async function loop() {
   let hands = { L: null, R: null };
   if (video.readyState >= 2 && handLm) {
     const res = handLm.detectForVideo(video, now);
-    hands = classifyHands(res.landmarks);
+    hands = classifyHands(res.landmarks, res.handednesses);
   }
   if (hands.L || hands.R) IdleHint.mark();
   // Mouse fallback: synth a right-hand pinch at the cursor when LMB is held.

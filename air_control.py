@@ -900,6 +900,11 @@ class Tracker:
         )
         self.smoother = Smoother(alpha=0.55)
 
+    # Per-hand detector confidence -- updated by process() and read by
+    # _draw_hand_debug so the user can see "the detector found my hand
+    # but is only 0.42 sure" type signals.
+    last_conf = {"Left": 0.0, "Right": 0.0}
+
     def process(self, bgr):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         rgb.flags.writeable = False
@@ -907,6 +912,9 @@ class Tracker:
         h, wd = bgr.shape[:2]
         infos = {"Left": None, "Right": None}
         seen = set()
+        # Reset confidences each frame; if a hand is missing it's 0.
+        self.last_conf["Left"] = 0.0
+        self.last_conf["Right"] = 0.0
         if res.multi_hand_landmarks:
             # Screen-X based labeling. MediaPipe's handedness classifier is
             # unreliable when only one hand is in view and sometimes flips on
@@ -915,18 +923,29 @@ class Tracker:
             # and the hand on the RIGHT side is the user's right hand. So we
             # just sort detected wrists by x and assign labels.
             detected = []
-            for hand_lms in res.multi_hand_landmarks:
+            for i, hand_lms in enumerate(res.multi_hand_landmarks):
                 wrist_x = hand_lms.landmark[0].x  # normalized
-                detected.append((wrist_x, hand_lms))
+                # Detector's own confidence for this hand. The label MediaPipe
+                # assigned is unreliable for us (see above) but the score is
+                # still meaningful as a detection-quality signal.
+                score = 0.0
+                try:
+                    score = float(res.multi_handedness[i].classification[0].score)
+                except Exception:
+                    pass
+                detected.append((wrist_x, hand_lms, score))
             detected.sort(key=lambda d: d[0])
             if len(detected) == 1:
                 # single hand: choose label by which half it's in
                 lab = "Left" if detected[0][0] < 0.5 else "Right"
                 infos[lab] = HandInfo(detected[0][1].landmark, lab, wd, h, self.smoother)
+                self.last_conf[lab] = detected[0][2]
                 seen.add(lab)
             else:
                 infos["Left"] = HandInfo(detected[0][1].landmark, "Left", wd, h, self.smoother)
                 infos["Right"] = HandInfo(detected[1][1].landmark, "Right", wd, h, self.smoother)
+                self.last_conf["Left"] = detected[0][2]
+                self.last_conf["Right"] = detected[1][2]
                 seen.update(("Left", "Right"))
         for lab in ("Left", "Right"):
             if lab not in seen:
@@ -4213,7 +4232,9 @@ class App:
                     state, col = "POINT", C["accent"]
                 else:
                     state, col = "",      C["fg"]
-                text(img, f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  {state}",
+                conf = self.tracker.last_conf.get(label, 0.0)
+                text(img, (f"{label[0]}  ratio {h.pinch_ratio:.2f}  span {int(h.span):3d}  "
+                           f"{state}  conf {int(conf * 100):3d}%"),
                      (x, H - 13), 0.42, col, thick=2 if pa else 1)
             x += 270
 
