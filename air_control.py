@@ -2186,6 +2186,28 @@ class FilesMode:
                 best, best_n = (name, col, kind, rect), n
         return best
 
+    def duplicate_targets(self, path, src_name):
+        """Iter 186: every (non-trash, non-source-cluster) target whose
+        contents include a file with the same lowercase basename. Returns
+        a set of cluster names. The drop will still succeed (the _unique_dest
+        rename appends (1), (2)...) but the warning halo lets the user
+        bail out if the rename would be a surprise. TRIZ 'prior
+        counteraction' — flag the collision before commit."""
+        if path is None:
+            return set()
+        target_name = path.name.lower()
+        out = set()
+        for name, _col, kind, _rect in self._target_rects():
+            if kind == "trash":
+                continue
+            if name == src_name:
+                continue
+            for p in self.target_files.get(name, []):
+                if p.name.lower() == target_name:
+                    out.add(name)
+                    break
+        return out
+
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
 
     def _sort_files(self, files):
@@ -2823,6 +2845,17 @@ class FilesMode:
             if suggested is not None:
                 _sn, sug_col, _sk, (sx1, sy1, sx2, sy2) = suggested
                 sug_xy = ((sx1 + sx2) // 2, (sy1 + sy2) // 2, sug_col)
+            # Iter 186: DUPLICATE warning halo — every target that already
+            # contains a file with the same basename as the carried one
+            # gets a yellow ring + 'DUPLICATE' tag. The drop still works
+            # (_unique_dest appends (1)/(2)/...), but the user is informed.
+            dupes = self.duplicate_targets(self.grabbed_path, self.grabbed_from)
+            dupe_centers = []
+            warn_col = (60, 200, 240)  # BGR gold/amber
+            for name, _col, _kind, (zx1, zy1, zx2, zy2) in self._target_rects():
+                if name in dupes:
+                    dupe_centers.append(((zx1 + zx2) // 2,
+                                         (zy1 + zy2) // 2))
             # Background pings on every target + proximity halo
             for cx, cy, col in candidates:
                 draw_target_ping(img, (cx, cy), col)
@@ -2844,6 +2877,21 @@ class FilesMode:
                 (tw, _), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
                 text(img, tag, (sx - tw // 2, sy - radius - 12),
                      0.40, scol, 1)
+            # Iter 186: DUPLICATE warning halos (rendered after SUGGESTED so
+            # if a target is BOTH suggested and a duplicate, the amber ring
+            # sits visually on top — the warning trumps the suggestion).
+            for dx, dy in dupe_centers:
+                d_breath = 0.5 + 0.5 * math.sin(time.time() * 5.4)
+                d_radius = int(70 + 6 * d_breath)
+                d_glow = img.copy()
+                cv2.circle(d_glow, (dx, dy), d_radius + 6, warn_col, 6, cv2.LINE_AA)
+                cv2.addWeighted(d_glow, 0.35 + 0.25 * d_breath, img,
+                                1 - (0.35 + 0.25 * d_breath), 0, img)
+                cv2.circle(img, (dx, dy), d_radius, warn_col, 2, cv2.LINE_AA)
+                tag = "DUPLICATE"
+                (tw, _), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+                text(img, tag, (dx - tw // 2, dy + d_radius + 22),
+                     0.40, warn_col, 1)
             # Foreground aim beam to the nearest
             best = None
             best_d = float("inf")

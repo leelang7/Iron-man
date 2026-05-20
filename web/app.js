@@ -2366,6 +2366,24 @@ const Files = {
     }
     return bestN > 0 ? best : null;
   },
+  // Iter 186: every (non-trash, non-source-cluster) target that already
+  // contains a file with the same lowercase basename as the carried one.
+  // Drives the DUPLICATE warning halo — drop logic is unchanged
+  // (writeBlob's unique-name suffixing still produces 'name (1).ext'),
+  // but the user is warned BEFORE the surprise rename.
+  duplicateTargets(file, srcCluster) {
+    if (!file) return new Set();
+    const lower = file.toLowerCase();
+    const out = new Set();
+    for (const c of CLUSTER_DEFS) {
+      if (c === srcCluster) continue;
+      if (c.kind === "trash") continue;
+      for (const f of c.files) {
+        if (f.toLowerCase() === lower) { out.add(c); break; }
+      }
+    }
+    return out;
+  },
   // Iter 170: unified source-panel layout so hitTest and render iterate
   // the same list with the same scroll window (filter forces top=0).
   _sourceLayout() {
@@ -3044,10 +3062,14 @@ const Files = {
       // an extra "magnet" pulse on top of the regular ping/halo. The flag
       // is consumed by the inner loop just below.
       const suggested = this.suggestTarget(this.grab.file, this.grab.from);
+      // Iter 186: every target that already contains the same basename
+      // gets a DUPLICATE warning halo. TRIZ 'prior counteraction'.
+      const dupes = this.duplicateTargets(this.grab.file, this.grab.from);
       for (const t of candidates) {
         const z = this.zoneRects().find(zr => zr.cluster.color === t.color
                                               && (zr.x1 + zr.x2) / 2 === t.x);
         t.suggested = !!(suggested && z && z.cluster === suggested);
+        t.duplicate = !!(z && dupes.has(z.cluster));
       }
       // Background pings on every target + proximity halo
       const cursor = { x: this.grab.x, y: this.grab.y };
@@ -3074,6 +3096,28 @@ const Files = {
           ctx.font = "600 9px 'JetBrains Mono', monospace";
           ctx.textAlign = "center";
           ctx.fillText("SUGGESTED", t.x, t.y - 64);
+          ctx.textAlign = "left";
+        }
+        if (t.duplicate) {
+          // Iter 186: DUPLICATE warning halo — amber ring renders AFTER
+          // the SUGGESTED block so when both apply (same-ext cluster also
+          // has a same-name file) the warning sits visually on top.
+          const dBreath = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+          const dRadius = 70 + 6 * dBreath;
+          ctx.save();
+          ctx.shadowColor = "#ffd07c";
+          ctx.shadowBlur = 16 + 10 * dBreath;
+          ctx.strokeStyle = "#ffd07c";
+          ctx.globalAlpha = 0.5 + 0.35 * dBreath;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, dRadius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+          ctx.fillStyle = "#ffd07c";
+          ctx.font = "600 9px 'JetBrains Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillText("DUPLICATE", t.x, t.y + dRadius + 14);
           ctx.textAlign = "left";
         }
       }
