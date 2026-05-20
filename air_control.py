@@ -4964,16 +4964,24 @@ class App:
                     _set_undo_toast("sort: " + new_mode)
                     SFX.click()
             elif k == ord('['):
+                # Iter 156: tag the toast with '(min)' when the clamp held so
+                # the user knows further presses won't darken further.
+                before = self.cam_brightness
                 self.cam_brightness = max(0.05, self.cam_brightness - 0.10)
                 _PREFS["cam_brightness"] = self.cam_brightness
                 prefs_save(_PREFS)
-                _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
+                pct = int(self.cam_brightness * 100)
+                tag = "  (min)" if self.cam_brightness == 0.05 and before == 0.05 else ""
+                _set_undo_toast(f"cam: {pct}%{tag}")
                 SFX.click()
             elif k == ord(']'):
+                before = self.cam_brightness
                 self.cam_brightness = min(1.00, self.cam_brightness + 0.10)
                 _PREFS["cam_brightness"] = self.cam_brightness
                 prefs_save(_PREFS)
-                _set_undo_toast(f"cam: {int(self.cam_brightness * 100)}%")
+                pct = int(self.cam_brightness * 100)
+                tag = "  (max)" if self.cam_brightness == 1.00 and before == 1.00 else ""
+                _set_undo_toast(f"cam: {pct}%{tag}")
                 SFX.click()
             elif k in (ord('d'), ord('D')):
                 # Iter 107: toggle the bottom hand-debug strip. ON for new

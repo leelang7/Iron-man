@@ -4939,7 +4939,12 @@ addEventListener("keydown", async (e) => {
     const next = Math.max(0.05, Math.min(0.95, cur + step));
     video.style.opacity = next.toFixed(2);
     Prefs.set("camOpacity", next.toFixed(2));
-    Toasts.push("cam: " + Math.round(next * 100) + "%", "#7cd6ff", 700);
+    // Iter 156: tag '(min)' / '(max)' when the clamp held so the user
+    // knows further presses won't move the value.
+    let tag = "";
+    if (next === cur && step < 0) tag = "  (min)";
+    else if (next === cur && step > 0) tag = "  (max)";
+    Toasts.push("cam: " + Math.round(next * 100) + "%" + tag, "#7cd6ff", 700);
     SFX.click();
   }
 });
