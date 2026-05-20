@@ -4657,7 +4657,7 @@ const Help = {
         ["L", "full activity history (persisted)"],
         ["Shift+L", "clear persisted history"],
         ["E", "copy activity history to clipboard"],
-        ["ESC", "close help / history / trash modal"],
+        ["ESC", "close help / history / trash modal · cancel grab / paint stroke"],
       ],
     },
     {

@@ -4551,7 +4551,7 @@ class App:
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
             ("?  H  /", "this overlay"),
-            ("ESC", "cancel modal / close help / quit"),
+            ("ESC", "cancel modal / grab / stroke -> quit if nothing to cancel"),
         ]),
     ]
 
