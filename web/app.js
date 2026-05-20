@@ -2042,6 +2042,35 @@ async function autoRefreshTick() {
 }
 setInterval(autoRefreshTick, 3000);
 
+// Iter 174: pull a file from the FSA workspace to the user's OS Downloads
+// folder. Works for any cluster — text, image, binary all funnel through
+// the same blob → object URL → synthetic <a download> click path.
+async function downloadFile(cluster, fileName) {
+  if (!cluster || !fileName) return;
+  if (!WS.handle || !WS.subs[cluster.name]) {
+    Toasts.push("download: open a workspace first (press O)", "#ffd07c", 1800);
+    return;
+  }
+  try {
+    const fh = await WS.subs[cluster.name].getFileHandle(fileName);
+    const f = await fh.getFile();
+    const url = URL.createObjectURL(f);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Give the browser a tick to consume the URL before revoking.
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 4000);
+    Toasts.push("downloaded: " + fileName + "  ·  " + formatSize(f.size),
+                "#a0ff7c", 1800);
+    SFX.drop();
+  } catch (err) {
+    Toasts.push("download failed: " + (err.message || err), "#ff7c8a", 2200);
+  }
+}
+
 async function moveFileFS(srcDir, dstDir, fileName) {
   // No widely-shipped move(); copy bytes then remove the source entry.
   const src = await srcDir.getFileHandle(fileName);
@@ -2497,6 +2526,15 @@ const Files = {
         this.grab.x = best.pos.x;
         this.grab.y = best.pos.y;
       } else {
+        // Iter 174: bottom-edge release with downward velocity = DOWNLOAD.
+        // The user yanks the file off the screen toward the OS download
+        // tray. Checked before drop-target so a flick across the bottom
+        // doesn't get hijacked by a target cluster.
+        if (this.grab.y > H - 40 && (this.grab._vy || 0) > 4) {
+          downloadFile(this.grab.from, this.grab.file).catch(() => {});
+          this.grab = null;
+          return;
+        }
         let dst = this.dropTarget({ x: this.grab.x, y: this.grab.y });
         // Flick fallback: only when the release landed in DEAD SPACE (no
         // cluster under the cursor). If the user released on a zone the
@@ -2879,6 +2917,34 @@ const Files = {
         if (d < bestD) { bestD = d; best = t; }
       }
       if (best) drawAim({ x: this.grab.x, y: this.grab.y }, best, best.color);
+
+      // Iter 174: download tray at the bottom of the screen. Brightens as
+      // the user moves toward it; releasing here (with downward velocity)
+      // dispatches downloadFile() instead of routing to a cluster.
+      {
+        const proximity = Math.max(0, Math.min(1,
+          1 - Math.abs(H - this.grab.y) / 220));
+        const trayH = 36;
+        const yT = H - trayH - 4;
+        const a = 0.10 + 0.40 * proximity;
+        ctx.save();
+        ctx.fillStyle = "rgba(160, 220, 255, " + a.toFixed(3) + ")";
+        fillRound(20, yT, W - 40, trayH, 10);
+        ctx.strokeStyle = "rgba(160, 220, 255, " + (0.35 + 0.6 * proximity).toFixed(3) + ")";
+        ctx.lineWidth = 1 + proximity;
+        strokeRound(20.5, yT + 0.5, W - 41, trayH - 1, 10);
+        ctx.shadowColor = "rgba(160, 220, 255, 0.85)";
+        ctx.shadowBlur = 6 + 22 * proximity;
+        ctx.fillStyle = proximity > 0.6 ? "#dcdcdc" : "rgba(220,220,220,0.6)";
+        ctx.font = "600 12px 'JetBrains Mono', monospace";
+        ctx.textAlign = "center";
+        const label = proximity > 0.6
+          ? "↓  RELEASE TO DOWNLOAD"
+          : "↓  drop here to download";
+        ctx.fillText(label, W / 2, yT + 23);
+        ctx.textAlign = "left";
+        ctx.restore();
+      }
 
       // Flick aim preview: only when release would actually be a flick --
       // i.e., cursor is in dead space, not over any cluster. Direct drops
@@ -4970,6 +5036,7 @@ const Help = {
         ["F", "filter source files by name (Files mode)"],
         ["V", "peek file content (text / image) under cursor"],
         ["C", "copy file content to clipboard (text body / image / name)"],
+        ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -5190,6 +5257,30 @@ addEventListener("keydown", async (e) => {
     // Iter 171: 'peek' the file currently under cursor / fingertip.
     // Shows first 8 KB of text, or an image thumbnail, in a modal.
     await Preview.tryPeekAtCursor();
+    SFX.click();
+  }
+  else if (k === "n") {
+    // Iter 174: download hovered file to OS Downloads. Pairs with the
+    // pinch+flick-to-bottom-edge gesture for keyboard parity.
+    if (modeIdx !== 0) {
+      Toasts.push("download: switch to FILES mode first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null;
+    for (const p of ptrs) {
+      hit = Files.hitTest(p);
+      if (hit) break;
+    }
+    if (!hit) {
+      Toasts.push("download: hover a file row first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    await downloadFile(hit.from, hit.file);
     SFX.click();
   }
   else if (k === "c") {
