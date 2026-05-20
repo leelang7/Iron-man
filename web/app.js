@@ -4236,6 +4236,27 @@ canvas.addEventListener("contextmenu", e => e.preventDefault());
 canvas.addEventListener("mousedown", (e) => {
   const pos = { x: e.clientX, y: e.clientY };
   Mouse.pos = pos;
+  // Click-outside closes any open overlay before anything else. Cards
+  // dimensions match what Help.render / History.render draw.
+  if (Help.visible || History.visible) {
+    const helpW = Math.min(880, W - 80), helpH = Math.min(620, H - 80);
+    const histW = Math.min(720, W - 80), histH = Math.min(680, H - 80);
+    const insideHelp = Help.visible &&
+      pos.x >= (W - helpW) / 2 && pos.x <= (W + helpW) / 2 &&
+      pos.y >= (H - helpH) / 2 && pos.y <= (H + helpH) / 2;
+    const insideHist = History.visible &&
+      pos.x >= (W - histW) / 2 && pos.x <= (W + histW) / 2 &&
+      pos.y >= (H - histH) / 2 && pos.y <= (H + histH) / 2;
+    if (!insideHelp && !insideHist) {
+      Help.visible = false;
+      History.visible = false;
+      SFX.click();
+      return;
+    }
+    // Click inside the card: consume the event so it doesn't also trigger
+    // a tab-swap or pinch-start.
+    return;
+  }
   if (e.button === 0) {
     // Tab strip hit-test first (a click swaps mode, doesn't pinch)
     for (let i = 0; i < MODES.length; i++) {
