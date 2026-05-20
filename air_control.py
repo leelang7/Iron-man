@@ -4546,7 +4546,7 @@ class App:
             ("P", "privacy mosaic"),
             ("S", "style overlay"),
             ("R", "reset current mode"),
-            ("X", "cycle Files sort (name/size/mtime)"),
+            ("X", "cycle Files sort: name -> size -> mtime"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
