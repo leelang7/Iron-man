@@ -4946,6 +4946,9 @@ class App:
             elif k in (ord('?'), ord('/'), ord('h'), ord('H')):
                 # '?' is Shift+/, '/' alone for keyboards that don't send '?'
                 self.help_visible = not self.help_visible
+                # Iter 153: click on toggle so the keypress lands audibly even
+                # before the help backdrop fades in.
+                SFX.click()
             elif k in (ord('x'), ord('X')):
                 if isinstance(mode, FilesMode):
                     new_mode = mode.cycle_sort()
