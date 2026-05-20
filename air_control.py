@@ -4239,6 +4239,11 @@ class App:
         # gesture vocabulary; advanced users can toggle off with 'D' for
         # a cleaner screenshot-ready frame.
         self.show_hand_debug = bool(_PREFS.get("show_hand_debug", True))
+        # Iter 110: timestamp of the last successful face detection (mesh
+        # OR bbox). Drives a "NO FACE" annotation on the IRON/STYLE/PRIVACY
+        # pill when the user toggles a face overlay but isn't actually in
+        # frame so they know the overlay is silently no-op'ing.
+        self._last_face_t = 0.0
 
     def _tab_rects(self):
         w, h, gap = 120, 50, 12
@@ -4309,7 +4314,10 @@ class App:
                     cv2.rectangle(img, (sx1, sy - 3), (sx2, sy), C["accent"], -1, cv2.LINE_AA)
         text(img, "AIR CONTROL", (24, 50), 0.78, C["fg"], 2)
         # Right side: FPS + mode badges. Keep it short so tabs feel centered.
-        rx = W - 28
+        # Iter 110: "no face" annotation if a face overlay is on but face
+        # detection has been stale for > 0.6s (overlay is a silent no-op).
+        face_stale = (self.iron_man or self.privacy or self.style) and (
+            time.time() - self._last_face_t > 0.6)
         if self.style:
             bw = 110
             rounded_rect(img, (rx - bw, 24), (rx, 60), (180, 80, 220), radius=10, thickness=-1)
@@ -4324,6 +4332,13 @@ class App:
             bw = 130
             rounded_rect(img, (rx - bw, 24), (rx, 60), (90, 90, 120), radius=10, thickness=-1)
             text_center(img, "PRIVACY  P", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
+            rx -= bw + 10
+        if face_stale:
+            # Small red pill in the badge chain so the user can see at a
+            # glance that their face overlay isn't finding a face.
+            bw = 110
+            rounded_rect(img, (rx - bw, 24), (rx, 60), C["bad"], radius=10, thickness=-1)
+            text_center(img, "NO FACE", (rx - bw // 2, 42), 0.5, (240, 240, 240), 2)
             rx -= bw + 10
         # Persistent muted indicator: parity with the web Iter 98 badge.
         # The transient toast still fires on toggle; this is the always-on cue.
@@ -4536,10 +4551,15 @@ class App:
             face_lms = None
             if self.iron_man or self.style:
                 face_lms = self.face_tracker.landmarks(frame)
+            if face_lms is not None:
+                self._last_face_t = time.time()
             if self.iron_man and face_lms is not None:
                 draw_iron_man(img, face_lms)
             elif self.privacy:
-                apply_privacy_blur(img, self.face_tracker.bbox(frame))
+                bbox = self.face_tracker.bbox(frame)
+                if bbox is not None:
+                    self._last_face_t = time.time()
+                apply_privacy_blur(img, bbox)
             # Style: neon face mesh under everything else (drawn now so hand
             # skeleton and HUD stay on top).
             if self.style and face_lms is not None and not self.iron_man:
