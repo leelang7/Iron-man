@@ -4836,14 +4836,22 @@ class App:
                 if not SFX.muted:
                     SFX.click()
             elif k in (ord('r'), ord('R')):
+                # Iter 143: per-mode feedback so the user sees R did
+                # something — previously Files / Graph / Paint were silent.
                 if isinstance(mode, GraphMode):
                     mode.reset_or_wipe()
+                    _set_undo_toast("graph reset")
                 elif isinstance(mode, PaintMode):
+                    n = len(mode.strokes)
                     mode.canvas[:] = 0; mode.strokes.clear()
+                    _set_undo_toast(f"paint cleared ({n})")
                 elif isinstance(mode, OrbitMode):
                     mode.reset_view()
+                    _set_undo_toast("orbit view reset")
                 else:
                     mode.refresh()
+                    _set_undo_toast("source refreshed")
+                SFX.click()
             elif k in (ord('i'), ord('I')):
                 self.iron_man = not self.iron_man
                 if self.iron_man:
