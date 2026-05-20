@@ -1911,9 +1911,14 @@ function updateTrash(hands) {
     }
     pendingTrash.active = false;
   } else if (ch && isPalm(ch)) {
+    // Iter 132: parity with cv2 Iter 131 — surface cancel/timeout
+    // reasons so the modal vanishing isn't ambiguous.
     pendingTrash.active = false;
+    Toasts.push("trash cancelled (palm)", "#888", 1100);
+    SFX.click();
   } else if (elapsed > TRASH_CONFIRM_MS) {
     pendingTrash.active = false;
+    Toasts.push("trash cancelled (timeout)", "#888", 1100);
   }
 }
 function drawTrashModal() {
