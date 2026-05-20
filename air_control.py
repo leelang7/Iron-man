@@ -4705,7 +4705,11 @@ class App:
                 cv2.rectangle(img, (x1, y1), (x2, y2), C["panelHi"], -1)
                 cv2.rectangle(img, (x1, y1), (int(x1 + (x2 - x1) * prog), y2), C["accent"], -1)
 
-            render_idle_hint(img, self.modes[self.mode_i].NAME)
+            # Iter 127: skip the idle hint when help is open — the help
+            # backdrop already overlays everything; drawing both makes the
+            # center text crowded.
+            if not self.help_visible:
+                render_idle_hint(img, self.modes[self.mode_i].NAME)
             render_mode_wipe(img)
             self._draw_help(img)
             render_boot(img)

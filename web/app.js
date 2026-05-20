@@ -456,6 +456,11 @@ const IdleHint = {
   IDLE_MS: 8000,
   mark() { this.lastInputT = performance.now(); },
   render() {
+    // Iter 127: don't compete with an open help/history overlay — those
+    // already own the center of the screen and the idle hint sat on top
+    // of them, making both unreadable.
+    if ((typeof Help !== "undefined" && Help.visible) ||
+        (typeof History !== "undefined" && History.visible)) return;
     const idle = performance.now() - this.lastInputT;
     if (idle < this.IDLE_MS) return;
     // Fade in over 800ms, then breathe.
