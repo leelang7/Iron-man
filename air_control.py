@@ -5288,6 +5288,25 @@ class App:
             return (x1 + 8, y2 - 6, x2 - 8, y2 - 2, prog)
         return None
 
+    def _mode_count(self, mode):
+        """Iter 194: small count that goes in each tab's bottom-right corner.
+        FILES shows source size (immediate inbox); ORBIT shows total
+        non-trash files in the workspace; GRAPH shows graph node count;
+        PAINT shows brushstroke count. Returns None to skip the badge."""
+        try:
+            if isinstance(mode, FilesMode):
+                return len(mode.source_files)
+            if isinstance(mode, OrbitMode):
+                return sum(len(n.get("files", [])) for n in (mode.nodes or [])
+                           if n.get("kind") != "trash")
+            if isinstance(mode, GraphMode):
+                return len(mode.nodes)
+            if isinstance(mode, PaintMode):
+                return len(mode.strokes)
+        except (AttributeError, TypeError):
+            return None
+        return None
+
     def _draw_hud(self, img):
         panel(img, (10, 10), (W - 10, 80), alpha=0.66)
         for i, (name, (x1, y1, x2, y2)) in enumerate(self._tab_rects()):
@@ -5298,6 +5317,18 @@ class App:
             # Small keyboard-shortcut hint in the top-right corner of each tab.
             hint_col = (60, 60, 60) if sel else (140, 140, 160)
             text(img, str(i + 1), (x2 - 14, y1 + 14), 0.42, hint_col, 1)
+            # Iter 194: count badge in the bottom-right corner — always-on
+            # scope so the user knows the size of each mode's workload
+            # without entering it. Skipped when the mode declines to
+            # report a count (mode_count returns None).
+            n = self._mode_count(self.modes[i])
+            if n is not None:
+                count_str = str(n) if n < 1000 else f"{n // 1000}k"
+                cnt_col = (50, 50, 50) if sel else (130, 200, 230)
+                (cw, _), _ = cv2.getTextSize(count_str,
+                                             cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+                text(img, count_str, (x2 - 12 - cw, y2 - 10),
+                     0.42, cnt_col, 1)
         # Sliding tab indicator (Iter 101) — cyan rail eases from old tab's
         # x-range to the new one over self._tab_slide_dur seconds. Skipped
         # once the animation has settled so we don't paint a stale line.

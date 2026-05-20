@@ -5262,6 +5262,29 @@ const Paint = {
 };
 
 // ============================================================ tabs draw
+// Iter 194: small count that goes in each tab's bottom-right corner.
+// FILES shows source size (immediate inbox); ORBIT and TOPO show total
+// non-trash files in the workspace; PAINT shows the brushstroke count.
+function _modeCount(idx) {
+  try {
+    if (idx === 0) {
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      return src ? src.files.length : 0;
+    }
+    if (idx === 1 || idx === 2) {
+      let n = 0;
+      for (const c of CLUSTER_DEFS) {
+        if (c.kind !== "trash" && c.files) n += c.files.length;
+      }
+      return n;
+    }
+    if (idx === 3) return Paint.strokes.length;
+  } catch (e) {
+    return null;
+  }
+  return null;
+}
+
 function drawTabs() {
   // Bar background
   ctx.fillStyle = "rgba(0,0,0,0.55)";
@@ -5311,6 +5334,16 @@ function drawTabs() {
     ctx.fillStyle = sel ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.40)";
     ctx.textAlign = "right";
     ctx.fillText(String(i + 1), r.x2 - 6, r.y1 + 12);
+    // Iter 194: count badge in the bottom-right corner — always-on
+    // scope so the user knows the size of each mode's workload
+    // without entering it.
+    const n = _modeCount(i);
+    if (n != null) {
+      const countStr = n < 1000 ? String(n) : (Math.floor(n / 1000) + "k");
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillStyle = sel ? "rgba(0,0,0,0.60)" : "rgba(124,214,255,0.85)";
+      ctx.fillText(countStr, r.x2 - 6, r.y2 - 8);
+    }
     ctx.textAlign = "center";
     // Dwell progress under the tab
     if (tabDwellTarget === i && tabDwellProg > 0) {
