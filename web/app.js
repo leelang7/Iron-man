@@ -4705,8 +4705,13 @@ addEventListener("keydown", async (e) => {
     if (Face.style) await ensureFaceLm();
   }
   else if (k === "r") {
-    // Always re-scatter the 3D layouts and clear paint strokes.
+    // Always re-scatter the 3D layouts, ease-reset the cameras, and
+    // clear paint strokes. The eased camera reset (Iter 106) mirrors
+    // cv2's R-key behaviour in OrbitMode — without it the layout
+    // snapped to home while the user's yaw/pitch/zoom kept their
+    // pre-reset view, which felt half-finished.
     Topo.layoutClusters(true); Orbit.layout(true); Paint.strokes = [[]];
+    Orbit.resetView(); Topo.resetView();
     // In pure demo mode (no FSA workspace open), R also restores the
     // original demo file lists so the user isn't stuck after trashing
     // everything. The _DEMO_FILES snapshot is the same one used by
