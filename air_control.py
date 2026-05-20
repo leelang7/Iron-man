@@ -4186,6 +4186,12 @@ class App:
             saved_mode_i = 0
         self.mode_i = saved_mode_i
         self._prev_mode_i = -1
+        # Sliding tab indicator (Iter 101) — parity with web Iter 100.
+        # 0 t0 means the animation is settled (no slide drawn).
+        self._tab_slide_from = self.mode_i
+        self._tab_slide_to = self.mode_i
+        self._tab_slide_t0 = 0.0
+        self._tab_slide_dur = 0.28
         self.tab_dwell = DwellClicker(dwell=0.6, radius=30)
         self.last_t = time.time()
         self.fps = 0.0
@@ -4219,6 +4225,19 @@ class App:
         return [(m.NAME, (x0 + i * (w + gap), 20, x0 + i * (w + gap) + w, 70))
                 for i, m in enumerate(self.modes)]
 
+    def _set_mode_i(self, i):
+        """Centralised mode-change side effects: capture slide from old to
+        new for the cyan rail animation, and persist the new index. Callers
+        that need the change to fire a wipe / sound still do that themselves
+        (those happen only when the index actually changed)."""
+        if i != self.mode_i:
+            self._tab_slide_from = self.mode_i
+            self._tab_slide_to = i
+            self._tab_slide_t0 = time.time()
+        self.mode_i = i
+        _PREFS["mode_i"] = i
+        prefs_save(_PREFS)
+
     def _update_tabs(self, hands):
         rh = hands["Right"]
         active = rh.tip if rh and rh.is_point else None
@@ -4232,9 +4251,7 @@ class App:
             if self.mode_i != target[1]:
                 fire_mode_wipe()
                 SFX.mode_switch()
-                _PREFS["mode_i"] = target[1]
-                prefs_save(_PREFS)
-            self.mode_i = target[1]
+            self._set_mode_i(target[1])
         if target and target[0] == "tab" and prog > 0:
             _, (x1, y1, x2, y2) = self._tab_rects()[target[1]]
             return (x1 + 8, y2 - 6, x2 - 8, y2 - 2, prog)
@@ -4250,6 +4267,24 @@ class App:
             # Small keyboard-shortcut hint in the top-right corner of each tab.
             hint_col = (60, 60, 60) if sel else (140, 140, 160)
             text(img, str(i + 1), (x2 - 14, y1 + 14), 0.42, hint_col, 1)
+        # Sliding tab indicator (Iter 101) — cyan rail eases from old tab's
+        # x-range to the new one over self._tab_slide_dur seconds. Skipped
+        # once the animation has settled so we don't paint a stale line.
+        if self._tab_slide_t0 > 0:
+            elapsed = time.time() - self._tab_slide_t0
+            if elapsed >= self._tab_slide_dur:
+                self._tab_slide_t0 = 0.0      # animation settled
+            else:
+                rects = self._tab_rects()
+                if 0 <= self._tab_slide_from < len(rects) and 0 <= self._tab_slide_to < len(rects):
+                    raw = max(0.0, min(1.0, elapsed / self._tab_slide_dur))
+                    e = 1.0 - (1.0 - raw) ** 3  # easeOutCubic
+                    a = rects[self._tab_slide_from][1]
+                    b = rects[self._tab_slide_to][1]
+                    sx1 = int(a[0] + (b[0] - a[0]) * e)
+                    sx2 = int(a[2] + (b[2] - a[2]) * e)
+                    sy = a[3]
+                    cv2.rectangle(img, (sx1, sy - 3), (sx2, sy), C["accent"], -1, cv2.LINE_AA)
         text(img, "AIR CONTROL", (24, 50), 0.78, C["fg"], 2)
         # Right side: FPS + mode badges. Keep it short so tabs feel centered.
         rx = W - 28
@@ -4573,20 +4608,16 @@ class App:
                 if not consumed:
                     break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)
-                self.mode_i = (self.mode_i + 1) % len(self.modes)
                 fire_mode_wipe()
                 SFX.mode_switch()
-                _PREFS["mode_i"] = self.mode_i
-                prefs_save(_PREFS)
+                self._set_mode_i((self.mode_i + 1) % len(self.modes))
             elif ord('1') <= k <= ord('9'):
                 idx = k - ord('1')
                 if idx < len(self.modes):
                     if self.mode_i != idx:
                         fire_mode_wipe()
                         SFX.mode_switch()
-                        _PREFS["mode_i"] = idx
-                        prefs_save(_PREFS)
-                    self.mode_i = idx
+                    self._set_mode_i(idx)
             elif k in (ord('\\'), ord('|')):
                 # Mute toggle. '/' is already taken for help on cv2.
                 SFX.muted = not SFX.muted
