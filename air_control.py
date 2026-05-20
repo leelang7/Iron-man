@@ -4444,6 +4444,14 @@ class App:
                     sx1 = int(a[0] + (b[0] - a[0]) * e)
                     sx2 = int(a[2] + (b[2] - a[2]) * e)
                     sy = a[3]
+                    # Iter 157: emulate the web glow halo (shadowBlur 12)
+                    # by additively blending a wider, dimmer band beneath
+                    # the bar. Same accent colour, just 6px taller and
+                    # rendered via cv2.addWeighted at 0.35 alpha.
+                    halo = img.copy()
+                    cv2.rectangle(halo, (sx1 - 2, sy - 6), (sx2 + 2, sy + 2),
+                                  C["accent"], -1, cv2.LINE_AA)
+                    cv2.addWeighted(halo, 0.35, img, 0.65, 0, img)
                     cv2.rectangle(img, (sx1, sy - 3), (sx2, sy), C["accent"], -1, cv2.LINE_AA)
         text(img, "AIR CONTROL", (24, 50), 0.78, C["fg"], 2)
         # Right side: FPS + mode badges. Keep it short so tabs feel centered.
