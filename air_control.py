@@ -2323,9 +2323,13 @@ class _HoverTip:
                                 body_w + img_col_w + img_pad + 36))
         header_h = 46
         line_h = 16
+        # Iter 203: action hint footer ("V peek - T tag - Y lock") appears
+        # only in stage 2 — adds ~16px to the body and pure passive
+        # discoverability of the keys that operate on this file.
+        footer_h = 16 if stage2 else 0
         if stage2:
             body_h = max(len(content_lines) * line_h,
-                         70 if img_ready else 0) + 10
+                         70 if img_ready else 0) + 10 + footer_h
         else:
             body_h = 0
         tip_h = header_h + body_h
@@ -2395,6 +2399,14 @@ class _HoverTip:
             elif self.content_kind == "image" and not img_ready:
                 text(img, "decoding image...",
                      (body_x, body_y0 + 18), 0.38, (140, 140, 140), 1)
+            # Iter 203: action hint footer. Contextual — V peek works on
+            # any row; T tag + Y lock are source-only.
+            if self.cluster_name == "source":
+                hint = "V peek  -  T tag  -  Y lock"
+            else:
+                hint = "V peek"
+            text(img, hint, (body_x, y + tip_h - 6),
+                 0.34, (130, 140, 155), 1)
         elif dwell >= self.STAGE2_SEC - 0.20:
             # Progress bar across the bottom edge counting down the last
             # 200ms to stage 2. Lets the user see something more is on the

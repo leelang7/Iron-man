@@ -2677,8 +2677,13 @@ const HoverTip = {
       bodyW + imgW + imgPad + padX * 2 + 12));
     const headerH = 44;
     const lineH = 14;
+    // Iter 203: stage-2 footer reserves ~14px for the action hint row
+    // ("V peek · C copy · N download · T tag · Y lock"). Pure passive
+    // discoverability — the keys that operate on this file are listed
+    // right where the user is already looking.
+    const footerH = stage2 ? 14 : 0;
     const bodyH = stage2
-      ? (Math.max(contentLines.length * lineH, imgReady ? 70 : 0) + 10)
+      ? (Math.max(contentLines.length * lineH, imgReady ? 70 : 0) + 10 + footerH)
       : 0;
     const tipH = headerH + bodyH;
     let x = this.pos.x + 18;
@@ -2746,6 +2751,15 @@ const HoverTip = {
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.fillText("loading…", cx, cy0 + 16);
       }
+      // Iter 203: action hint footer at the bottom of stage 2. Lists
+      // the keys that operate on this file under any pointer. Source
+      // rows get the full set; target chips get just V (peek).
+      ctx.fillStyle = "rgba(160, 180, 210, 0.65)";
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      const hint = (this.from && this.from.name === "source")
+        ? "V peek  ·  C copy  ·  N dl  ·  T tag  ·  Y lock"
+        : "V peek  ·  C copy";
+      ctx.fillText(hint, cx, y + tipH - 5);
     } else if (dwell >= this.STAGE2_MS - 200) {
       // Hint that more is coming: a thin progress bar across the bottom
       // edge of the tip showing the dwell crawling toward stage 2.
