@@ -4969,6 +4969,7 @@ const Help = {
         ["X", "cycle Files sort (name / size / mtime)"],
         ["F", "filter source files by name (Files mode)"],
         ["V", "peek file content (text / image) under cursor"],
+        ["C", "copy file content to clipboard (text body / image / name)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],
         ["D", "toggle hand-debug strip"],
@@ -5189,6 +5190,69 @@ addEventListener("keydown", async (e) => {
     // Iter 171: 'peek' the file currently under cursor / fingertip.
     // Shows first 8 KB of text, or an image thumbnail, in a modal.
     await Preview.tryPeekAtCursor();
+    SFX.click();
+  }
+  else if (k === "c") {
+    // Iter 173: copy hovered file CONTENT to the system clipboard.
+    // Text -> clipboard string. Image -> clipboard image (browsers that
+    // support ClipboardItem with PNG/JPEG). Anything else falls back to
+    // copying the filename so something useful lands on the clipboard.
+    if (modeIdx !== 0) {
+      Toasts.push("copy: switch to FILES mode first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    // Find the file under cursor / fingertip (same resolution logic as V).
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let hit = null;
+    for (const p of ptrs) {
+      hit = Files.hitTest(p);
+      if (hit) break;
+    }
+    if (!hit) {
+      Toasts.push("copy: hover a file row first", "#888", 1100);
+      SFX.click();
+      return;
+    }
+    const { from: cluster, file } = hit;
+    if (!WS.handle || !WS.subs[cluster.name]) {
+      try { await navigator.clipboard.writeText(file); } catch {}
+      Toasts.push("copied filename (no workspace): " + file.slice(0, 28),
+                  "#ffd07c", 1500);
+      SFX.click();
+      return;
+    }
+    try {
+      const fh = await WS.subs[cluster.name].getFileHandle(file);
+      const f = await fh.getFile();
+      const ext = (file.includes(".") ? file.split(".").pop() : "").toLowerCase();
+      const IMG_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+      const TEXT_EXT = new Set([
+        "txt", "md", "py", "js", "ts", "tsx", "jsx", "json", "yaml", "yml",
+        "csv", "html", "css", "log", "xml", "sh", "bat", "ini", "toml",
+        "rs", "go", "java", "c", "cpp", "h", "hpp", "rb", "php"]);
+      if (IMG_EXT.has(ext) && navigator.clipboard && window.ClipboardItem) {
+        const item = new ClipboardItem({ [f.type || "image/png"]: f });
+        await navigator.clipboard.write([item]);
+        Toasts.push("copied image: " + file, "#a0ff7c", 1500);
+      } else if (TEXT_EXT.has(ext) || (f.type && f.type.startsWith("text/"))) {
+        // Cap at 1 MB so we don't try to flush a multi-meg log into the
+        // OS clipboard.
+        const slice = f.size > 1_000_000 ? f.slice(0, 1_000_000) : f;
+        const txt = await slice.text();
+        await navigator.clipboard.writeText(txt);
+        Toasts.push("copied " + formatSize(slice.size) + " of " + file,
+                    "#a0ff7c", 1500);
+      } else {
+        await navigator.clipboard.writeText(file);
+        Toasts.push("copied filename (binary): " + file.slice(0, 28),
+                    "#ffd07c", 1500);
+      }
+    } catch (err) {
+      Toasts.push("copy failed: " + (err.message || err), "#ff7c8a", 2200);
+    }
     SFX.click();
   }
   else if (k === "p") {
