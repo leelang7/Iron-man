@@ -1936,6 +1936,10 @@ class FilesMode:
         # Restored from sidecar prefs (Iter 78).
         saved = str(_PREFS.get("sort_mode", "name"))
         self.sort_mode = saved if saved in ("name", "size", "mtime") else "name"
+        # Source panel scrollable window (Iter 82). Float accumulator for
+        # sub-row edge-point scrolling; integer top index drives the slice.
+        self.source_scroll = 0
+        self.source_scroll_f = 0.0
         self.refresh()
 
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
@@ -1986,13 +1990,37 @@ class FilesMode:
             self._sort_files(self.source_files)
             for k, files in self.target_files.items():
                 self._sort_files(files)
+        # Clamp source scroll to valid range (the file list may have shrunk).
+        # _source_visible_window does this lazily on next use too, but doing
+        # it here keeps the scrollbar accurate on the very next render.
+        if hasattr(self, "_source_visible_window"):
+            self._source_visible_window()
+
+    def _source_visible_window(self):
+        """Returns (visible_files, max_rows, top_index) for the source panel.
+        Clamps source_scroll if files were removed since last frame."""
+        x1, x2 = 30, 320
+        y1 = 130
+        gap, row = 8, 60
+        # Usable vertical span inside SOURCE_RECT, leaving room for the
+        # bottom return hint.
+        usable = (self.SOURCE_RECT[3] - 22) - y1
+        max_rows = max(1, (usable + gap) // (row + gap))
+        total = len(self.source_files)
+        max_top = max(0, total - max_rows)
+        if self.source_scroll > max_top:
+            self.source_scroll = max_top
+            self.source_scroll_f = float(max_top)
+        top = self.source_scroll
+        return self.source_files[top:top + max_rows], max_rows, top
 
     def _card_rects(self):
         x1, x2 = 30, 320
         y1 = 130
         gap, row = 8, 60
+        files, _max_rows, _top = self._source_visible_window()
         return [(p, (x1, y1 + i * (row + gap), x2, y1 + i * (row + gap) + row))
-                for i, p in enumerate(self.source_files)]
+                for i, p in enumerate(files)]
 
     def _target_rects(self):
         return [(name, col, kind,
@@ -2137,6 +2165,33 @@ class FilesMode:
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
         pos = {h: self._pinch_pos(hands[h]) for h in ("Left", "Right")}
+
+        # Source-panel edge scroll (mirrors the drill modal from Iter 18 and
+        # the web Files scroll from Iter 20). Runs every frame regardless of
+        # grab state. Index finger inside the top/bottom 12% of SOURCE_RECT
+        # scrolls the source list.
+        sx1, sy1, sx2, sy2 = self.SOURCE_RECT
+        _files, max_rows, _top = self._source_visible_window()
+        total = len(self.source_files)
+        max_top = max(0, total - max_rows)
+        scroll_rate = 0.0
+        for h in ("Right", "Left"):
+            hh = hands[h]
+            if hh is None or not hh.is_point or pinch[h]:
+                continue
+            fx, fy = hh.tip
+            if not (sx1 <= fx <= sx2 and sy1 <= fy <= sy2):
+                continue
+            norm = (fy - sy1) / max(1, (sy2 - sy1))   # 0..1
+            if norm < 0.12:
+                scroll_rate = -(0.12 - norm) / 0.12 * 12.0
+                break
+            if norm > 0.88:
+                scroll_rate = +(norm - 0.88) / 0.12 * 12.0
+                break
+        self.source_scroll_f += scroll_rate * (1.0 / 60.0)
+        self.source_scroll_f = max(0.0, min(float(max_top), self.source_scroll_f))
+        self.source_scroll = int(self.source_scroll_f)
 
         # --- pending trash confirmation takes precedence over everything ---
         if self.pending_trash is not None:
@@ -2287,6 +2342,28 @@ class FilesMode:
             text(img, (p.suffix[1:] or "?").upper(), (x1 + 16, y1 + 38), 0.45, (20, 20, 20), 2, shadow=False)
             text(img, p.name, (x1 + 62, y1 + 26), 0.52, C["fg"])
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
+
+        # Source scrollbar (only when overflowed). Sits inside the right
+        # edge of SOURCE_RECT, color-tinted accent.
+        _vfiles, max_rows, top = self._source_visible_window()
+        total = len(self.source_files)
+        if total > max_rows:
+            track_x = self.SOURCE_RECT[2] - 14
+            track_y1 = 130
+            track_y2 = self.SOURCE_RECT[3] - 26
+            cv2.rectangle(img, (track_x, track_y1), (track_x + 4, track_y2),
+                          (50, 46, 64), -1)
+            frac_h = max_rows / total
+            thumb_h = max(18, int((track_y2 - track_y1) * frac_h))
+            denom = max(1, total - max_rows)
+            thumb_y = track_y1 + int((track_y2 - track_y1 - thumb_h) * (top / denom))
+            cv2.rectangle(img, (track_x, thumb_y),
+                          (track_x + 4, thumb_y + thumb_h),
+                          C["accent"], -1)
+            # Position counter below the scrollbar.
+            counter = f"{top + 1}-{min(top + max_rows, total)} / {total}"
+            text(img, counter, (track_x - 90, self.SOURCE_RECT[3] - 14),
+                 0.40, C["muted"])
 
         # Target zones with chips
         for name, col, kind, (x1, y1, x2, y2) in self._target_rects():
