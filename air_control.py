@@ -2157,6 +2157,28 @@ class FilesMode:
         q = self.filter
         return [p for p in self.source_files if q in p.name.lower()]
 
+    def suggest_target(self, path, src_name):
+        """Pick the (non-trash, non-source-cluster) target that already holds
+        the most files of the same extension as `path`. Returns the target
+        tuple (name, col, kind, rect) or None. Iter 182 parity w/ web
+        Files.suggestTarget — drives the magnet-halo render below."""
+        if path is None:
+            return None
+        ext = path.suffix.lower()
+        if not ext:
+            return None
+        best, best_n = None, 0
+        for name, col, kind, rect in self._target_rects():
+            if kind == "trash":
+                continue
+            if name == src_name:
+                continue
+            n = sum(1 for p in self.target_files.get(name, [])
+                    if p.suffix.lower() == ext)
+            if n > best_n:
+                best, best_n = (name, col, kind, rect), n
+        return best
+
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
 
     def _sort_files(self, files):
@@ -2708,10 +2730,37 @@ class FilesMode:
             if self.grabbed_from not in (None, "source"):
                 sx1, sy1, sx2, sy2 = self.SOURCE_RECT
                 candidates.append(((sx1 + sx2) // 2, (sy1 + sy2) // 2, C["accent"]))
+            # Iter 182: SUGGESTED magnet halo (parity w/ web Iter 172). Pick
+            # the target that already holds the most files of this extension;
+            # render an extra breathing ring + 'SUGGESTED' tag over its
+            # center so the user's eye lands on the right cluster before
+            # they think to aim. Pure visual cue — drop logic unchanged.
+            suggested = self.suggest_target(self.grabbed_path, self.grabbed_from)
+            sug_xy = None
+            if suggested is not None:
+                _sn, sug_col, _sk, (sx1, sy1, sx2, sy2) = suggested
+                sug_xy = ((sx1 + sx2) // 2, (sy1 + sy2) // 2, sug_col)
             # Background pings on every target + proximity halo
             for cx, cy, col in candidates:
                 draw_target_ping(img, (cx, cy), col)
                 draw_proximity_halo(img, (cx, cy), self.drag_pos, col)
+            if sug_xy is not None:
+                sx, sy, scol = sug_xy
+                breath = 0.5 + 0.5 * math.sin(time.time() * 4.0)
+                radius = int(56 + 8 * breath)
+                # Outer soft glow: render onto an overlay so addWeighted
+                # gives us alpha without messing with cv2.circle line styles.
+                glow = img.copy()
+                cv2.circle(glow, (sx, sy), radius + 6, scol, 6, cv2.LINE_AA)
+                cv2.addWeighted(glow, 0.35 + 0.25 * breath, img,
+                                1 - (0.35 + 0.25 * breath), 0, img)
+                # Crisp inner ring
+                cv2.circle(img, (sx, sy), radius, scol, 2, cv2.LINE_AA)
+                # SUGGESTED tag above the ring
+                tag = "SUGGESTED"
+                (tw, _), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+                text(img, tag, (sx - tw // 2, sy - radius - 12),
+                     0.40, scol, 1)
             # Foreground aim beam to the nearest
             best = None
             best_d = float("inf")
