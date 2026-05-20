@@ -35,6 +35,8 @@ import send2trash
 import threading
 import queue as _queue
 import json
+import socket
+import http.server
 from collections import deque, OrderedDict
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -103,6 +105,91 @@ FILES_TARGETS_DEF = [
     ("trash",   (90, 90, 240),   "trash"),
 ]
 TRASH_CONFIRM_SEC = 3.0  # window for left-hand fist after dropping on trash
+
+
+# Iter 208: LAN HTTP SHARE — toggle via B key. Serves the workspace
+# folder over HTTP on the local LAN so another device (phone, second
+# PC) can browse to the URL and download files. Real cross-device
+# transfer; parity twin to web Iter 207 BROADCAST BEAM.
+#
+# Security: this binds 0.0.0.0 and exposes the workspace read-only to
+# anyone on the same network segment. Off by default; user must press
+# B to start. Toast surfaces the URL on toggle.
+class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args, **kwargs):
+        # Silence the per-request console spam from SimpleHTTPRequestHandler.
+        pass
+
+
+class _LanShare:
+    def __init__(self):
+        self.server = None
+        self.thread = None
+        self.url = ""
+        self.port = 0
+        self._default_port = 8080
+
+    @staticmethod
+    def _lan_ip():
+        """Best-effort LAN IP. Open a UDP socket toward a public address;
+        the OS picks the outbound interface and we read its bound IP. No
+        packets are actually sent. Falls back to 127.0.0.1 if anything
+        about networking is unhappy."""
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
+            finally:
+                s.close()
+            return ip
+        except OSError:
+            return "127.0.0.1"
+
+    def is_on(self):
+        return self.server is not None
+
+    def start(self):
+        if self.is_on():
+            return True
+        # Walk a small port range so a busy 8080 doesn't fail the whole
+        # toggle. SimpleHTTPRequestHandler 'directory' kwarg landed in 3.7.
+        def make_handler(*a, **kw):
+            return _QuietHttpHandler(*a, directory=str(FILES_WORKSPACE), **kw)
+        last_err = None
+        for p in range(self._default_port, self._default_port + 16):
+            try:
+                self.server = http.server.HTTPServer(("0.0.0.0", p), make_handler)
+                self.port = p
+                break
+            except OSError as e:
+                last_err = e
+                continue
+        if self.server is None:
+            return False
+        self.url = f"http://{self._lan_ip()}:{self.port}/"
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                        daemon=True)
+        self.thread.start()
+        return True
+
+    def stop(self):
+        if not self.is_on():
+            return False
+        try:
+            self.server.shutdown()
+        except Exception:
+            pass
+        try:
+            self.server.server_close()
+        except Exception:
+            pass
+        self.server = None
+        self.thread = None
+        return True
+
+
+_LAN_SHARE = _LanShare()
 
 C = {
     "bg":       (24, 22, 30),
@@ -5679,6 +5766,26 @@ class App:
         text_center(img, ws_label, (rx - ws_bw // 2, 46),
                     0.42, C["accent"], 1)
         rx -= ws_bw + 10
+        # Iter 208: LAN SHARE chip — present only while the HTTP server
+        # is up. Shows the LAN URL so the user can read it off and type
+        # it into a phone on the same wifi (or scan it from a future QR
+        # code overlay).
+        if _LAN_SHARE.is_on():
+            ls_label = "LAN " + _LAN_SHARE.url
+            (lw, _), _ = cv2.getTextSize(ls_label, cv2.FONT_HERSHEY_DUPLEX,
+                                          0.42, 1)
+            ls_bw = lw + 20
+            # Pulsing border so the user can't miss that the server is on.
+            pulse = 0.5 + 0.5 * math.sin(time.time() * 3.0)
+            rounded_rect(img, (rx - ls_bw, 24), (rx, 60),
+                         (16, 50, 50), radius=10, thickness=-1)
+            border_col = tuple(int(c * (0.5 + 0.5 * pulse))
+                               for c in C["good"])
+            rounded_rect(img, (rx - ls_bw, 24), (rx, 60),
+                         border_col, radius=10, thickness=2)
+            text_center(img, ls_label, (rx - ls_bw // 2, 46),
+                        0.42, C["good"], 1)
+            rx -= ls_bw + 10
         if self.style:
             bw = 110
             rounded_rect(img, (rx - bw, 24), (rx, 60), (180, 80, 220), radius=10, thickness=-1)
@@ -5760,6 +5867,7 @@ class App:
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("K", "screenshot the viewport into source as a PNG"),
+            ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -6366,6 +6474,24 @@ class App:
                     mode.timeline_playhead = 0.0
                     _set_undo_toast("timeline: off")
                     SFX.click()
+            elif k in (ord('b'), ord('B')):
+                # Iter 208: LAN HTTP SHARE — toggle a small read-only HTTP
+                # server on FILES_WORKSPACE so another device on the LAN
+                # (phone, second PC) can browse to the URL and pull files.
+                # Real cross-device transfer paralleling the web Iter 207
+                # BROADCAST BEAM. The URL is also shown as a HUD chip
+                # while the server is up.
+                if _LAN_SHARE.is_on():
+                    _LAN_SHARE.stop()
+                    _set_undo_toast("LAN share: off")
+                    SFX.click()
+                else:
+                    if _LAN_SHARE.start():
+                        _set_undo_toast(f"LAN share: {_LAN_SHARE.url}")
+                        SFX.click()
+                    else:
+                        _set_undo_toast("LAN share: failed (port busy?)")
+                        SFX.click()
             elif k in (ord('k'), ord('K')):
                 # Iter 205: SCREENSHOT TO SOURCE — save the current viewport
                 # as a PNG file in the source folder. Closes the loop on
@@ -6611,6 +6737,13 @@ class App:
                 SFX.click()
         self.cap.release()
         cv2.destroyAllWindows()
+        # Iter 208: stop the LAN share server (if running) so the
+        # background thread doesn't keep the port reserved after the
+        # process exits.
+        try:
+            _LAN_SHARE.stop()
+        except Exception:
+            pass
 
 
 def list_cameras(max_index=6):
