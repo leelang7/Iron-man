@@ -2157,6 +2157,16 @@ class FilesMode:
         # holds the extra paths consumed by _execute_move on drop.
         self.tagged = set()
         self.grabbed_bonus = []
+        # Iter 188: hand-driven LASSO multi-tag (parity w/ web Iter 187,
+        # but using the index fingertip instead of a mouse). Q arms;
+        # pinch-down starts the polygon, the fingertip writes points
+        # while pinching, pinch-up commits. Auto-suppresses the normal
+        # grab logic while drawing so the same gesture doesn't try to
+        # pick up a file mid-loop.
+        self.lasso_active = False
+        self.lasso_drawing = False
+        self.lasso_points = []
+        self.lasso_hand = None        # "Left" / "Right" — the hand writing
 
     def visible_source_files(self):
         if not self.filter:
@@ -2185,6 +2195,71 @@ class FilesMode:
             if n > best_n:
                 best, best_n = (name, col, kind, rect), n
         return best
+
+    def arm_lasso(self):
+        """Iter 188: arm the LASSO multi-tag. Pinch-down then becomes the
+        polygon's first point and continued pinch motion writes the rest.
+        Pinch-release commits. ESC cancels mid-draw."""
+        self.lasso_active = True
+        self.lasso_drawing = False
+        self.lasso_points = []
+        self.lasso_hand = None
+
+    def _cancel_lasso(self):
+        was_active = self.lasso_active or self.lasso_drawing
+        self.lasso_active = False
+        self.lasso_drawing = False
+        self.lasso_points = []
+        self.lasso_hand = None
+        return was_active
+
+    def _lasso_contains(self, x, y):
+        pts = self.lasso_points
+        if len(pts) < 3:
+            return False
+        inside = False
+        j = len(pts) - 1
+        for i in range(len(pts)):
+            xi, yi = pts[i]
+            xj, yj = pts[j]
+            if ((yi > y) != (yj > y)):
+                denom = (yj - yi) or 1e-9
+                xint = (xj - xi) * (y - yi) / denom + xi
+                if x < xint:
+                    inside = not inside
+            j = i
+        return inside
+
+    def _commit_lasso(self):
+        if len(self.lasso_points) < 3:
+            self._cancel_lasso()
+            _set_undo_toast("lasso: too short - try again")
+            SFX.click()
+            return
+        _vfiles, _maxr, _top = self._source_visible_window()
+        files = self.visible_source_files()
+        x1, x2 = 30, 320
+        y1 = 130
+        gap, row = 8, 60
+        tagged_now = 0
+        for i, p in enumerate(_vfiles):
+            cy = y1 + i * (row + gap) + row // 2
+            cx = (x1 + x2) // 2
+            if self._lasso_contains(cx, cy):
+                if p not in self.tagged:
+                    self.tagged.add(p)
+                    tagged_now += 1
+        self.lasso_active = False
+        self.lasso_drawing = False
+        self.lasso_points = []
+        self.lasso_hand = None
+        if tagged_now:
+            _set_undo_toast(
+                f"lasso tagged {tagged_now} (total {len(self.tagged)})")
+            SFX.drop()
+        else:
+            _set_undo_toast("lasso: no rows captured")
+            SFX.click()
 
     def duplicate_targets(self, path, src_name):
         """Iter 186: every (non-trash, non-source-cluster) target whose
@@ -2522,6 +2597,42 @@ class FilesMode:
             elif elapsed > TRASH_CONFIRM_SEC:
                 self.pending_trash = None
                 _set_undo_toast("trash cancelled (timeout)")
+            for h in ("Left", "Right"):
+                self.last_pinch[h] = pinch[h]
+            return pos["Right"] or pos["Left"]
+
+        # Iter 188: LASSO intercept — when armed, the pinch gesture writes
+        # a polygon instead of starting a grab. Runs BEFORE the normal grab
+        # block so the same pinch doesn't try to pick up a file. Uses the
+        # index fingertip (more precise than pinch midpoint) of whichever
+        # hand starts the pinch; that hand stays "the writer" until release.
+        if self.lasso_active or self.lasso_drawing:
+            # Lasso ignores any active grab — cancel it if one snuck in.
+            self.grabbed_path = None
+            self.grabbed_from = None
+            self.drag_pos = None
+            if not self.lasso_drawing:
+                for h in ("Right", "Left"):
+                    if pinch[h] and not self.last_pinch[h] and hands[h] is not None:
+                        self.lasso_drawing = True
+                        self.lasso_hand = h
+                        self.lasso_points = [hands[h].tip]
+                        break
+            elif self.lasso_drawing and self.lasso_hand is not None:
+                lh = hands[self.lasso_hand]
+                if pinch[self.lasso_hand] and lh is not None:
+                    # Append fingertip when it has moved enough — throttles
+                    # by squared-distance ≥ 36px so jitter doesn't pile up
+                    # near-duplicate samples.
+                    last = self.lasso_points[-1] if self.lasso_points else None
+                    tip = lh.tip
+                    if last is None or (
+                            (tip[0] - last[0]) ** 2 + (tip[1] - last[1]) ** 2
+                            >= 36):
+                        self.lasso_points.append(tip)
+                else:
+                    # Pinch released — commit the polygon.
+                    self._commit_lasso()
             for h in ("Left", "Right"):
                 self.last_pinch[h] = pinch[h]
             return pos["Right"] or pos["Left"]
@@ -2987,6 +3098,46 @@ class FilesMode:
                     return ((zx1 + zx2) // 2, zy1 + 32)
             return None
         render_delta_badges(img, _files_center)
+
+        # Iter 188: LASSO render. Sits above everything else so an
+        # in-progress polygon overlays the source panel cleanly.
+        if self.lasso_active or self.lasso_drawing:
+            # Status pill at top so the user knows lasso is armed.
+            label = ("LASSO drawing - release pinch to commit"
+                     if self.lasso_drawing
+                     else "LASSO armed - pinch to start, Esc cancels")
+            (lw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX,
+                                         0.45, 1)
+            pill_x1 = (W - lw) // 2 - 14
+            pill_y1 = H - 70
+            pill_x2 = pill_x1 + lw + 28
+            pill_y2 = pill_y1 + 28
+            overlay = img.copy()
+            rounded_rect(overlay, (pill_x1, pill_y1), (pill_x2, pill_y2),
+                         (10, 18, 28), radius=8, thickness=-1)
+            cv2.addWeighted(overlay, 0.82, img, 0.18, 0, img)
+            rounded_rect(img, (pill_x1, pill_y1), (pill_x2, pill_y2),
+                         C["accent"], radius=8, thickness=1)
+            text(img, label, (pill_x1 + 14, pill_y1 + 20), 0.45,
+                 C["accent"], 1)
+            # Polygon path + translucent fill.
+            pts = self.lasso_points
+            if len(pts) >= 2:
+                np_pts = np.array(pts, dtype=np.int32)
+                if len(pts) >= 3:
+                    fill = img.copy()
+                    cv2.fillPoly(fill, [np_pts], C["accent"])
+                    cv2.addWeighted(fill, 0.10, img, 0.90, 0, img)
+                cv2.polylines(img, [np_pts], False, C["accent"], 2,
+                              cv2.LINE_AA)
+                # Glow pass: redraw thicker + softer
+                glow = img.copy()
+                cv2.polylines(glow, [np_pts], False, C["accent"], 6,
+                              cv2.LINE_AA)
+                cv2.addWeighted(glow, 0.25, img, 0.75, 0, img)
+                # Anchor dot at the start of the polygon so the loop end
+                # is visible.
+                cv2.circle(img, pts[0], 5, C["accent"], -1, cv2.LINE_AA)
 
 
 # ============================================================
@@ -4941,6 +5092,7 @@ class App:
             ("A", "auto-sort source by extension affinity"),
             ("T", "tag source file under fingertip for batch dispatch"),
             ("Shift+T", "tag all currently visible source files"),
+            ("Q", "lasso: pinch-draw a freeform polygon over source rows"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -5262,6 +5414,12 @@ class App:
                 if _PREVIEW.visible:
                     _PREVIEW.close()
                     consumed = True
+                # Iter 188: cancel an in-progress lasso before any other
+                # layer so a mid-draw user pressing Esc abandons the
+                # polygon without clobbering pre-existing filter or tags.
+                if isinstance(mode, FilesMode) and mode._cancel_lasso():
+                    _set_undo_toast("lasso cancelled")
+                    consumed = True
                 # Iter 180: a committed-but-still-active F filter (the user
                 # pressed Enter to release the input but the buffer is still
                 # narrowing the list) is part of the layered ESC chain too.
@@ -5495,6 +5653,17 @@ class App:
                         SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
+            elif k in (ord('q'), ord('Q')):
+                # Iter 188: arm LASSO multi-tag. Pinch-down starts the
+                # polygon, fingertip writes points, pinch-up commits.
+                if isinstance(mode, FilesMode):
+                    mode.arm_lasso()
+                    _set_undo_toast(
+                        "lasso: pinch to draw, release to commit")
+                    SFX.click()
+                else:
+                    _set_undo_toast("lasso: switch to FILES mode first")
+                    SFX.click()
             elif k == ord('t'):
                 # Iter 185: tag/untag the source file under any fingertip.
                 # Only source rows are tag-eligible (the dispatch batch
