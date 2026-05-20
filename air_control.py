@@ -4663,6 +4663,20 @@ class App:
                     mode._render_state = None
                     _set_undo_toast("graph animation cancelled")
                     consumed = True
+                # Iter 112: panic-cancel any in-flight grab so the user can
+                # bail out of a misfire without flicking into a wrong target.
+                if getattr(mode, "grabbed_path", None) is not None:
+                    mode.grabbed_path = None
+                    mode.grabbed_from = None
+                    mode.grabbed_by = None
+                    mode.drag_pos = None
+                    mode.drag_vel = None
+                    _set_undo_toast("grab cancelled")
+                    consumed = True
+                if getattr(mode, "dragging", None) is not None:
+                    mode.dragging = None
+                    _set_undo_toast("drag cancelled")
+                    consumed = True
                 if not consumed:
                     break
             elif k in (ord('m'), ord('M'), 9):  # m / M / TAB cycle modes (works with Korean IME)

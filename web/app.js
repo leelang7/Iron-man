@@ -4650,6 +4650,13 @@ addEventListener("keydown", async (e) => {
       Toasts.push("trash cancelled", "#888", 1100);
       consumed = true;
     }
+    // Iter 112: panic-cancel any in-flight pinch grab (Files / Orbit / Topo).
+    // Releases the file without dispatching — useful when the user
+    // accidentally pinched the wrong thing and doesn't want a flick to
+    // resolve the cancel.
+    for (const m of [Files, Orbit, Topo]) {
+      if (m && m.grab) { m.grab = null; consumed = true; }
+    }
     if (consumed) { SFX.click(); return; }
   }
   // '?' is Shift+/ -- match e.key directly for the shifted form.
