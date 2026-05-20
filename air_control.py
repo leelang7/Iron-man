@@ -4164,9 +4164,13 @@ class OrbitMode:
                          rim_col, radius=16, thickness=rim_thick)
             # Iter 145: surface the first few file names so the user can
             # eyeball what's about to disappear before fist-confirming.
+            # Iter 147: clamp long names to 38 chars so the 640px modal
+            # doesn't get a runaway title.
             n = len(files)
+            def _short(s, lim=38):
+                return s if len(s) <= lim else s[:lim - 1] + "…"
             if n == 1:
-                title = f"TRASH  {files[0].name}"
+                title = f"TRASH  {_short(files[0].name)}"
             else:
                 title = f"TRASH  {n} FILES"
             text(img, title,

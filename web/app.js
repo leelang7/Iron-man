@@ -1971,9 +1971,12 @@ function drawTrashModal() {
   ctx.font = "600 22px 'JetBrains Mono', monospace";
   // Iter 146: single-file trash names the file directly in the title;
   // mirrors cv2 Iter 145.
+  // Iter 147: clamp long filenames so the title doesn't overflow the
+  // 520px modal (16px monospace ≈ 9.6 px/char → ~50 chars fit max).
   const n = pendingTrash.files.length;
+  const truncName = (s) => s.length > 38 ? s.slice(0, 35) + "…" : s;
   const title = n === 1
-    ? `TRASH  ${pendingTrash.files[0]}`
+    ? `TRASH  ${truncName(pendingTrash.files[0])}`
     : `TRASH ${n} FILES`;
   ctx.fillText(title, W / 2, my + 50);
   ctx.fillStyle = "#bbb";
