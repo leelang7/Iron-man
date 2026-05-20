@@ -1095,6 +1095,31 @@ class Particles:
                 "life": 0.35, "age": 0.0, "color": color, "r": random.randint(2, 3),
             })
 
+    def inflow(self, from_pos, to_pos, color, n=1, speed=6.0):
+        """Iter 193: GRAVITY WELL — particles emitted at from_pos with
+        velocity pointed at to_pos. Used while carrying a file: each
+        candidate target's center pulses inflow toward the cursor so
+        the cluster reads as 'attracting' the carried file."""
+        dx = to_pos[0] - from_pos[0]
+        dy = to_pos[1] - from_pos[1]
+        length = math.hypot(dx, dy)
+        if length < 1.0:
+            return
+        nx, ny = dx / length, dy / length
+        for _ in range(n):
+            # Slight angular jitter so the stream looks turbulent rather
+            # than a rigid line.
+            a = math.atan2(ny, nx) + (random.random() - 0.5) * 0.45
+            s = speed * (0.7 + random.random() * 0.6)
+            self.parts.append({
+                "x": from_pos[0] + random.randint(-3, 3),
+                "y": from_pos[1] + random.randint(-3, 3),
+                "vx": math.cos(a) * s,
+                "vy": math.sin(a) * s,
+                "life": 0.55, "age": 0.0,
+                "color": color, "r": random.randint(2, 3),
+            })
+
     def update_draw(self, img, dt):
         keep = []
         for p in self.parts:
@@ -3239,6 +3264,34 @@ class FilesMode:
             for cx, cy, col in candidates:
                 draw_target_ping(img, (cx, cy), col)
                 draw_proximity_halo(img, (cx, cy), self.drag_pos, col)
+            # Iter 193: GRAVITY WELL — every candidate within ~250px of the
+            # cursor emits inflow particles drifting from its center toward
+            # the cursor, intensity scaled by proximity. Reads as the
+            # cluster "attracting" the carried file. Caps total emission
+            # per frame so a fast-moving cursor near multiple targets
+            # doesn't pile up particles.
+            cursor_x, cursor_y = self.drag_pos
+            wells = []
+            for cx, cy, col in candidates:
+                d = math.hypot(cx - cursor_x, cy - cursor_y)
+                if d < 250 and d > 20:
+                    wells.append((d, cx, cy, col))
+            wells.sort()                                  # nearest first
+            emitted = 0
+            for d, cx, cy, col in wells[:3]:
+                # 1.0 at d=20, 0 at d>=250 — quadratic falloff so faraway
+                # clusters fade out completely instead of trickling.
+                t = max(0.0, 1.0 - (d - 20) / 230)
+                strength = t * t
+                n_emit = 0
+                if strength > 0.10: n_emit = 1
+                if strength > 0.45: n_emit = 2
+                if strength > 0.80: n_emit = 3
+                if n_emit and emitted < 5:
+                    self.parts.inflow((cx, cy), (cursor_x, cursor_y),
+                                       col, n=n_emit,
+                                       speed=4.5 + 5.0 * strength)
+                    emitted += n_emit
             if sug_xy is not None:
                 sx, sy, scol = sug_xy
                 breath = 0.5 + 0.5 * math.sin(time.time() * 4.0)

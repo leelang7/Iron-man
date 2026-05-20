@@ -349,6 +349,32 @@ const Particles = {
       r: 1.2 + Math.random() * 1.6,
     });
   },
+  // Iter 193: GRAVITY WELL — particles emitted at (fromX, fromY) with
+  // velocity aimed at (toX, toY). Used while carrying a file: each
+  // candidate target's center pulses inflow toward the cursor so the
+  // cluster reads as "attracting" the carried file. noGravity stops the
+  // particle arcing downward mid-flight (it'd undermine the magnetic feel).
+  inflow(fromX, fromY, toX, toY, color, n = 1, speed = 6) {
+    const dx = toX - fromX, dy = toY - fromY;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+    const nx = dx / len, ny = dy / len;
+    const baseAng = Math.atan2(ny, nx);
+    for (let i = 0; i < n; i++) {
+      const ang = baseAng + (Math.random() - 0.5) * 0.45;
+      const sp = speed * (0.7 + Math.random() * 0.6);
+      this.items.push({
+        x: fromX + (Math.random() - 0.5) * 6,
+        y: fromY + (Math.random() - 0.5) * 6,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        age: 0, life: 0.55 + Math.random() * 0.20,
+        color,
+        r: 1.6 + Math.random() * 1.4,
+        noGravity: true,
+      });
+    }
+  },
   update(dtMs) {
     const dt = dtMs / 1000;
     this.items = this.items.filter(p => p.age < p.life);
@@ -356,7 +382,11 @@ const Particles = {
       p.x += p.vx;
       p.y += p.vy;
       p.vx *= 0.94;
-      p.vy = p.vy * 0.94 + 0.35;   // gravity
+      if (p.noGravity) {
+        p.vy *= 0.94;
+      } else {
+        p.vy = p.vy * 0.94 + 0.35;   // gravity
+      }
       p.age += dt;
     }
   },
@@ -3437,6 +3467,31 @@ const Files = {
       }
       // Background pings on every target + proximity halo
       const cursor = { x: this.grab.x, y: this.grab.y };
+      // Iter 193: GRAVITY WELL — each candidate within ~250px of the
+      // cursor pulses inflow particles from its center toward the cursor.
+      // Intensity scales with proximity (quadratic falloff); the 3 nearest
+      // wells emit, capped so a fast cursor near several targets doesn't
+      // flood the particle layer.
+      const wells = [];
+      for (const t of candidates) {
+        const d = Math.hypot(t.x - cursor.x, t.y - cursor.y);
+        if (d < 250 && d > 20) wells.push({ d, t });
+      }
+      wells.sort((a, b) => a.d - b.d);
+      let emitted = 0;
+      for (const w of wells.slice(0, 3)) {
+        const t01 = Math.max(0, 1 - (w.d - 20) / 230);
+        const strength = t01 * t01;
+        let n = 0;
+        if (strength > 0.10) n = 1;
+        if (strength > 0.45) n = 2;
+        if (strength > 0.80) n = 3;
+        if (n && emitted < 5) {
+          Particles.inflow(w.t.x, w.t.y, cursor.x, cursor.y, w.t.color,
+                           n, 4.5 + 5.0 * strength);
+          emitted += n;
+        }
+      }
       for (const t of candidates) {
         drawTargetPing(t.x, t.y, t.color);
         drawProximityHalo(t.x, t.y, cursor, t.color);
