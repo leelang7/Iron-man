@@ -4231,6 +4231,9 @@ class App:
             rounded_rect(img, (x1, y1), (x2, y2), C["accent"] if sel else C["panel"], radius=12, thickness=-1)
             text_center(img, name, ((x1 + x2) // 2, (y1 + y2) // 2),
                         0.65, (20, 20, 20) if sel else C["fg"], 2)
+            # Small keyboard-shortcut hint in the top-right corner of each tab.
+            hint_col = (60, 60, 60) if sel else (140, 140, 160)
+            text(img, str(i + 1), (x2 - 14, y1 + 14), 0.42, hint_col, 1)
         text(img, "AIR CONTROL", (24, 50), 0.78, C["fg"], 2)
         # Right side: FPS + mode badges. Keep it short so tabs feel centered.
         rx = W - 28

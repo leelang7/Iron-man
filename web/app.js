@@ -4104,6 +4104,12 @@ function drawTabs() {
     ctx.fillStyle = sel ? "#000" : "#ddd";
     ctx.font = "600 12px 'JetBrains Mono', monospace";
     ctx.fillText(r.name, r.cx, r.cy + 4);
+    // Small keyboard-shortcut hint in the top-right corner of each tab.
+    ctx.font = "9px 'JetBrains Mono', monospace";
+    ctx.fillStyle = sel ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.40)";
+    ctx.textAlign = "right";
+    ctx.fillText(String(i + 1), r.x2 - 6, r.y1 + 12);
+    ctx.textAlign = "center";
     // Dwell progress under the tab
     if (tabDwellTarget === i && tabDwellProg > 0) {
       ctx.fillStyle = "#7cd6ff";
