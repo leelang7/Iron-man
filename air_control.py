@@ -4203,8 +4203,8 @@ class App:
             ("R", "reset / wipe the demo graph"),
         ]),
         ("KEYS", [
-            ("Z", "undo last move"),
-            ("Shift+Z", "undo every op on the stack"),
+            ("Z", "undo last move (paint: last stroke)"),
+            ("Shift+Z", "undo all (paint: clear all)"),
             ("I", "iron-man helmet overlay"),
             ("P", "privacy mosaic"),
             ("S", "style overlay"),
@@ -4489,24 +4489,42 @@ class App:
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style
             elif k == ord('z'):
-                status = undo_last_move()
-                _set_undo_toast(status)
-                # Refresh whichever mode is showing files so cards repopulate.
-                if hasattr(mode, "refresh"):
-                    try: mode.refresh()
-                    except Exception: pass
-            elif k == ord('Z'):
-                # Shift+Z = drain the entire undo stack.
-                depth = len(_UNDO_STACK)
-                if depth == 0:
-                    _set_undo_toast("nothing to undo")
+                # In Paint mode Z pops the last stroke (matches fist gesture);
+                # everywhere else it undoes the last file op.
+                if isinstance(mode, PaintMode):
+                    if mode.strokes:
+                        mode.strokes.pop()
+                        mode._rebuild()
+                        SFX.click()
+                    else:
+                        _set_undo_toast("nothing to undo")
                 else:
-                    while _UNDO_STACK:
-                        undo_last_move()
-                    _set_undo_toast(f"undid {depth} ops")
-                if hasattr(mode, "refresh"):
-                    try: mode.refresh()
-                    except Exception: pass
+                    status = undo_last_move()
+                    _set_undo_toast(status)
+                    # Refresh whichever mode is showing files so cards repopulate.
+                    if hasattr(mode, "refresh"):
+                        try: mode.refresh()
+                        except Exception: pass
+            elif k == ord('Z'):
+                # Shift+Z: paint mode clears canvas, else drain undo stack.
+                if isinstance(mode, PaintMode):
+                    n = len(mode.strokes)
+                    mode.canvas[:] = 0
+                    mode.strokes.clear()
+                    mode.current = None
+                    _set_undo_toast(f"paint cleared ({n})")
+                    SFX.click()
+                else:
+                    depth = len(_UNDO_STACK)
+                    if depth == 0:
+                        _set_undo_toast("nothing to undo")
+                    else:
+                        while _UNDO_STACK:
+                            undo_last_move()
+                        _set_undo_toast(f"undid {depth} ops")
+                    if hasattr(mode, "refresh"):
+                        try: mode.refresh()
+                        except Exception: pass
             elif k in (ord('?'), ord('/'), ord('h'), ord('H')):
                 # '?' is Shift+/, '/' alone for keyboards that don't send '?'
                 self.help_visible = not self.help_visible
