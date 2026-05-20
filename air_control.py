@@ -5738,6 +5738,7 @@ class App:
             ("Q", "lasso: pinch-draw a freeform polygon over source rows"),
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("Y", "lock / unlock source file (blocks accidental grab)"),
+            ("K", "screenshot the viewport into source as a PNG"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -6343,6 +6344,29 @@ class App:
                 if isinstance(mode, FilesMode) and mode.timeline_playhead > 0:
                     mode.timeline_playhead = 0.0
                     _set_undo_toast("timeline: off")
+                    SFX.click()
+            elif k in (ord('k'), ord('K')):
+                # Iter 205: SCREENSHOT TO SOURCE — save the current viewport
+                # as a PNG file in the source folder. Closes the loop on
+                # camera->canvas->file: the screenshot is now a regular
+                # source file you can tag/lock/flick like any other.
+                ts = time.strftime("%Y%m%d_%H%M%S")
+                snap_path = FILES_SOURCE / f"screenshot_{ts}.png"
+                try:
+                    ok = cv2.imwrite(str(snap_path), img)
+                    if ok:
+                        _set_undo_toast(f"saved {snap_path.name}")
+                        # Refresh the active mode so the new file shows up
+                        # without waiting for the next R press.
+                        if hasattr(mode, "refresh"):
+                            try: mode.refresh()
+                            except Exception: pass
+                        SFX.click()
+                    else:
+                        _set_undo_toast("screenshot failed (imwrite=0)")
+                        SFX.click()
+                except OSError as e:
+                    _set_undo_toast(f"screenshot failed: {e}")
                     SFX.click()
             elif k in (ord('y'), ord('Y')):
                 # Iter 200: FILE LOCK — toggle lock on the source file

@@ -81,6 +81,7 @@ so it's hard to miss.
 | `Shift+T` | tag every currently visible source file (honors `F` filter) |
 | `Q`       | lasso: drag a freeform polygon over source rows to tag them |
 | `Y`       | lock / unlock hovered source file (blocks accidental grab) |
+| `K`       | screenshot the canvas into source as a PNG              |
 | drag-drop | drop OS files onto the page to import them into source  |
 
 ### Workspace + history

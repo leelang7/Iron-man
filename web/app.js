@@ -6098,6 +6098,7 @@ const Help = {
         ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
         ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
         ["Y", "lock / unlock hovered source file (blocks accidental grab)"],
+        ["K", "screenshot the canvas into source as a PNG"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -6340,6 +6341,49 @@ addEventListener("keydown", async (e) => {
     // polygon; releasing tags every visible source row whose center
     // is inside. Esc cancels mid-draw.
     Lasso.arm();
+  }
+  else if (k === "k") {
+    // Iter 205: SCREENSHOT TO SOURCE — save the current canvas as a PNG
+    // and drop it into source so the user can tag/lock/flick it like any
+    // other file. In demo mode (no FSA workspace) the filename is added
+    // to the in-memory cluster only; with a workspace, the PNG hits disk
+    // via the existing importBlobToSource pipeline.
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const name = "screenshot_" + stamp + ".png";
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        Toasts.push("screenshot failed (toBlob null)", "#ff7c8a", 1500);
+        SFX.click(); return;
+      }
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (!WS.handle) {
+        // Demo mode: register filename in source only — no disk write.
+        if (src && !src.files.includes(name)) {
+          src.files.push(name);
+          // Synthesize a meta entry so age brightness + timeline strip
+          // place the new file at "now" instead of treating it as undated.
+          _META.set("source/" + name,
+                    { size: blob.size, mtime: Date.now() });
+        }
+        Files.applySort();
+        Toasts.push("saved (demo) " + name, "#a0ff7c", 1500);
+        SFX.click();
+        return;
+      }
+      const f = new File([blob], name, { type: "image/png" });
+      const final = await importBlobToSource(f).catch(() => null);
+      if (final) {
+        if (src && !src.files.includes(final)) src.files.push(final);
+        Files.applySort();
+        if (Orbit.initialized) Orbit.rebuildNodes();
+        if (Topo.initialized)  Topo.rebuildNodes();
+        Toasts.push("saved " + final, "#a0ff7c", 1500);
+        SFX.click();
+      } else {
+        Toasts.push("screenshot save failed", "#ff7c8a", 1500);
+        SFX.click();
+      }
+    }, "image/png");
   }
   else if (k === "y") {
     // Iter 200: FILE LOCK — toggle protection on the source file under
