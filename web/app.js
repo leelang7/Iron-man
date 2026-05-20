@@ -4822,7 +4822,12 @@ addEventListener("keydown", async (e) => {
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
       Toasts.push("demo files restored", "#ffd07c", 1200);
+    } else {
+      // Iter 144: feedback for the no-demo path so R isn't silent in a
+      // real workspace. Camera reset + layout re-scatter still happened.
+      Toasts.push("layouts re-scattered  ·  view reset", "#7cd6ff", 1100);
     }
+    SFX.click();
   }
   else if (k === "o") {
     // Open a real workspace folder (Chrome/Edge File System Access).
