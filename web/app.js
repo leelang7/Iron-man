@@ -1477,7 +1477,19 @@ let modeIdx = (() => {
   const raw = parseInt(Prefs.get("modeIdx", "1"), 10);
   return Number.isFinite(raw) && raw >= 0 && raw < MODES.length ? raw : 1;
 })();
-function setModeIdx(i) { modeIdx = i; Prefs.set("modeIdx", i); }
+// Sliding tab indicator (Iter 100). Captures the source/destination tab
+// pair at the instant the index changes so drawTabs can animate a 3px
+// cyan glow bar from old to new over ~280ms.
+const TabSlide = { fromIdx: modeIdx, toIdx: modeIdx, t0: -1, dur: 280 };
+function setModeIdx(i) {
+  if (i !== modeIdx) {
+    TabSlide.fromIdx = modeIdx;
+    TabSlide.toIdx = i;
+    TabSlide.t0 = performance.now();
+  }
+  modeIdx = i;
+  Prefs.set("modeIdx", i);
+}
 const tabDwell = new Dwell(600, 28);
 let tabDwellProg = 0;
 let tabDwellTarget = null;
@@ -4113,6 +4125,29 @@ function drawTabs() {
   // Tabs
   ctx.textAlign = "center";
   const rects = tabRects();
+  // Sliding tab indicator (Iter 100): a glowing cyan bar that eases from
+  // the old tab's x-range to the new one. Renders before tab fills so the
+  // accent rect on the destination tab covers it cleanly at slide end.
+  if (rects.length && TabSlide.fromIdx >= 0 && TabSlide.fromIdx < rects.length) {
+    const elapsed = TabSlide.t0 < 0 ? TabSlide.dur : performance.now() - TabSlide.t0;
+    const raw = Math.max(0, Math.min(1, elapsed / TabSlide.dur));
+    const e = 1 - Math.pow(1 - raw, 3);   // easeOutCubic
+    const a = rects[TabSlide.fromIdx];
+    const b = rects[TabSlide.toIdx] || a;
+    const sx1 = a.x1 + (b.x1 - a.x1) * e;
+    const sx2 = a.x2 + (b.x2 - a.x2) * e;
+    const sy = a.y2;
+    // Solid 3px bar
+    ctx.fillStyle = "rgba(124, 214, 255, 0.85)";
+    ctx.fillRect(sx1, sy - 3, sx2 - sx1, 3);
+    // Soft glow halo
+    ctx.save();
+    ctx.shadowColor = "rgba(124, 214, 255, 0.85)";
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = "rgba(124, 214, 255, 0.55)";
+    ctx.fillRect(sx1, sy - 3, sx2 - sx1, 3);
+    ctx.restore();
+  }
   for (let i = 0; i < rects.length; i++) {
     const r = rects[i];
     const sel = (i === modeIdx);
