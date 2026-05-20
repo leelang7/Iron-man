@@ -1951,6 +1951,161 @@ def cluster_count_subtitle(files):
     return s
 
 
+# Iter 181: live file content peek (parity w/ web Iter 171 Preview module).
+# Press V with a fingertip / cursor hovering a source or chip card and a
+# centered modal pops up with the head of the file (text) or a decoded
+# thumbnail (image). Esc / V again closes. Keeps the renderer trivial —
+# all heavy IO happens once in open(), the per-frame render is pure draw.
+_PREVIEW_TEXT_EXT = {
+    ".txt", ".md", ".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".yaml",
+    ".yml", ".csv", ".html", ".css", ".log", ".xml", ".sh", ".bat", ".ini",
+    ".toml", ".rs", ".go", ".java", ".c", ".cpp", ".h", ".hpp", ".rb",
+    ".php"
+}
+_PREVIEW_IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+
+class _Preview:
+    def __init__(self):
+        self.visible = False
+        self.file_path = None         # pathlib.Path
+        self.cluster_name = None      # "source" / "archive" / "keep" / ...
+        self.kind = None              # "text" | "image" | "binary" | "error"
+        self.content = None           # str (text) or np.ndarray BGR (image)
+        self.size = 0
+        self.mtime = 0.0
+        self.error = None
+
+    def close(self):
+        self.visible = False
+        self.file_path = None
+        self.cluster_name = None
+        self.kind = None
+        self.content = None
+        self.size = 0
+        self.mtime = 0.0
+        self.error = None
+
+    def open(self, path, cluster_name):
+        # Same file already showing -> toggle off (parity w/ web Preview.open).
+        if self.visible and self.file_path == path:
+            self.close()
+            return
+        self.close()
+        self.visible = True
+        self.file_path = path
+        self.cluster_name = cluster_name
+        try:
+            st = path.stat()
+            self.size = st.st_size
+            self.mtime = st.st_mtime
+        except OSError as e:
+            self.kind = "error"
+            self.error = f"stat failed: {e}"
+            return
+        ext = path.suffix.lower()
+        try:
+            if ext in _PREVIEW_IMG_EXT and self.size <= 8 * 1024 * 1024:
+                arr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+                if arr is None:
+                    self.kind = "error"
+                    self.error = "image decode failed"
+                else:
+                    self.kind = "image"
+                    self.content = arr
+            elif ext in _PREVIEW_TEXT_EXT:
+                # Cap to 16 KB so a huge file doesn't lock the render thread.
+                with open(path, "rb") as f:
+                    raw = f.read(16 * 1024)
+                try:
+                    txt = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    txt = raw.decode("utf-8", errors="replace")
+                self.kind = "text"
+                self.content = txt
+            else:
+                self.kind = "binary"
+                self.content = None
+        except OSError as e:
+            self.kind = "error"
+            self.error = f"read failed: {e}"
+
+    def render(self, img):
+        if not self.visible:
+            return
+        # Backdrop dim.
+        overlay = img.copy()
+        cv2.rectangle(overlay, (0, 0), (W, H), (0, 0, 0), -1)
+        cv2.addWeighted(overlay, 0.72, img, 0.28, 0, img)
+        # Card.
+        cw = min(720, W - 80)
+        ch = min(520, H - 100)
+        x0 = (W - cw) // 2
+        y0 = (H - ch) // 2
+        panel(img, (x0, y0), (x0 + cw, y0 + ch), alpha=0.94)
+        rounded_rect(img, (x0, y0), (x0 + cw, y0 + ch),
+                     C["accent"], radius=14, thickness=2)
+        # Header.
+        name = (self.file_path.name if self.file_path else "?")[:60]
+        text(img, name, (x0 + 22, y0 + 30), 0.6, C["accent"], 2)
+        from_label = self.cluster_name or "?"
+        sub_bits = [from_label]
+        if self.size:
+            sub_bits.append(_format_bytes(self.size))
+        if self.mtime:
+            sub_bits.append(_format_age(self.mtime))
+        text(img, "  *  ".join(sub_bits), (x0 + 22, y0 + 50), 0.42, C["muted"])
+        hint = "press Esc / V to close"
+        (hw, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+        text(img, hint, (x0 + cw - 18 - hw, y0 + 50), 0.40, (100, 100, 100))
+        cv2.line(img, (x0 + 16, y0 + 62), (x0 + cw - 16, y0 + 62),
+                 (90, 90, 90), 1, cv2.LINE_AA)
+        # Body.
+        bx, by = x0 + 22, y0 + 82
+        bw, bh = cw - 44, ch - 104
+        if self.kind == "error":
+            text(img, "preview error", (bx, by + 24), 0.5, C["bad"])
+            text(img, str(self.error or "")[:80], (bx, by + 48),
+                 0.42, C["muted"])
+        elif self.kind == "binary":
+            text(img, "binary file - no text/image preview",
+                 (bx, by + 24), 0.5, C["muted"])
+            text(img, f"size: {_format_bytes(self.size)}",
+                 (bx, by + 48), 0.42, (140, 140, 140))
+        elif self.kind == "image" and self.content is not None:
+            ih, iw = self.content.shape[:2]
+            scale = min(bw / iw, bh / ih, 1.0)
+            dw, dh = int(iw * scale), int(ih * scale)
+            if dw > 0 and dh > 0:
+                try:
+                    resized = cv2.resize(self.content, (dw, dh),
+                                         interpolation=cv2.INTER_AREA)
+                    dx = bx + (bw - dw) // 2
+                    dy = by + (bh - dh) // 2
+                    img[dy:dy + dh, dx:dx + dw] = resized
+                except cv2.error:
+                    text(img, "image render failed",
+                         (bx, by + 24), 0.5, C["bad"])
+        elif self.kind == "text" and self.content is not None:
+            line_h = 16
+            max_lines = max(1, bh // line_h)
+            lines = self.content.split("\n")
+            for i, raw_line in enumerate(lines[:max_lines]):
+                # Strip control chars besides tab so cv2.putText doesn't barf.
+                ln = "".join(ch if (ch == "\t" or 0x20 <= ord(ch) < 0x7f) else "?"
+                             for ch in raw_line[:120])
+                if len(raw_line) > 120:
+                    ln = ln[:118] + ".."
+                text(img, ln, (bx, by + 14 + i * line_h), 0.42, (220, 220, 220), 1)
+            if len(lines) > max_lines:
+                more = len(lines) - max_lines
+                text(img, f"+ {more} more lines",
+                     (bx, by + bh - 6), 0.40, (120, 120, 120))
+
+
+_PREVIEW = _Preview()
+
+
 class FilesMode:
     """
     Real bi-directional file control.
@@ -4602,6 +4757,7 @@ class App:
             ("R", "reset current mode"),
             ("X", "Files sort: name -> size -> mtime"),
             ("F", "Files filter (type to narrow, Esc clears)"),
+            ("V", "peek file under fingertip (text / image)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
             ("D", "toggle hand-debug strip"),
@@ -4855,6 +5011,10 @@ class App:
             if not self.help_visible:
                 render_idle_hint(img, self.modes[self.mode_i].NAME)
             render_mode_wipe(img)
+            # Iter 181: file content preview modal goes on top of the scene
+            # (and on top of mode-wipe) but below help, so a user pressing
+            # ? while peeking still sees help as the topmost layer.
+            _PREVIEW.render(img)
             self._draw_help(img)
             render_boot(img)
             flush_text(img)
@@ -4912,6 +5072,12 @@ class App:
                 consumed = False
                 if self.help_visible:
                     self.help_visible = False
+                    consumed = True
+                # Iter 181: ESC closes the V-key file preview before any
+                # mode-level cancel runs, so a user staring at a preview
+                # can dismiss it without losing an in-flight grab.
+                if _PREVIEW.visible:
+                    _PREVIEW.close()
                     consumed = True
                 # Iter 180: a committed-but-still-active F filter (the user
                 # pressed Enter to release the input but the buffer is still
@@ -5106,6 +5272,36 @@ class App:
                 if isinstance(mode, FilesMode):
                     mode.filter_active = True
                     SFX.click()
+            elif k in (ord('v'), ord('V')):
+                # Iter 181: peek the file under any pointer (fingertip or
+                # pinch-midpoint). Parity w/ web Iter 171 V-key Preview.
+                # Walks left/right hand candidates in order, opens the first
+                # file that hit-tests as a source card or target chip. ESC
+                # / V again closes the modal.
+                if isinstance(mode, FilesMode):
+                    cand_ptrs = []
+                    for h_label in ("Left", "Right"):
+                        h = hands.get(h_label)
+                        if h is None:
+                            continue
+                        cand_ptrs.append(FilesMode._pinch_pos(h))
+                        cand_ptrs.append(h.tip)
+                    hit_path, hit_origin = None, None
+                    for p in cand_ptrs:
+                        if p is None:
+                            continue
+                        path, origin = mode._hit_test_grab(p)
+                        if path is not None:
+                            hit_path, hit_origin = path, origin
+                            break
+                    if hit_path is not None:
+                        _PREVIEW.open(hit_path, hit_origin)
+                        SFX.click()
+                    else:
+                        _set_undo_toast("peek: hover a file row first")
+                        SFX.click()
+                else:
+                    _set_undo_toast("peek: switch to FILES mode first")
             elif k == ord('['):
                 # Iter 156: tag the toast with '(min)' when the clamp held so
                 # the user knows further presses won't darken further.
