@@ -1879,6 +1879,9 @@ function armTrash(files, target, confirmHand) {
   pendingTrash.target = target;
   pendingTrash.startT = performance.now();
   pendingTrash.confirmHand = confirmHand;
+  // Iter 133: audible cue on arm so the user knows the two-hand confirm
+  // gate just opened. Matches the trash modal's visual rim pop.
+  SFX.click();
 }
 function updateTrash(hands) {
   if (!pendingTrash.active) return;

@@ -2329,6 +2329,7 @@ class FilesMode:
                                             self.pending_trash = (self.grabbed_path,
                                                                   (name, col, kind, zone_rect),
                                                                   time.time(), confirm_hand)
+                                            SFX.click()  # Iter 133: arm cue
                                         elif name != self.grabbed_from:
                                             self._execute_move(self.grabbed_path, name, col, zone_rect)
                                         handled = True
@@ -2351,6 +2352,7 @@ class FilesMode:
                                             self.pending_trash = (self.grabbed_path,
                                                                   (fname, fcol, fkind, frect),
                                                                   time.time(), confirm_hand)
+                                            SFX.click()  # Iter 133: arm cue
                                         else:
                                             self._execute_move(self.grabbed_path, fname,
                                                                fcol, frect)
@@ -3787,6 +3789,7 @@ class OrbitMode:
                             confirm_hand = "Left" if gh.label == "Right" else "Right"
                             self.pending_trash = (list(self.drag_files),
                                                   time.time(), confirm_hand)
+                            SFX.click()  # Iter 133: arm cue
                         else:
                             self._execute_move(self.drag_files, tn["name"],
                                                tn["color"], drop)
