@@ -2768,6 +2768,12 @@ class _HoverTip:
                 continue
             ptrs.append(h.tip)
             ptrs.append(FilesMode._pinch_pos(h))
+        # Iter 237: gaze becomes a hover source too. Useful when hands
+        # are out of frame — just LOOK at a row and the dwell-tooltip
+        # pops up. Comes after fingertips so hand intent still wins.
+        if _GAZE.enabled and _GAZE.pos is not None:
+            if time.time() - _GAZE.last_update_t <= _GAZE.STALE_SEC:
+                ptrs.append((int(_GAZE.pos[0]), int(_GAZE.pos[1])))
         hit_path, hit_origin, hit_pos = None, None, None
         for p in ptrs:
             if p is None:
@@ -3362,7 +3368,11 @@ class FilesMode:
 
         prefer_untagged: when falling back to visible, pick the first
         UNTAGGED row instead of just the first — so T pressed without a
-        pointer tags successive files instead of toggling one in/out."""
+        pointer tags successive files instead of toggling one in/out.
+
+        Iter 237: also considers EYE GAZE as a pointer candidate after
+        fingertips. Lets the user drive V/T/Y by *looking* at a row when
+        hands aren't visible (or are doing something else)."""
         cand_ptrs = []
         for h_label in ("Right", "Left"):
             h = hands.get(h_label)
@@ -3370,6 +3380,12 @@ class FilesMode:
                 continue
             cand_ptrs.append(FilesMode._pinch_pos(h))
             cand_ptrs.append(h.tip)
+        # Iter 237: gaze pointer comes after fingertips so hand intent
+        # wins when both are available, but kicks in cleanly when hands
+        # aren't tracking.
+        if _GAZE.enabled and _GAZE.pos is not None:
+            if time.time() - _GAZE.last_update_t <= _GAZE.STALE_SEC:
+                cand_ptrs.append((int(_GAZE.pos[0]), int(_GAZE.pos[1])))
         for p in cand_ptrs:
             if p is None:
                 continue
