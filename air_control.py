@@ -2776,6 +2776,14 @@ class FilesMode:
         # renders on the right edge of the row. Session-local — locks
         # reset on reload.
         self.locked = set()
+        # Iter 214: periodic external-change poll. The LAN upload path
+        # already bumps a counter to force a refresh; this catches the
+        # OTHER channels — files dropped into source/ via Explorer, a
+        # terminal mv, a sync app, etc. Compares the set of disk names
+        # to the cached source_files and refreshes when they diverge.
+        # Cheap: a single iterdir() every 2 seconds.
+        self._disk_poll_t = 0.0
+        self._disk_poll_interval = 2.0
         # Iter 201: AUTO-LOCK heuristic — files with extensions like
         # .env / .key / .pem are protected by default on every refresh.
         # _user_touched_locks tracks files the user has explicitly toggled
@@ -3241,6 +3249,30 @@ class FilesMode:
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
         pos = {h: self._pinch_pos(hands[h]) for h in ("Left", "Right")}
+
+        # Iter 214: external-change poll on FILES_SOURCE. Runs every
+        # _disk_poll_interval seconds; if the set of names on disk
+        # differs from the cached source_files, push a refresh + log
+        # the new arrivals as 'external -> source' so the audit trail
+        # records where they came from (Explorer, terminal mv, sync app).
+        now_t = time.time()
+        if now_t - self._disk_poll_t >= self._disk_poll_interval:
+            self._disk_poll_t = now_t
+            try:
+                disk = {p.name for p in FILES_SOURCE.iterdir() if p.is_file()}
+                cached = {p.name for p in self.source_files}
+                added = sorted(disk - cached)
+                if added:
+                    self.refresh()
+                    try:
+                        push_activity("external", "source", added, "move")
+                    except Exception:
+                        pass
+                    _set_undo_toast(
+                        f"external: {len(added)} new file"
+                        + ("" if len(added) == 1 else "s"))
+            except OSError:
+                pass
 
         # Source-panel edge scroll (mirrors the drill modal from Iter 18 and
         # the web Files scroll from Iter 20). Runs every frame regardless of
