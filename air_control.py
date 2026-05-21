@@ -245,6 +245,35 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # Iter 230: /log endpoint exposes the persisted JSONL audit log
+        # so a remote terminal can curl/tail it. Returns the last ~200
+        # lines from <workspace>/.activity.log; no buffering on the
+        # client side, plain text/jsonl. 404 if the log doesn't exist
+        # yet (no activity yet this workspace).
+        if self.path in ("/log", "/log.jsonl"):
+            log_path = FILES_WORKSPACE / ".activity.log"
+            if not log_path.exists():
+                self.send_error(404, "no activity yet")
+                return
+            try:
+                # Read the last ~64 KB so huge logs don't OOM the request.
+                size = log_path.stat().st_size
+                with open(log_path, "rb") as f:
+                    if size > 64 * 1024:
+                        f.seek(size - 64 * 1024)
+                        # Skip a potentially partial first line.
+                        f.readline()
+                    tail = f.read()
+            except OSError as e:
+                self.send_error(500, f"log read failed: {e}")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(tail)))
+            self.end_headers()
+            self.wfile.write(tail)
+            return
         return super().do_GET()
 
     def do_POST(self):
@@ -2148,14 +2177,28 @@ def push_activity(from_name, to_name, files, kind="move"):
     flist = list(files) if not isinstance(files, str) else [files]
     if not flist:
         return
-    _ACTIVITY.insert(0, {
+    entry = {
         "from": str(from_name),
         "to": str(to_name),
         "files": [str(f) for f in flist],
         "kind": kind,
         "ts": time.time(),
-    })
+    }
+    _ACTIVITY.insert(0, entry)
     del _ACTIVITY[_ACTIVITY_CAP:]
+    # Iter 230: persistent JSONL audit log alongside _PREFS. Every
+    # push_activity also gets appended to <workspace>/.activity.log
+    # so the user can `tail -f` from another terminal or grep the
+    # history across sessions. Best-effort: a write failure (full disk,
+    # readonly mount, permission denied) silently drops the entry from
+    # the persistent log rather than breaking the in-memory feed.
+    try:
+        log_path = FILES_WORKSPACE / ".activity.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def render_activity(img):
