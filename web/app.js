@@ -3588,6 +3588,10 @@ const Files = {
   // user's choices.
   manuallyLocked:   new Set(Prefs.get("manually_locked", []) || []),
   manuallyUnlocked: new Set(Prefs.get("manually_unlocked", []) || []),
+  // Iter 272: PIN source files to the top of the list regardless of
+  // sort mode. Persisted across reloads so the user's "currently
+  // working on these" set survives a refresh.
+  pinned: new Set(Prefs.get("pinned", []) || []),
   // Iter 264: AUTO-SORT DRY-RUN. Shift+A computes the routing plan
   // and stashes it here; render() draws animated lines from each
   // source row to its destination so the user can see WHERE files
@@ -3680,28 +3684,39 @@ const Files = {
   applySort() {
     const key = this.sortMode;
     const cmpName = (a, b) => a.localeCompare(b);
+    // Iter 272: pinned source files float to the top regardless of
+    // active sort. Two files both pinned (or both unpinned) sort by
+    // the active key as before; pinned beats unpinned. Source-only —
+    // target zones aren't pinnable.
+    const pinned = this.pinned || new Set();
+    const pinKey = (cName, f) => (cName === "source" && pinned.has(f)) ? 1 : 0;
+    const withPin = (cName, cmp) => (a, b) => {
+      const pa = pinKey(cName, a), pb = pinKey(cName, b);
+      if (pa !== pb) return pb - pa;
+      return cmp(a, b);
+    };
     for (const c of CLUSTER_DEFS) {
       if (!c.files) continue;
       if (key === "name") {
-        c.files.sort(cmpName);
+        c.files.sort(withPin(c.name, cmpName));
       } else if (key === "size") {
-        c.files.sort((a, b) => {
+        c.files.sort(withPin(c.name, (a, b) => {
           const ma = _META.get(c.name + "/" + a);
           const mb = _META.get(c.name + "/" + b);
           const sa = (ma && ma.size) || 0;
           const sb = (mb && mb.size) || 0;
           if (sa !== sb) return sb - sa;       // largest first
           return cmpName(a, b);
-        });
+        }));
       } else if (key === "mtime") {
-        c.files.sort((a, b) => {
+        c.files.sort(withPin(c.name, (a, b) => {
           const ma = _META.get(c.name + "/" + a);
           const mb = _META.get(c.name + "/" + b);
           const ta = (ma && ma.mtime) || 0;
           const tb = (mb && mb.mtime) || 0;
           if (ta !== tb) return tb - ta;       // newest first
           return cmpName(a, b);
-        });
+        }));
       }
     }
     // Iter 201: applySort is the canonical "source list has changed" hook
@@ -4304,15 +4319,38 @@ const Files = {
       ctx.restore();
     }
     // Right-aligned metadata: "size · time-ago"
+    // Iter 272: prefix a ★ when the row is pinned so the marker
+    // shares the meta cell instead of fighting the lock badge for
+    // the same right edge. Source-only.
+    const isPinned = c.name === "source" && Files.pinned.has(file);
     const meta = _meta;
     if (meta) {
       const right = formatSize(meta.size) +
                     (meta.mtime ? "  " + formatTimeAgo(meta.mtime) : "");
-      ctx.fillStyle = "#666";
+      ctx.save();
       ctx.font = "9px 'JetBrains Mono', monospace";
       ctx.textAlign = "right";
+      ctx.fillStyle = "#666";
       ctx.fillText(right, x2 - 8, y + rowH / 2 + 4);
+      if (isPinned) {
+        // Star slightly larger and amber, immediately left of the
+        // meta text so the row reads "★ 24 KB · 3m" at a glance.
+        const metaW = ctx.measureText(right).width;
+        ctx.font = "11px 'JetBrains Mono', monospace";
+        ctx.fillStyle = "#ffd07c";
+        ctx.fillText("★", x2 - 8 - metaW - 6, y + rowH / 2 + 4);
+      }
       ctx.textAlign = "left";
+      ctx.restore();
+    } else if (isPinned) {
+      // No meta cell — render the star at the row's right edge.
+      ctx.save();
+      ctx.fillStyle = "#ffd07c";
+      ctx.font = "12px 'JetBrains Mono', monospace";
+      ctx.textAlign = "right";
+      ctx.fillText("★", x2 - 8, y + rowH / 2 + 4);
+      ctx.textAlign = "left";
+      ctx.restore();
     }
   },
 
@@ -7922,6 +7960,34 @@ addEventListener("keydown", async (e) => {
         SFX.click();
       }
     }, "image/png");
+  }
+  else if (k === "*") {
+    // Iter 272: PIN / UNPIN hovered source file. Pinned files float
+    // to the top of source regardless of sort mode, with a small ★
+    // glyph on the right edge. Pointer-first; fall back to first
+    // tagged or first visible row so * works without hand tracking.
+    if (modeIdx !== 0) {
+      Toasts.push("pin: switch to FILES mode first", "#888", 1100);
+      SFX.click(); return;
+    }
+    const hit = _pointerOrFallback({
+      sourceOnly: true, fallbackTagged: true, fallbackVisible: true,
+    });
+    if (!hit) {
+      Toasts.push("pin: source is empty", "#888", 1100);
+      SFX.click(); return;
+    }
+    if (Files.pinned.has(hit.file)) {
+      Files.pinned.delete(hit.file);
+      Toasts.push("unpinned '" + hit.file + "'", "#888", 1200);
+    } else {
+      Files.pinned.add(hit.file);
+      Toasts.push("pinned '" + hit.file + "' to top", "#ffd07c", 1200);
+    }
+    Prefs.set("pinned", [...Files.pinned]);
+    Files.applySort();
+    SFX.click();
+    return;
   }
   else if (k === "y") {
     // Iter 200: FILE LOCK — toggle protection on the source file under
