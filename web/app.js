@@ -2832,10 +2832,20 @@ if (_BEAM_CH) {
       }
       // FX: arc from top-right (where outbound beams went out) to the
       // source-panel center, so the user sees the file physically arrive.
+      // Iter 266: in 3D modes, retarget the arc to the projected 3D
+      // source-cluster center — otherwise the line ends at off-screen
+      // FILES coords. Parity with the outbound arc origin fix below.
       const r = Files.sourceRect();
+      const _in3D = MODES[modeIdx] === "ORBIT"
+                 || MODES[modeIdx] === "TOPO";
+      let toXi = (r.x1 + r.x2) / 2;
+      let toYi = (r.y1 + r.y2) / 2;
+      if (_in3D && src._x != null && src._y != null) {
+        toXi = src._x; toYi = src._y;
+      }
       BeamFX.emit({
         fromX: W - 40, fromY: 40,
-        toX:   (r.x1 + r.x2) / 2, toY: (r.y1 + r.y2) / 2,
+        toX: toXi, toY: toYi,
         label: finalName.slice(0, 20),
         dir:   "in",
       });
@@ -7696,9 +7706,24 @@ addEventListener("keydown", async (e) => {
         // FX: arc from the pointer (or source-row mid as fallback) out
         // to the top-right corner so the user sees the file physically
         // leave the canvas toward 'other tabs out there'.
-        const r = Files.sourceRect();
-        const fromX = hitPos ? hitPos.x : (r.x1 + r.x2) / 2;
-        const fromY = hitPos ? hitPos.y : (r.y1 + r.y2) / 2;
+        // Iter 266: in ORBIT/TOPO modes the FILES source-rect coords
+        // are off-screen, so the arc would start from nowhere. Fall
+        // back to the projected 3D source-cluster center in that case
+        // — parallels the inbound 3D pulse (Iter 257) so outbound and
+        // inbound now both read in 3D.
+        const _r = Files.sourceRect();
+        const _src = CLUSTER_DEFS.find(c => c.name === "source");
+        const _in3D = MODES[modeIdx] === "ORBIT"
+                   || MODES[modeIdx] === "TOPO";
+        let fromX, fromY;
+        if (hitPos) {
+          fromX = hitPos.x; fromY = hitPos.y;
+        } else if (_in3D && _src && _src._x != null && _src._y != null) {
+          fromX = _src._x; fromY = _src._y;
+        } else {
+          fromX = (_r.x1 + _r.x2) / 2;
+          fromY = (_r.y1 + _r.y2) / 2;
+        }
         BeamFX.emit({
           fromX, fromY,
           toX: W - 40, toY: 40,
