@@ -4765,6 +4765,66 @@ class FilesMode:
                 # is visible.
                 cv2.circle(img, pts[0], 5, C["accent"], -1, cv2.LINE_AA)
 
+        # Iter 269: PASSIVE SUGGESTION ARROW. Mirror of web Iter 268.
+        # While a hand-tip / mouse pointer rests over a source card and
+        # no grab is in flight, paint a faint dashed line from the card
+        # to the cluster that AUTO-SORT (A) would route the file to.
+        # Lets users learn the affinity heuristic passively. Only fires
+        # when no carry is active so the carry-aim line is never doubled.
+        if self.grabbed_path is None:
+            tips = []
+            for lab in ("Left", "Right"):
+                h = hands.get(lab) if hands else None
+                if h is not None and getattr(h, "tip", None) is not None:
+                    tips.append(h.tip)
+            hover_path = None
+            for tip in tips:
+                for p, rect in self._card_rects():
+                    if self._hit(rect, tip):
+                        hover_path = p
+                        break
+                if hover_path is not None:
+                    break
+            if hover_path is not None and hover_path not in self.locked:
+                sug = self.suggest_target(hover_path, "source")
+                if sug is not None:
+                    zname, zcol, _zk, (zx1, zy1, zx2, zy2) = sug
+                    # Find the row rect to get the source-side anchor.
+                    row_rect = next(
+                        (rect for (p, rect) in self._card_rects()
+                         if p == hover_path), None)
+                    if row_rect is not None:
+                        fx = row_rect[2]
+                        fy = (row_rect[1] + row_rect[3]) // 2
+                        cx = (zx1 + zx2) // 2
+                        cy = (zy1 + zy2) // 2
+                        # Dashed line via short segments (matches the
+                        # marching-ant style used by Iter 265 dry-run,
+                        # but at lower contrast for "ambient" feel).
+                        dash_off = int((time.time() * 30) % 12)
+                        dx = cx - fx; dy = cy - fy
+                        length = max(1.0, math.hypot(dx, dy))
+                        ux, uy = dx / length, dy / length
+                        col_faint = tuple(int(c * 0.55) for c in zcol)
+                        pos = -dash_off
+                        while pos < length:
+                            a = max(0.0, pos)
+                            b = min(length, pos + 6)
+                            if b > a:
+                                x1 = int(fx + ux * a); y1 = int(fy + uy * a)
+                                x2 = int(fx + ux * b); y2 = int(fy + uy * b)
+                                cv2.line(img, (x1, y1), (x2, y2),
+                                         col_faint, 1, cv2.LINE_AA)
+                            pos += 12
+                        # Small target ring + caption.
+                        cv2.circle(img, (cx, cy), 10, col_faint, 1,
+                                   cv2.LINE_AA)
+                        caption = f"A -> {zname}"
+                        (lw, _), _ = cv2.getTextSize(
+                            caption, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
+                        text(img, caption, (cx - lw // 2, cy - 16),
+                             0.38, col_faint, 1)
+
         # Iter 265: AUTO-SORT DRY-RUN OVERLAY. Draw animated dashed lines
         # from each visible source card's right edge to the projected
         # center of its destination zone so the user can preview WHERE
