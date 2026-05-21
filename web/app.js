@@ -7225,6 +7225,12 @@ function _savePaintLayerToSource(reason) {
       }
       Files.applySort();
       Toasts.push(prefix + "(demo) " + name, "#a0ff7c", 1500);
+      // Iter 262: same green-row flash + autoscroll as BEAM-in
+      // (Iter 248) so the user sees WHERE the saved file landed in
+      // the source list. Without this, PAINT auto-save / K save
+      // silently appended a row that could be off-screen.
+      try { _flashRecvRow(name); } catch (_) {}
+      try { _autoScrollSourceTo(name); } catch (_) {}
       return;
     }
     const f = new File([blob], name, { type: "image/png" });
@@ -7235,6 +7241,8 @@ function _savePaintLayerToSource(reason) {
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
       Toasts.push(prefix + final, "#a0ff7c", 1500);
+      try { _flashRecvRow(final); } catch (_) {}
+      try { _autoScrollSourceTo(final); } catch (_) {}
     } else {
       Toasts.push("paint save failed", "#ff7c8a", 1500);
     }
@@ -7683,6 +7691,11 @@ addEventListener("keydown", async (e) => {
         Files.applySort();
         Toasts.push("saved (demo) " + name, "#a0ff7c", 1500);
         SFX.click();
+        // Iter 262: BEAM-in-style arrival flash + autoscroll so the
+        // user sees WHERE the screenshot landed in source instead of
+        // silently appending it (potentially off-screen).
+        try { _flashRecvRow(name); } catch (_) {}
+        try { _autoScrollSourceTo(name); } catch (_) {}
         return;
       }
       const f = new File([blob], name, { type: "image/png" });
@@ -7694,6 +7707,8 @@ addEventListener("keydown", async (e) => {
         if (Topo.initialized)  Topo.rebuildNodes();
         Toasts.push("saved " + final, "#a0ff7c", 1500);
         SFX.click();
+        try { _flashRecvRow(final); } catch (_) {}
+        try { _autoScrollSourceTo(final); } catch (_) {}
       } else {
         Toasts.push("screenshot save failed", "#ff7c8a", 1500);
         SFX.click();
