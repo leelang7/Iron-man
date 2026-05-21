@@ -2176,17 +2176,25 @@ async function autoRefreshTick() {
   if (Files.grab || Orbit.grab || Topo.grab) return;
   _autoRefreshBusy = true;
   try {
-    const before = CLUSTER_DEFS.map(c => c.files.length);
+    // Iter 216: snapshot the full file lists per-cluster (not just
+    // counts) so we can identify exactly which files arrived externally
+    // and log them with their real names. Matches cv2 Iter 214 behaviour.
+    const before = CLUSTER_DEFS.map(c => new Set(c.files));
     await refreshClustersFromDisk();
-    const after = CLUSTER_DEFS.map(c => c.files.length);
-    for (let i = 0; i < before.length; i++) {
-      if (after[i] !== before[i]) {
-        const c = CLUSTER_DEFS[i];
-        const delta = after[i] - before[i];
-        if (delta > 0) {
-          Toasts.push("+" + delta + " new in " + c.name, c.color, 1500);
-          flashCluster(c, 900);
-        }
+    for (let i = 0; i < CLUSTER_DEFS.length; i++) {
+      const c = CLUSTER_DEFS[i];
+      const beforeSet = before[i];
+      const added = [];
+      for (const f of c.files) if (!beforeSet.has(f)) added.push(f);
+      if (added.length) {
+        Toasts.push("+" + added.length + " new in " + c.name, c.color, 1500);
+        flashCluster(c, 900);
+        // Log the external arrivals so the L history overlay records the
+        // provenance (file appeared on disk between polls — Explorer
+        // drop, OneDrive sync, etc).
+        try {
+          ActivityLog.push("external", c.name, added, "move");
+        } catch (e) { /* logging is best-effort */ }
       }
     }
   } catch (err) {
