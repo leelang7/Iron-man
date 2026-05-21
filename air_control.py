@@ -7287,7 +7287,22 @@ class App:
                     if hasattr(m, "refresh"):
                         try: m.refresh()
                         except Exception: pass
-                _set_undo_toast("LAN upload received")
+                # Iter 260: defer the toast through a 1.5s burst window
+                # so back-to-back uploads collapse into one rollup
+                # "LAN upload x5 (latest: <name>)" instead of bouncing
+                # the toast slot. Per-row green flash + audio drop
+                # still fire per arrival. Parity w/ web Iter 259.
+                missed = max(1, seq - prev_seq)
+                tail = list(_LAN_SHARE.recent_uploads)[-missed:]
+                if not hasattr(self, "_lan_burst_files"):
+                    self._lan_burst_files = []
+                    self._lan_burst_first_t = 0.0
+                for entry in tail:
+                    n = entry.get("name")
+                    if n:
+                        self._lan_burst_files.append(n)
+                if self._lan_burst_first_t == 0.0:
+                    self._lan_burst_first_t = time.time()
                 SFX.drop() if hasattr(SFX, "drop") else None
                 # Iter 249: flash + autoscroll each just-arrived row in
                 # FilesMode so the recipient can spot WHICH file landed
@@ -7327,6 +7342,21 @@ class App:
                                 pass
                 except Exception:
                     pass
+            # Iter 260: flush the LAN-upload burst once the 1.5s window
+            # since first arrival has elapsed. Runs every frame so the
+            # toast eventually fires even if no further uploads land
+            # to re-trigger the seq detection above.
+            burst = getattr(self, "_lan_burst_files", None)
+            if burst:
+                if time.time() - self._lan_burst_first_t >= 1.5:
+                    n = len(burst)
+                    if n == 1:
+                        _set_undo_toast(f"LAN upload: {burst[0]}")
+                    else:
+                        _set_undo_toast(
+                            f"LAN upload x{n} (latest: {burst[-1]})")
+                    self._lan_burst_files = []
+                    self._lan_burst_first_t = 0.0
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
             # Iter 254: consume PaintMode's auto-save-before-clear flag.
