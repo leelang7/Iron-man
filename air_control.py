@@ -6499,7 +6499,7 @@ class App:
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("two-pinch", "both hands pinch same source row -> duplicate"),
-            ("K", "screenshot the viewport into source as a PNG"),
+            ("K", "screenshot to source (PAINT: saves the bare paint canvas)"),
             ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
             ("\\  |", "toggle UI sound"),
@@ -7132,23 +7132,44 @@ class App:
                 # as a PNG file in the source folder. Closes the loop on
                 # camera->canvas->file: the screenshot is now a regular
                 # source file you can tag/lock/flick like any other.
+                # Iter 234: in PAINT mode, K instead saves the bare paint
+                # canvas (no cam feed, no HUD, no panels) as a clean
+                # PNG. PAINT outputs become real files in source/, with
+                # 'paint_' prefix to distinguish them from full-viewport
+                # screenshots.
                 ts = time.strftime("%Y%m%d_%H%M%S")
-                snap_path = FILES_SOURCE / f"screenshot_{ts}.png"
+                if isinstance(mode, PaintMode):
+                    snap_path = FILES_SOURCE / f"paint_{ts}.png"
+                    img_to_save = mode.canvas
+                    kind_label = "paint"
+                else:
+                    snap_path = FILES_SOURCE / f"screenshot_{ts}.png"
+                    img_to_save = img
+                    kind_label = "screenshot"
                 try:
-                    ok = cv2.imwrite(str(snap_path), img)
+                    ok = cv2.imwrite(str(snap_path), img_to_save)
                     if ok:
                         _set_undo_toast(f"saved {snap_path.name}")
-                        # Refresh the active mode so the new file shows up
-                        # without waiting for the next R press.
-                        if hasattr(mode, "refresh"):
-                            try: mode.refresh()
-                            except Exception: pass
+                        # Iter 234: PAINT save also logs to ActivityLog
+                        # so the L-history overlay shows the provenance.
+                        try:
+                            push_activity(kind_label, "source",
+                                          [snap_path.name], "move")
+                        except Exception:
+                            pass
+                        # Refresh whichever mode is showing files so the
+                        # new file pops up without an R press.
+                        for m in self.modes:
+                            if hasattr(m, "refresh"):
+                                try: m.refresh()
+                                except Exception: pass
                         SFX.click()
                     else:
-                        _set_undo_toast("screenshot failed (imwrite=0)")
+                        _set_undo_toast(
+                            f"{kind_label} failed (imwrite=0)")
                         SFX.click()
                 except OSError as e:
-                    _set_undo_toast(f"screenshot failed: {e}")
+                    _set_undo_toast(f"{kind_label} failed: {e}")
                     SFX.click()
             elif k in (ord('y'), ord('Y')):
                 # Iter 200: FILE LOCK — toggle lock on the source file
