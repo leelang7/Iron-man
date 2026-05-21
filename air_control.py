@@ -2919,6 +2919,15 @@ class FilesMode:
         self._grab_start_t = 0.0
         self._dup_flash = None    # (path, ts) — yellow halo on the duped row
         self.DUP_WINDOW_SEC = 0.25
+        # Iter 235: HAND-OFF gesture. While carrying with hand A, if hand
+        # B fresh-pinches NEAR drag_pos (within HANDOFF_RADIUS_PX) AND
+        # the grab is older than the DUP window, arm the handoff. When
+        # hand A then releases pinch WHILE hand B still pinches, the
+        # grab transfers to hand B instead of dispatching. Two-hand
+        # baton pass mid-flight.
+        self._handoff_state = None    # {"other_hand", "armed_t"} or None
+        self.HANDOFF_RADIUS_PX = 110
+        self.HANDOFF_WINDOW_SEC = 0.45
         # Iter 199: TIMELINE SCRUBBER (parity w/ web Iter 198). 0.0 = off,
         # all rows full brightness. >0 dims source rows older than the
         # corresponding mtime threshold to 35% alpha. Nudge via ',' and
@@ -3684,6 +3693,35 @@ class FilesMode:
                         for h in ("Left", "Right"):
                             self.last_pinch[h] = pinch[h]
                         return pos["Right"] or pos["Left"]
+            # Iter 235: HAND-OFF arming. After the DUP window has passed
+            # (so a near-simultaneous double pinch doesn't accidentally
+            # arm a hand-off), if the OTHER hand fresh-pinches close to
+            # the current drag_pos, remember the arm time. When the
+            # grabbing hand later releases pinch, the release-handler
+            # below transfers the grab instead of dispatching.
+            if (grab_age >= self.DUP_WINDOW_SEC
+                    and self.grabbed_by in ("Left", "Right")
+                    and self.drag_pos is not None):
+                other = "Right" if self.grabbed_by == "Left" else "Left"
+                if (pinch[other] and not self.last_pinch[other]
+                        and pos[other] is not None):
+                    d = math.hypot(pos[other][0] - self.drag_pos[0],
+                                   pos[other][1] - self.drag_pos[1])
+                    if d <= self.HANDOFF_RADIUS_PX:
+                        self._handoff_state = {
+                            "other_hand": other,
+                            "armed_t": time.time(),
+                        }
+                # If the other hand stops pinching, clear arming.
+                if (self._handoff_state
+                        and self._handoff_state["other_hand"] == other
+                        and not pinch[other]):
+                    self._handoff_state = None
+                # Expire stale arming after the window.
+                if (self._handoff_state and
+                        time.time() - self._handoff_state["armed_t"]
+                        > self.HANDOFF_WINDOW_SEC):
+                    self._handoff_state = None
             cands = [hands[h] for h in ("Left", "Right") if hands[h] is not None]
             if not cands:
                 # No hand visible at all -> grace; keep grab alive briefly
@@ -3727,6 +3765,42 @@ class FilesMode:
                         # pinch released (already passed PinchState's release
                         # dwell since pinch_state.update was called above)
                         if not pinch_state.active.get(grab_hand.label, False):
+                            # Iter 235: HAND-OFF intercept. If the other
+                            # hand is currently pinching AND we armed
+                            # within the window, transfer the grab to
+                            # the other hand instead of dispatching.
+                            ho = self._handoff_state
+                            if (ho is not None
+                                    and pinch[ho["other_hand"]]
+                                    and pos[ho["other_hand"]] is not None
+                                    and time.time() - ho["armed_t"]
+                                    <= self.HANDOFF_WINDOW_SEC):
+                                new_hand = ho["other_hand"]
+                                self.grabbed_by = new_hand
+                                self.drag_pos = pos[new_hand]
+                                self.drag_vel = None
+                                # Reset grab_start_t so DUP doesn't
+                                # re-trigger on the new hand and
+                                # cancel arming for the next round.
+                                self._grab_start_t = time.time()
+                                self._handoff_state = None
+                                _set_undo_toast(
+                                    f"hand-off -> {new_hand}")
+                                SFX.click()
+                                # Particle ring at the transfer point
+                                # so the user sees the baton change.
+                                try:
+                                    self.parts.burst(
+                                        self.drag_pos, C["accent"],
+                                        n=14, speed=4)
+                                except Exception:
+                                    pass
+                                # Keep last_pinch in sync so the next
+                                # frame doesn't think the new hand
+                                # just fresh-pinched.
+                                for h in ("Left", "Right"):
+                                    self.last_pinch[h] = pinch[h]
+                                return pos["Right"] or pos["Left"]
                             drop = self.drag_pos
                             confirm_hand = "Left" if grab_hand.label == "Right" else "Right"
                             handled = False
@@ -4260,6 +4334,41 @@ class FilesMode:
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["accent"], radius=12, thickness=2)
             text(img, self.grabbed_path.name[:18], (x - 95, y - 4), 0.5, C["fg"])
             text(img, f"by {self.grabbed_by}", (x - 95, y + 16), 0.4, C["muted"])
+            # Iter 235: HAND-OFF arming indicator. While the other hand
+            # is staged within the handoff window, render a dashed
+            # accent line between the two pinch points + a 'HAND-OFF'
+            # caption near the receiving hand. Releases the grabbing
+            # hand WITHIN HANDOFF_WINDOW_SEC commits the transfer.
+            ho = self._handoff_state
+            if ho is not None:
+                other_hand = ho["other_hand"]
+                # Resolve the other hand's current pinch pos from the
+                # latest snapshot (best-effort — render block can't
+                # call update again, but pinch_pos is module-recent).
+                op = pinch_pos.get(other_hand) if isinstance(
+                    pinch_pos, dict) else None
+                if op is None:
+                    op = None
+                # The 'pinch_pos' arg into draw() may be the carry pos,
+                # not a per-hand map. Use the cached drag_pos +
+                # arm-pos delta approximation: skip if we can't find op.
+                # For now just paint a small arming halo at drag_pos.
+                age = time.time() - ho["armed_t"]
+                fade = max(0.0, 1.0 - age / self.HANDOFF_WINDOW_SEC)
+                if fade > 0:
+                    overlay = img.copy()
+                    cv2.circle(overlay, (x, y),
+                               self.HANDOFF_RADIUS_PX,
+                               C["accent"], 2, cv2.LINE_AA)
+                    cv2.addWeighted(overlay, 0.35 * fade,
+                                    img, 1 - 0.35 * fade, 0, img)
+                    cap = f"HAND-OFF -> {other_hand}"
+                    (cw_, _), _ = cv2.getTextSize(
+                        cap, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+                    text(img, cap,
+                         (x - cw_ // 2,
+                          y - self.HANDOFF_RADIUS_PX - 10),
+                         0.40, C["accent"], 1)
 
         # Keep hint clear of the right zone column (starts at x = W-330)
         text(img, "pinch -> drag -> drop", (360, H - 64), 0.45, C["muted"])
@@ -6499,6 +6608,7 @@ class App:
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("two-pinch", "both hands pinch same source row -> duplicate"),
+            ("hand-off", "while carrying, other hand pinches nearby; first releases -> baton pass"),
             ("K", "screenshot to source (PAINT: saves the bare paint canvas)"),
             ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
