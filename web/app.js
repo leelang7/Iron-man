@@ -7203,6 +7203,8 @@ addEventListener("keydown", async (e) => {
     // Decide which files to send: hovered alone, OR the tag batch if
     // hovered is tagged, OR fall back to the tag batch when there's no
     // hover but tags exist.
+    // Iter 227: also fall back to first visible source row so download
+    // is keyboard-only viable.
     const src = CLUSTER_DEFS.find(c => c.name === "source");
     let batch = [];
     let fromCluster = null;
@@ -7212,9 +7214,13 @@ addEventListener("keydown", async (e) => {
       batch = [hit.file]; fromCluster = hit.from;
     } else if (Files.tagged.size) {
       batch = [...Files.tagged]; fromCluster = src;
+    } else if (src) {
+      const visible = Files.visibleSourceFiles(src);
+      if (visible.length) { batch = [visible[0]]; fromCluster = src; }
     }
     if (!batch.length) {
-      Toasts.push("download: hover a file row first (or tag with T)", "#888", 1300);
+      Toasts.push("download: source is empty (or tag with T)",
+                  "#888", 1300);
       SFX.click();
       return;
     }
@@ -7231,17 +7237,13 @@ addEventListener("keydown", async (e) => {
       SFX.click();
       return;
     }
-    // Find the file under cursor / fingertip (same resolution logic as V).
-    const ptrs = [];
-    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
-    if (Mouse.pos) ptrs.push(Mouse.pos);
-    let hit = null;
-    for (const p of ptrs) {
-      hit = Files.hitTest(p);
-      if (hit) break;
-    }
+    // Iter 227: pointer first; fall back to tagged set / first visible
+    // source row so C works keyboard-only.
+    const hit = _pointerOrFallback({
+      sourceOnly: false, fallbackTagged: true, fallbackVisible: true,
+    });
     if (!hit) {
-      Toasts.push("copy: hover a file row first", "#888", 1100);
+      Toasts.push("copy: source is empty (or tag with T)", "#888", 1300);
       SFX.click();
       return;
     }
@@ -7310,13 +7312,13 @@ addEventListener("keydown", async (e) => {
       SFX.click();
       return;
     }
-    const ptrs = [];
-    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
-    if (Mouse.pos) ptrs.push(Mouse.pos);
-    let hit = null;
-    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
+    // Iter 227: pointer first; fall back to tagged / first visible
+    // source so share works keyboard-only.
+    const hit = _pointerOrFallback({
+      sourceOnly: false, fallbackTagged: true, fallbackVisible: true,
+    });
     if (!hit) {
-      Toasts.push("share: hover a file row first", "#888", 1100);
+      Toasts.push("share: source is empty (or tag with T)", "#888", 1300);
       SFX.click();
       return;
     }
