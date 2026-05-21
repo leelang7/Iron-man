@@ -692,6 +692,36 @@ def _ensure_idle_hash_thread():
     _idle_hash_thread = t
     t.start()
 
+
+# Iter 293: lazy "set of sha values appearing on 2+ source files"
+# cache. Refreshed every 0.5s so the FilesMode render stays cheap (a
+# single full _LAN_SHARE.file_shas walk per refresh window). Returns
+# only sha values with a sibling — the source card render checks
+# `sha in set` to decide whether to draw the dup-sibling glyph.
+# Parity with web Iter 292's _dupShaSetLazy.
+_DUP_SHA_SET = set()
+_DUP_SHA_UNTIL = 0.0
+
+def _dup_sha_set_lazy():
+    global _DUP_SHA_SET, _DUP_SHA_UNTIL
+    now = time.time()
+    if now < _DUP_SHA_UNTIL:
+        return _DUP_SHA_SET
+    seen = {}
+    out = set()
+    try:
+        for nm, sh in _LAN_SHARE.file_shas.items():
+            if not sh:        # skip oversize sentinel + missing
+                continue
+            seen[sh] = seen.get(sh, 0) + 1
+            if seen[sh] >= 2:
+                out.add(sh)
+    except Exception:
+        pass
+    _DUP_SHA_SET = out
+    _DUP_SHA_UNTIL = now + 0.5
+    return _DUP_SHA_SET
+
 C = {
     "bg":       (24, 22, 30),
     "panel":    (40, 36, 50),
@@ -4546,6 +4576,19 @@ class FilesMode:
                 if p.name in _LAN_SHARE.verified_names:
                     text(img, "v", (x2 - 22, y1 + 22),
                          0.5, (124, 255, 160), 2, shadow=False)
+            except Exception:
+                pass
+            # Iter 293: dup-sibling badge. Source cards whose sha is
+            # shared by at least one other source row get a small
+            # amber "=" glyph (cv2 has limited glyph support; "=" is
+            # the closest scannable stand-in for the web's "≡").
+            # Pulls sha from _LAN_SHARE.file_shas (populated by the
+            # do_POST + idle backfill paths). Parity w/ web Iter 292.
+            try:
+                sh = _LAN_SHARE.file_shas.get(p.name)
+                if sh and sh in _dup_sha_set_lazy():
+                    text(img, "=", (x2 - 22, y1 + 44),
+                         0.55, (124, 214, 255), 2, shadow=False)
             except Exception:
                 pass
         # Iter 185: tag-count badge in the source header (right side, beside
