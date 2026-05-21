@@ -363,12 +363,22 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # Iter 218: bump per-client tally so the HUD can render a live
         # 'N from <ip>' breakdown under the QR card. Move-to-end so
         # the most recent uploader sits at the bottom of the chip list.
+        # Iter 271: also detect first-time visitors so the main loop
+        # can toast "LAN client <ip> connected". was_known is read
+        # BEFORE the bump so a re-appearing IP (re-entered the ring
+        # after falling off the 6-slot cap) also counts as a join.
         try:
+            was_known = client in _LAN_SHARE.clients
             count = _LAN_SHARE.clients.get(client, 0) + 1
             _LAN_SHARE.clients[client] = count
             _LAN_SHARE.clients.move_to_end(client)
             while len(_LAN_SHARE.clients) > 6:
                 _LAN_SHARE.clients.popitem(last=False)
+            if not was_known and client:
+                try:
+                    _LAN_SHARE.pending_join_notices.append(client)
+                except Exception:
+                    pass
         except Exception:
             pass
         # Iter 224: append to rolling uploads log so the landing page
@@ -432,6 +442,12 @@ class _LanShare:
         # {ts, ip, name, size}. Capped at 10. Rendered into the landing
         # page so phone visitors see what's already arrived in source.
         self.recent_uploads = deque(maxlen=10)
+        # Iter 271: thread-safe queue of "new IP just posted for the
+        # first time" notifications. do_POST appends from the server
+        # thread; the main loop drains and toasts so the user sees
+        # their LAN mesh grow. cv2 has no /ping endpoint so we can't
+        # detect leaves like web Iter 270 does — joins only.
+        self.pending_join_notices = deque(maxlen=8)
 
     @staticmethod
     def _lan_ip():
@@ -7485,6 +7501,17 @@ class App:
                                         life=0.55 + 0.08 * i)
                 except Exception:
                     pass
+            # Iter 271: drain peer-join notices from the HTTP server
+            # thread. Each entry is a new client IP that just POSTed
+            # for the first time (or returned after falling out of the
+            # 6-slot client ring). One toast per IP; the deque is
+            # bounded so a flood is naturally clamped.
+            try:
+                while _LAN_SHARE.pending_join_notices:
+                    new_ip = _LAN_SHARE.pending_join_notices.popleft()
+                    _set_undo_toast(f"LAN client {new_ip} connected")
+            except Exception:
+                pass
             # Iter 260: flush the LAN-upload burst once the 1.5s window
             # since first arrival has elapsed. Runs every frame so the
             # toast eventually fires even if no further uploads land
