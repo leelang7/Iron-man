@@ -3255,6 +3255,12 @@ class FilesMode:
         # differs from the cached source_files, push a refresh + log
         # the new arrivals as 'external -> source' so the audit trail
         # records where they came from (Explorer, terminal mv, sync app).
+        # Iter 215: also pick up REMOVALS — if a file vanishes
+        # externally (Explorer delete, terminal mv to another folder)
+        # the cached row would otherwise linger. Refresh on any disk-
+        # cache mismatch, only log added (removed files don't get an
+        # 'external' breadcrumb since they may have legitimately been
+        # moved by another tool and we don't know where).
         now_t = time.time()
         if now_t - self._disk_poll_t >= self._disk_poll_interval:
             self._disk_poll_t = now_t
@@ -3262,15 +3268,23 @@ class FilesMode:
                 disk = {p.name for p in FILES_SOURCE.iterdir() if p.is_file()}
                 cached = {p.name for p in self.source_files}
                 added = sorted(disk - cached)
-                if added:
+                removed = sorted(cached - disk)
+                if added or removed:
                     self.refresh()
-                    try:
-                        push_activity("external", "source", added, "move")
-                    except Exception:
-                        pass
-                    _set_undo_toast(
-                        f"external: {len(added)} new file"
-                        + ("" if len(added) == 1 else "s"))
+                    if added:
+                        try:
+                            push_activity("external", "source",
+                                          added, "move")
+                        except Exception:
+                            pass
+                        _set_undo_toast(
+                            f"external: {len(added)} new file"
+                            + ("" if len(added) == 1 else "s"))
+                    elif removed:
+                        _set_undo_toast(
+                            f"external: {len(removed)} file"
+                            + ("" if len(removed) == 1 else "s")
+                            + " removed")
             except OSError:
                 pass
 

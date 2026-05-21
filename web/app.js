@@ -6549,6 +6549,13 @@ addEventListener("keydown", async (e) => {
       Toasts.push("beam: hover a source row first", "#888", 1300);
       SFX.click(); return;
     }
+    // Iter 215: BEAM honours FILE LOCK. Same protection that Iter 200
+    // wired into the pinch-grab path; without this gate a locked
+    // .env / .key could still be flicked off to another tab.
+    if (Files.locked.has(hit.file)) {
+      Toasts.push("beam: '" + hit.file + "' is locked", "#ffd07c", 1500);
+      SFX.click(); return;
+    }
     // Resolve the file blob. Workspace path: read via FSA. Demo path:
     // synthesize a placeholder blob so the receiver still gets *something*
     // identifiable on the other end (its name + a tiny payload).
