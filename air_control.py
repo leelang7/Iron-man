@@ -363,6 +363,16 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         sha_match = None
         if client_sha:
             sha_match = (client_sha == server_sha)
+            # Iter 284: persist verified-clean arrivals so the FilesMode
+            # source-card render can flag them with a green ✓ for the
+            # life of this process. We only add on positive match; a
+            # mismatch leaves the row unmarked (the warning toast in
+            # iter 281 was sufficient signal for the bad-transit case).
+            if sha_match:
+                try:
+                    _LAN_SHARE.verified_names.add(target.name)
+                except Exception:
+                    pass
         # Iter 233: build a relative URL for the just-written file so the
         # response can include it as Content-Location. Behind ngrok /
         # cloudflared / Tailscale, the public host is in the Host header
@@ -485,6 +495,15 @@ class _LanShare:
         # their LAN mesh grow. cv2 has no /ping endpoint so we can't
         # detect leaves like web Iter 270 does — joins only.
         self.pending_join_notices = deque(maxlen=8)
+        # Iter 284: set of filenames that arrived via /upload with a
+        # matching X-Content-SHA256 (the sender provided a hash and
+        # the bytes we received matched). FilesMode source-card render
+        # paints a green ✓ on those rows so the user can spot
+        # "verified clean from a peer" at a glance. Parity w/ web
+        # Iter 283. Lives in memory only (cleared on restart); the
+        # write thread (do_POST) and the render thread are decoupled
+        # by Python's GIL + set being thread-safe for add/__contains__.
+        self.verified_names = set()
 
     @staticmethod
     def _lan_ip():
@@ -4366,6 +4385,17 @@ class FilesMode:
                            cv2.LINE_AA)
                 cv2.circle(img, (x2 - 18, y2 - 18), 8, star_col, 1,
                            cv2.LINE_AA)
+            # Iter 284: BEAM-verified badge. Files that arrived via
+            # LAN /upload with a matching X-Content-SHA256 (Iter 281
+            # verification) get a small green ✓ at the top-right of
+            # the card — sits above the pin marker so a verified-and-
+            # pinned row carries both. Parity w/ web Iter 283.
+            try:
+                if p.name in _LAN_SHARE.verified_names:
+                    text(img, "v", (x2 - 22, y1 + 22),
+                         0.5, (124, 255, 160), 2, shadow=False)
+            except Exception:
+                pass
         # Iter 185: tag-count badge in the source header (right side, beside
         # the sort/filter chips) so the active tagged-batch size is always
         # visible even when the user has scrolled past the tagged rows.
