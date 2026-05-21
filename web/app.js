@@ -2757,6 +2757,22 @@ if (_BEAM_CH) {
       // an autoscroll so the row is on-screen during the flash.
       _flashRecvRow(finalName);
       _autoScrollSourceTo(finalName);
+      // Iter 257: 3D arrival pulse — without this the recipient gets
+      // zero feedback in ORBIT/TOPO modes (the existing arc lands on
+      // the FILES source-panel coordinates, off-screen in 3D). flashCluster
+      // hooks ORBIT's cluster-body glow ring + the new TOPO marker
+      // flash. Shockwave + particle burst at the projected screen pos
+      // give a visible cue when the user is actually IN a 3D mode.
+      flashCluster(src, 1500);
+      const _curMode = MODES[modeIdx];
+      if ((_curMode === "ORBIT" || _curMode === "TOPO")
+          && src._x != null && src._y != null) {
+        Shockwave.push(src._x, src._y, "#a0ff7c",
+                       { r1: 90, life: 720, width: 2 });
+        if (typeof Particles !== "undefined" && Particles.burst) {
+          Particles.burst(src._x, src._y, "#a0ff7c", 18);
+        }
+      }
       // Iter 213: log the inbound transfer to ActivityLog so the L-key
       // history overlay shows the provenance (file arrived from another
       // tab via beam, not from a local pinch).
@@ -6100,6 +6116,24 @@ const Topo = {
       ctx.strokeStyle = c.color + "AA";
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(c._x, c._y, 14, 0, Math.PI * 2); ctx.stroke();
+      // Iter 257: flashCluster glow ring (parity w/ Orbit). Picked up
+      // by BEAM-in arrivals, dispatch landings, and any other code
+      // that calls flashCluster(c). Renders an expanding amber-fading
+      // ring around the cluster marker so events read in TOPO too.
+      const _ff = flashFrac(c);
+      if (_ff > 0) {
+        ctx.save();
+        ctx.strokeStyle = c.color;
+        ctx.shadowColor = c.color;
+        ctx.shadowBlur = 16 * _ff + 6;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.4 + 0.6 * _ff;
+        const grow = 6 + 14 * (1 - _ff);
+        ctx.beginPath();
+        ctx.arc(c._x, c._y, 14 + grow, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (c.kind === "trash") {
         ctx.strokeStyle = c.color;
         ctx.lineWidth = 2;
