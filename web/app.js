@@ -2394,6 +2394,12 @@ if (_BEAM_CH) {
       if (Topo.initialized)  Topo.rebuildNodes();
       Toasts.push("beam in: " + finalName, "#a0ff7c", 1800);
       SFX.drop(1);
+      // Iter 213: log the inbound transfer to ActivityLog so the L-key
+      // history overlay shows the provenance (file arrived from another
+      // tab via beam, not from a local pinch).
+      try {
+        ActivityLog.push("(beam)", "source", [finalName], "move");
+      } catch (e) { /* logging is best-effort */ }
       // FX: arc from top-right (where outbound beams went out) to the
       // source-panel center, so the user sees the file physically arrive.
       const r = Files.sourceRect();
@@ -6583,6 +6589,11 @@ addEventListener("keydown", async (e) => {
         });
         Toasts.push("beam out: " + name, "#7cd6ff", 1500);
         SFX.click();
+        // Iter 213: also log the outbound beam to ActivityLog so 'sent
+        // X to another tab' shows up in the L history overlay.
+        try {
+          ActivityLog.push("source", "(beam-out)", [name], "move");
+        } catch (e) { /* logging is best-effort */ }
         // Iter 211: if a grab was in flight we just consumed it via B
         // — cancel the grab so the carry chip doesn't sit on screen
         // waiting for a release. Tag set is also cleared (matches the

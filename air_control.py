@@ -262,6 +262,16 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
             _LAN_SHARE.upload_seq += 1
         except Exception:
             pass
+        # Iter 213: log the inbound transfer to the ActivityLog so the L
+        # key history overlay shows where files came from, not just where
+        # they went. Origin label includes the client IP so multiple
+        # phones uploading at once stay distinguishable.
+        try:
+            client = self.client_address[0] if self.client_address else "?"
+            push_activity(f"LAN<{client}>", "source",
+                          [target.name], "move")
+        except Exception:
+            pass
         body = (
             f"<!doctype html><html><body style='font-family:monospace;"
             f"background:#000;color:#a0ff7c;padding:24px'>"
