@@ -5212,6 +5212,13 @@ class PaintMode:
         self.color = self.palette[idx]
         self._last_palm = False
         self._last_fist = False
+        # Iter 254: auto-save signal. Palm-clear writes the bare paint
+        # canvas to FILES_SOURCE/paint_<ts>.png before wiping so the
+        # destructive gesture is recoverable. The controller checks
+        # this flag after each update tick to refresh FilesMode + fire
+        # the green recv flash on the just-saved row (parity w/ web
+        # Iter 253).
+        self._pending_autosave = None    # Path or None
 
     def _stamp_segment(self, p1, p2, color, width, alpha=1.0):
         """Bake one stroke segment onto self.canvas with a glow halo
@@ -5304,6 +5311,26 @@ class PaintMode:
                 # confirmation matching the visual canvas change.
                 if self.strokes:
                     SFX.click()
+                    # Iter 254: AUTO-SAVE BEFORE CLEAR (parity w/ web
+                    # Iter 253). Drop the bare paint canvas into source
+                    # as paint_<ts>.png BEFORE the wipe so the gesture
+                    # never destroys work without a recoverable artifact.
+                    # Best-effort: any failure (disk full, FILES_SOURCE
+                    # missing, imwrite fails) just gets swallowed so
+                    # the clear itself always succeeds.
+                    try:
+                        ts = time.strftime("%Y%m%d_%H%M%S")
+                        FILES_SOURCE.mkdir(parents=True, exist_ok=True)
+                        snap_path = FILES_SOURCE / f"paint_{ts}.png"
+                        if cv2.imwrite(str(snap_path), self.canvas):
+                            self._pending_autosave = snap_path
+                            try:
+                                push_activity("paint", "source",
+                                              [snap_path.name], "move")
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
                 self.canvas[:] = 0
                 self.strokes.clear()
                 self.current = None
@@ -7207,6 +7234,25 @@ class App:
                     pass
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
+            # Iter 254: consume PaintMode's auto-save-before-clear flag.
+            # Refresh all modes so the freshly-saved paint_<ts>.png shows
+            # up in source the next time the user tabs to FILES, and fire
+            # the green recv flash on its row so the arrival is visible
+            # without needing to switch modes.
+            if isinstance(mode, PaintMode) and getattr(
+                    mode, "_pending_autosave", None) is not None:
+                saved = mode._pending_autosave
+                mode._pending_autosave = None
+                for m in self.modes:
+                    if hasattr(m, "refresh"):
+                        try: m.refresh()
+                        except Exception: pass
+                fm = next((m for m in self.modes
+                           if hasattr(m, "flash_recv")), None)
+                if fm is not None:
+                    try: fm.flash_recv(saved.name)
+                    except Exception: pass
+                _set_undo_toast(f"paint auto-saved {saved.name}")
             mode.draw(img, hands, pinch_pos)
 
             if self.style:
