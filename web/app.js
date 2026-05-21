@@ -2898,19 +2898,42 @@ if (_BEAM_CH) {
       // immediately. Best-effort; missing crypto.subtle / missing sha
       // both silently skip verification.
       let _verifyResult = null;   // "ok" | "mismatch" | null (skipped)
-      if (m.sha && typeof crypto !== "undefined" && crypto.subtle) {
+      let _verifyHex = null;
+      // Iter 287: always hash if crypto.subtle is available — even
+      // when the sender didn't include a sha. Lets the duplicate
+      // detection below run on every inbound beam, not just verified
+      // ones, and lets _META.sha get populated for content-equivalence
+      // comparisons across future arrivals.
+      if (typeof crypto !== "undefined" && crypto.subtle) {
         try {
           const dig = await crypto.subtle.digest("SHA-256", m.data);
-          const hex = [...new Uint8Array(dig)]
+          _verifyHex = [...new Uint8Array(dig)]
             .map(b => b.toString(16).padStart(2, "0")).join("");
-          _verifyResult = (hex === m.sha) ? "ok" : "mismatch";
-          if (_verifyResult === "mismatch") {
-            Toasts.push("⚠ beam hash mismatch on " + m.name
-                        + " (sent " + m.sha.slice(0, 8)
-                        + ", got " + hex.slice(0, 8) + ")",
-                        "#ff7c8a", 3200);
+          if (m.sha) {
+            _verifyResult = (_verifyHex === m.sha) ? "ok" : "mismatch";
+            if (_verifyResult === "mismatch") {
+              Toasts.push("⚠ beam hash mismatch on " + m.name
+                          + " (sent " + m.sha.slice(0, 8)
+                          + ", got " + _verifyHex.slice(0, 8) + ")",
+                          "#ff7c8a", 3200);
+            }
           }
         } catch (_) { /* verification best-effort */ }
+      }
+      // Iter 287: content-hash duplicate detection. If any source row
+      // already has the same sha cached on its _META entry, surface
+      // the existing filename so the user can decide whether the
+      // arrival is redundant. Cheap: O(n) over the cached set, only
+      // runs when we actually have a hex to compare.
+      let _dupExistingName = null;
+      if (_verifyHex) {
+        for (const [key, val] of _META) {
+          if (!key.startsWith("source/")) continue;
+          if (val && val.sha === _verifyHex) {
+            _dupExistingName = key.slice("source/".length);
+            break;
+          }
+        }
       }
       let finalName = m.name;
       if (!WS.handle) {
@@ -2941,13 +2964,26 @@ if (_BEAM_CH) {
       if (Topo.initialized)  Topo.rebuildNodes();
       // Iter 283: persist the verification result onto the meta entry
       // so the row renderer can paint a ✓ next to verified arrivals.
-      // Builds on Iter 280's verification primitive — the user now
-      // gets a *persistent* signal that "this file landed clean"
-      // instead of just the silent absence of a mismatch toast.
-      if (_verifyResult === "ok") {
+      // Iter 287: also persist the actual sha hex (independent of
+      // whether the sender provided one) so future arrivals can
+      // dup-detect against it. verified:true only when the sender
+      // sent a hash AND it matched — otherwise we still cache the
+      // hex but don't claim verification.
+      if (_verifyHex) {
         const metaKey = "source/" + finalName;
         const prev = _META.get(metaKey) || {};
-        _META.set(metaKey, { ...prev, verified: true });
+        const next = { ...prev, sha: _verifyHex };
+        if (_verifyResult === "ok") next.verified = true;
+        _META.set(metaKey, next);
+      }
+      // Iter 287: surface content duplicates to the user. We DON'T
+      // automatically deduplicate (the user may legitimately want
+      // two copies, or want to compare the names); just warn.
+      if (_dupExistingName && _dupExistingName !== finalName) {
+        Toasts.push("⚠ '" + finalName + "' is byte-equal to existing '"
+                    + _dupExistingName + "' (sha "
+                    + _verifyHex.slice(0, 8) + ")",
+                    "#ffd07c", 3200);
       }
       // Iter 259: defer toast through the burst rollup so a flood of
       // arrivals collapses into a single "beam in: N files" instead
