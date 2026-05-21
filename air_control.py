@@ -1477,18 +1477,34 @@ class Tracker:
                 except Exception:
                     pass
                 detected.append((wrist_x, hand_lms, score))
-            detected.sort(key=lambda d: d[0])
-            if len(detected) == 1:
+            # Iter 239: filter ghost detections — MediaPipe Hands sometimes
+            # fits a 21-point skeleton to a face / cluster of pixels with
+            # no real hand present, producing a 'hand' that hovers without
+            # the user raising anything. A tiny span (wrist-MCP distance)
+            # is the cheapest discriminator: a real hand at typical webcam
+            # distance is much larger than ~35px in screen coords.
+            MIN_HAND_SPAN_PX = 35
+            valid = []
+            for wrist_x, hand_lms, score in detected:
+                lm = hand_lms.landmark
+                w_pt = (lm[0].x * wd, lm[0].y * h)
+                m_pt = (lm[9].x * wd, lm[9].y * h)
+                span_px = math.hypot(w_pt[0] - m_pt[0], w_pt[1] - m_pt[1])
+                if span_px < MIN_HAND_SPAN_PX:
+                    continue
+                valid.append((wrist_x, hand_lms, score))
+            valid.sort(key=lambda d: d[0])
+            if len(valid) == 1:
                 # single hand: choose label by which half it's in
-                lab = "Left" if detected[0][0] < 0.5 else "Right"
-                infos[lab] = HandInfo(detected[0][1].landmark, lab, wd, h, self.smoother)
-                self.last_conf[lab] = detected[0][2]
+                lab = "Left" if valid[0][0] < 0.5 else "Right"
+                infos[lab] = HandInfo(valid[0][1].landmark, lab, wd, h, self.smoother)
+                self.last_conf[lab] = valid[0][2]
                 seen.add(lab)
-            else:
-                infos["Left"] = HandInfo(detected[0][1].landmark, "Left", wd, h, self.smoother)
-                infos["Right"] = HandInfo(detected[1][1].landmark, "Right", wd, h, self.smoother)
-                self.last_conf["Left"] = detected[0][2]
-                self.last_conf["Right"] = detected[1][2]
+            elif len(valid) >= 2:
+                infos["Left"] = HandInfo(valid[0][1].landmark, "Left", wd, h, self.smoother)
+                infos["Right"] = HandInfo(valid[1][1].landmark, "Right", wd, h, self.smoother)
+                self.last_conf["Left"] = valid[0][2]
+                self.last_conf["Right"] = valid[1][2]
                 seen.update(("Left", "Right"))
         for lab in ("Left", "Right"):
             if lab not in seen:
