@@ -3070,6 +3070,14 @@ class FilesMode:
         # the visible window if it landed off-screen.
         self._recv_flashes = {}      # Path -> arrived_at (epoch seconds)
         self.RECV_FLASH_SEC = 2.2
+        # Iter 265: AUTO-SORT DRY-RUN. Shift+A stashes the routing plan
+        # here; draw() paints animated dashed lines from each visible
+        # source card to its destination zone so the user can see WHERE
+        # files would land before pressing 'a' to commit. Expires after
+        # DRY_RUN_LIFE_SEC; ESC clears immediately. Parity w/ web Iter 264.
+        self._dry_run_plan = None    # {Path: (zname, zcol, cx, cy)}
+        self._dry_run_until = 0.0
+        self.DRY_RUN_LIFE_SEC = 5.0
         # Iter 235: HAND-OFF gesture. While carrying with hand A, if hand
         # B fresh-pinches NEAR drag_pos (within HANDOFF_RADIUS_PX) AND
         # the grab is older than the DUP window, arm the handoff. When
@@ -4756,6 +4764,61 @@ class FilesMode:
                 # Anchor dot at the start of the polygon so the loop end
                 # is visible.
                 cv2.circle(img, pts[0], 5, C["accent"], -1, cv2.LINE_AA)
+
+        # Iter 265: AUTO-SORT DRY-RUN OVERLAY. Draw animated dashed lines
+        # from each visible source card's right edge to the projected
+        # center of its destination zone so the user can preview WHERE
+        # files would land before pressing 'a' to commit. Expires after
+        # DRY_RUN_LIFE_SEC; rendered last so the lines overlay rows /
+        # zones / chips.
+        if self._dry_run_plan and time.time() < self._dry_run_until:
+            now = time.time()
+            remaining = self._dry_run_until - now
+            fade = max(0.0, min(1.0,
+                                remaining / max(0.01, self.DRY_RUN_LIFE_SEC)))
+            dash_off = int((now * 32) % 16)
+            dst_count = {}
+            visible_rows = self._card_rects()
+            for src_path, rect in visible_rows:
+                plan = self._dry_run_plan.get(src_path)
+                if plan is None:
+                    continue
+                zname, zcol, cx, cy = plan
+                dst_count[zname] = dst_count.get(zname, 0) + 1
+                fx, _y1, _x2, _y2 = rect[2], rect[1], rect[2], rect[3]
+                fy = (rect[1] + rect[3]) // 2
+                # Dashed line: draw as a series of short segments along
+                # the path. OpenCV doesn't have a built-in dashed line.
+                dx = cx - fx; dy = cy - fy
+                length = max(1.0, math.hypot(dx, dy))
+                ux, uy = dx / length, dy / length
+                pos = -dash_off
+                col_faded = tuple(int(c * (0.45 + 0.5 * fade)) for c in zcol)
+                while pos < length:
+                    a = max(0.0, pos)
+                    b = min(length, pos + 8)
+                    if b > a:
+                        x1 = int(fx + ux * a); y1 = int(fy + uy * a)
+                        x2 = int(fx + ux * b); y2 = int(fy + uy * b)
+                        cv2.line(img, (x1, y1), (x2, y2),
+                                 col_faded, 1, cv2.LINE_AA)
+                    pos += 16
+            # Per-destination "+N" badge above each receiving zone.
+            for zname, n in dst_count.items():
+                for nm, zcol, _zk, (zx1, zy1, zx2, zy2) in self._target_rects():
+                    if nm != zname:
+                        continue
+                    cx = (zx1 + zx2) // 2
+                    cy = (zy1 + zy2) // 2
+                    label = f"+{n}"
+                    (lw, _), _ = cv2.getTextSize(
+                        label, cv2.FONT_HERSHEY_DUPLEX, 0.55, 2)
+                    text(img, label, (cx - lw // 2, cy - 16),
+                         0.55, zcol, 2)
+                    break
+        elif self._dry_run_plan is not None:
+            self._dry_run_plan = None
+            self._dry_run_until = 0.0
 
 
 # ============================================================
@@ -7534,6 +7597,15 @@ class App:
                     mode.tagged.clear()
                     _set_undo_toast(f"tags cleared ({n})")
                     consumed = True
+                # Iter 265: cancel an active AUTO-SORT dry-run plan. Sits
+                # high in the cancel chain because the preview lines are
+                # visually loud — user pressing ESC most likely means
+                # 'undraw those lines' before anything else.
+                if (isinstance(mode, FilesMode)
+                        and mode._dry_run_plan is not None):
+                    mode._dry_run_plan = None
+                    mode._dry_run_until = 0.0
+                    consumed = True
                 # Each mode tracks its own pending_trash; cancel whichever
                 # is active. Both FilesMode and OrbitMode use the same name.
                 # Iter 160: tag the ESC cancel just like the palm/timeout
@@ -7974,7 +8046,45 @@ class App:
                 # affinity stay in source. The whole batch lands as a single
                 # entry on the undo stack, so Z reverses the entire sort in
                 # one shot. TRIZ 'universality' — one gesture, many ops.
+                # Iter 265: Shift+A (uppercase) = DRY RUN. Compute the
+                # plan and stash it for the renderer, but do NOT commit.
+                # User confirms with plain 'a' (which clears the plan
+                # and falls through to the execute path below) or
+                # cancels with ESC.
+                if k == ord('A') and isinstance(mode, FilesMode):
+                    dry_plan = {}
+                    dry_locked = 0
+                    dry_skipped = 0
+                    for src in mode.source_files:
+                        if src in mode.locked:
+                            dry_locked += 1
+                            continue
+                        sug = mode.suggest_target(src, "source")
+                        if sug is None:
+                            dry_skipped += 1
+                            continue
+                        zname, zcol, _zk, (zx1, zy1, zx2, zy2) = sug
+                        dry_plan[src] = (zname, zcol,
+                                         (zx1 + zx2) // 2,
+                                         (zy1 + zy2) // 2)
+                    mode._dry_run_plan = dry_plan
+                    mode._dry_run_until = (time.time()
+                                           + mode.DRY_RUN_LIFE_SEC)
+                    parts = []
+                    if dry_locked: parts.append(f"{dry_locked} locked")
+                    if dry_skipped:
+                        parts.append(f"{dry_skipped} no affinity")
+                    tail = " (" + ", ".join(parts) + ")" if parts else ""
+                    _set_undo_toast(
+                        f"auto-sort dry-run: {len(dry_plan)} would move"
+                        f"{tail}  (a to confirm, ESC to cancel)")
+                    SFX.click()
+                    continue
                 if isinstance(mode, FilesMode):
+                    # Plain 'a': clear any pending dry-run plan since we're
+                    # about to commit the real thing.
+                    mode._dry_run_plan = None
+                    mode._dry_run_until = 0.0
                     src_rect = mode.SOURCE_RECT
                     from_xy = ((src_rect[0] + src_rect[2]) // 2,
                                (src_rect[1] + src_rect[3]) // 2)
