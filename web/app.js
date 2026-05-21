@@ -2705,6 +2705,33 @@ function _autoScrollSourceTo(fileName) {
   Files.scrollF.set(src, newTop);
 }
 
+// Iter 292: lazy "set of sha values shared by 2+ source rows" cache.
+// Recomputed every 500ms so the row renderer stays cheap during long
+// frames (a single full _META walk per refresh). The returned Set
+// only contains sha values that have at least one byte-equal sibling;
+// row render checks `set.has(meta.sha)` to decide whether to draw
+// the ≡ glyph. Sentinel "" entries (Iter 290 oversize skip) are
+// filtered out so they don't all "match" each other.
+let _dupShaSet = new Set();
+let _dupShaSetUntil = 0;
+function _dupShaSetLazy() {
+  const now = performance.now();
+  if (now < _dupShaSetUntil) return _dupShaSet;
+  const seen = new Map();
+  const out = new Set();
+  for (const [k, v] of _META) {
+    if (!k.startsWith("source/")) continue;
+    const s = v && v.sha;
+    if (!s) continue;          // skip null AND the "" oversize sentinel
+    const n = (seen.get(s) || 0) + 1;
+    seen.set(s, n);
+    if (n >= 2) out.add(s);
+  }
+  _dupShaSet = out;
+  _dupShaSetUntil = now + 500;
+  return _dupShaSet;
+}
+
 // Iter 207: BROADCAST BEAM — send a source file across same-origin tabs
 // of air-control via BroadcastChannel. No backend, no server, no LAN
 // configuration. Open two tabs of the page, press B over a source file
@@ -4577,6 +4604,12 @@ const Files = {
     const isPinned = c.name === "source" && Files.pinned.has(file);
     const meta = _meta;
     const isVerified = c.name === "source" && meta && meta.verified === true;
+    // Iter 292: dup-sibling indicator. Source rows whose sha is shared
+    // by at least one other source row get a small "≡" glyph so the
+    // user sees content-equivalence at a glance — distinct from same-
+    // name dups (which the existing DUPLICATE halo on Iter 186 covers).
+    const isDupSibling = c.name === "source" && meta && meta.sha
+                       && _dupShaSetLazy().has(meta.sha);
     if (meta) {
       const right = formatSize(meta.size) +
                     (meta.mtime ? "  " + formatTimeAgo(meta.mtime) : "");
@@ -4601,6 +4634,15 @@ const Files = {
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.fillStyle = "#a0ff7c";
         ctx.fillText("✓", leftEdge, y + rowH / 2 + 4);
+        leftEdge -= 14;
+      }
+      if (isDupSibling) {
+        // Amber ≡ marks rows that share content with at least one
+        // sibling. Sits further left so a verified + pinned + dup
+        // row reads "≡ ✓ ★ 24 KB · 3m".
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillStyle = "#ffd07c";
+        ctx.fillText("≡", leftEdge, y + rowH / 2 + 4);
       }
       ctx.textAlign = "left";
       ctx.restore();
