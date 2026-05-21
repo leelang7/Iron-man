@@ -2498,6 +2498,41 @@ function _flashSourceRow(fileName) {
   _DUP_FLASHES.set(fileName, performance.now());
 }
 
+// Iter 259: BEAM-in burst rollup. Per-arrival toasts get noisy during
+// multi-file beams (or a peer flooding); buffer them for a 1.5s window
+// from the first arrival, then fire one rollup "beam in: N files
+// (<latest> latest)" toast. Per-row recv flashes (Iter 248) and audio
+// drops still fire on each arrival, so the user has immediate visual
+// + audio cue per file — only the toast string is aggregated.
+const _RECV_BURST = {
+  files: [],
+  windowEnd: 0,
+  flushTimer: null,
+  WINDOW_MS: 1500,
+};
+function _recordRecvForBurst(name) {
+  const now = performance.now();
+  if (_RECV_BURST.files.length === 0) {
+    _RECV_BURST.windowEnd = now + _RECV_BURST.WINDOW_MS;
+    const delay = Math.max(0, _RECV_BURST.windowEnd - now);
+    _RECV_BURST.flushTimer = setTimeout(_flushRecvBurst, delay);
+  }
+  _RECV_BURST.files.push(name);
+}
+function _flushRecvBurst() {
+  const n = _RECV_BURST.files.length;
+  _RECV_BURST.flushTimer = null;
+  if (n === 0) return;
+  if (n === 1) {
+    Toasts.push("beam in: " + _RECV_BURST.files[0], "#a0ff7c", 1800);
+  } else {
+    const latest = _RECV_BURST.files[n - 1];
+    Toasts.push("beam in: " + n + " files (" + latest + " latest)",
+                "#a0ff7c", 2200);
+  }
+  _RECV_BURST.files = [];
+}
+
 // Iter 248: green halo + outer pulse on a freshly-arrived BEAM file.
 // Distinct from _DUP_FLASHES so the user can tell "this just arrived
 // from a peer" apart from "this is a local duplicate." Longer fade
@@ -2749,7 +2784,11 @@ if (_BEAM_CH) {
       Files.applySort();
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
-      Toasts.push("beam in: " + finalName, "#a0ff7c", 1800);
+      // Iter 259: defer toast through the burst rollup so a flood of
+      // arrivals collapses into a single "beam in: N files" instead
+      // of spamming one toast per file. Per-row flash + audio drop
+      // still fire immediately for per-arrival feedback.
+      _recordRecvForBurst(finalName);
       SFX.drop(1);
       // Iter 248: highlight the arrival in the source list so the
       // recipient can spot WHICH row just appeared in a long list
