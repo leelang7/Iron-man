@@ -239,8 +239,19 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # see Content-Location via fetch().
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Expose-Headers", "Content-Location")
+        # Iter 281: allow X-Content-SHA256 on the request so web clients
+        # can attach a sender-side digest for LAN-routed content
+        # verification.
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, X-Content-SHA256",
+        )
+        # Iter 281: expose the server-side digest + match flag so the
+        # client can read them via fetch().
+        self.send_header(
+            "Access-Control-Expose-Headers",
+            "Content-Location, X-Content-SHA256, X-Content-SHA256-Match",
+        )
         return super().end_headers()
 
     def do_OPTIONS(self):
@@ -338,6 +349,20 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             self.send_error(500, f"write failed: {e}")
             return
+        # Iter 281: content verification on LAN-routed BEAM. If the
+        # client sent a X-Content-SHA256 request header (web Iter 281+
+        # does this), hash the bytes we actually received and compare.
+        # We always hash since the cost is small relative to the disk
+        # write and lets the response carry the server-side digest
+        # back even when the client didn't send one (future-proof).
+        try:
+            server_sha = hashlib.sha256(data).hexdigest()
+        except Exception:
+            server_sha = ""
+        client_sha = self.headers.get("X-Content-SHA256", "").strip().lower()
+        sha_match = None
+        if client_sha:
+            sha_match = (client_sha == server_sha)
         # Iter 233: build a relative URL for the just-written file so the
         # response can include it as Content-Location. Behind ngrok /
         # cloudflared / Tailscale, the public host is in the Host header
@@ -411,6 +436,17 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # cloudflared / Tailscale just as well as a LAN IP). Receiver
         # can then copy the URL to clipboard for sharing.
         self.send_header("Content-Location", rel_url)
+        # Iter 281: include the server-side digest so the client can
+        # display it / log it. Include the match flag only when the
+        # client provided a header to compare against (otherwise the
+        # field would be meaninglessly "false" against an empty input).
+        if server_sha:
+            self.send_header("X-Content-SHA256", server_sha)
+        if sha_match is not None:
+            self.send_header(
+                "X-Content-SHA256-Match",
+                "true" if sha_match else "false",
+            )
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

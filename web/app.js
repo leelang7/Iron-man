@@ -7988,10 +7988,25 @@ addEventListener("keydown", async (e) => {
             try {
               const fd = new FormData();
               fd.append("file", blob, name);
+              // Iter 281: send the sender-side SHA-256 as a request
+              // header so cv2 can verify the bytes that landed match
+              // what was sent. cv2 echoes back X-Content-SHA256-Match;
+              // we warn on "false" (real corruption / truncation).
+              const _headers = {};
+              if (shaHex) _headers["X-Content-SHA256"] = shaHex;
               const r = await fetch(lanEndpoint + "upload", {
-                method: "POST", body: fd,
+                method: "POST", body: fd, headers: _headers,
               });
               if (r.ok) {
+                // Iter 281: check verification result from cv2.
+                try {
+                  const matchHdr = r.headers.get("x-content-sha256-match");
+                  if (matchHdr === "false") {
+                    Toasts.push("⚠ LAN beam hash mismatch on "
+                                + name + " (HTTP transit corruption)",
+                                "#ff7c8a", 3500);
+                  }
+                } catch (_) {}
                 // Iter 233: read Content-Location and resolve against
                 // the POST URL so the result is a fully-qualified
                 // share URL regardless of whether the endpoint is a
