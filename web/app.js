@@ -6455,6 +6455,12 @@ const Paint = {
       const cur = this.strokes[this.strokes.length - 1];
       cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx],
                  w: this.cursorW, a: this.cursorA });
+      // Iter 261: subtle particle trail along the brush tip while
+      // drawing — parity w/ cv2 PaintMode.update which already emits
+      // self.parts.trail(p, color, n=1). Gives the cursor a fading
+      // comet that reads as ink flow, matching the Minority Report
+      // sketch aesthetic the project's chasing.
+      Particles.trail(tip.x, tip.y, this.COLORS[this.colorIdx]);
     } else if (twoFingers) {
       // pause -> start new stroke segment
       if (this.strokes[this.strokes.length - 1].length) this.strokes.push([]);
