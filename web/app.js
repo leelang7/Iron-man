@@ -3898,6 +3898,24 @@ const Files = {
           SFX.click();
           return;
         }
+        // Iter 250: TOP-edge release with upward velocity = BEAM.
+        // The user yanks the file off the screen toward "the network."
+        // Mirrors the bottom-edge download tray (Iter 174) but for
+        // cross-machine / cross-tab transfer. Re-dispatches as a
+        // synthetic B keypress so the existing B handler owns the
+        // single beam code path — peer counting, LAN POST, ack
+        // aggregation, arc FX, ActivityLog all stay in one place.
+        if (this.grab.y < 80 && (this.grab._vy || 0) < -4
+            && this.grab.from && this.grab.from.name === "source"
+            && (_beamPeerCount() > 0
+                || Prefs.get("lan_endpoint", ""))) {
+          try {
+            window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" }));
+          } catch (_) {}
+          this.tagged.clear();
+          this.grab = null;
+          return;
+        }
         // Iter 174: bottom-edge release with downward velocity = DOWNLOAD.
         // The user yanks the file off the screen toward the OS download
         // tray. Checked before drop-target so a flick across the bottom
@@ -4632,6 +4650,54 @@ const Files = {
           ? "↓  RELEASE TO DOWNLOAD"
           : "↓  drop here to download";
         ctx.fillText(label, W / 2, yT + 23);
+        ctx.textAlign = "left";
+        ctx.restore();
+      }
+
+      // Iter 250: BEAM tray at the TOP of the screen — mirror of the
+      // download tray, used when the user carries a file UP and out of
+      // the canvas to toss it across the network. Only renders when
+      // the file came from source AND we actually have somewhere to
+      // beam to (one or more BEAM peers heard from, or a Shift+B LAN
+      // pairing). Colour green to match the green inbound recv flash
+      // (Iter 248) so the visual language reads consistently.
+      const fromSource = this.grab.from
+                       && this.grab.from.name === "source";
+      const peerN = _beamPeerCount();
+      const lanEnd = Prefs.get("lan_endpoint", "");
+      if (fromSource && (peerN > 0 || lanEnd)) {
+        const prox = Math.max(0, Math.min(1,
+          1 - Math.abs(this.grab.y - 0) / 220));
+        const trayH = 36;
+        const yB = 4;
+        const a = 0.10 + 0.40 * prox;
+        ctx.save();
+        ctx.fillStyle = "rgba(160, 255, 124, " + a.toFixed(3) + ")";
+        fillRound(20, yB, W - 40, trayH, 10);
+        ctx.strokeStyle = "rgba(160, 255, 124, "
+                        + (0.35 + 0.6 * prox).toFixed(3) + ")";
+        ctx.lineWidth = 1 + prox;
+        strokeRound(20.5, yB + 0.5, W - 41, trayH - 1, 10);
+        ctx.shadowColor = "rgba(160, 255, 124, 0.85)";
+        ctx.shadowBlur = 6 + 22 * prox;
+        ctx.fillStyle = prox > 0.6 ? "#dcdcdc" : "rgba(220,220,220,0.6)";
+        ctx.font = "600 12px 'JetBrains Mono', monospace";
+        ctx.textAlign = "center";
+        const dests = peerN > 0
+          ? (peerN + " tab" + (peerN === 1 ? "" : "s"))
+          : "LAN";
+        if (peerN > 0 && lanEnd) {
+          const lab = prox > 0.6
+            ? "↑  RELEASE TO BEAM (" + peerN + " tab"
+              + (peerN === 1 ? "" : "s") + " + LAN)"
+            : "↑  flick up to BEAM";
+          ctx.fillText(lab, W / 2, yB + 23);
+        } else {
+          const lab = prox > 0.6
+            ? "↑  RELEASE TO BEAM (" + dests + ")"
+            : "↑  flick up to BEAM";
+          ctx.fillText(lab, W / 2, yB + 23);
+        }
         ctx.textAlign = "left";
         ctx.restore();
       }
