@@ -7059,8 +7059,30 @@ addEventListener("keydown", async (e) => {
                 method: "POST", body: fd,
               });
               if (r.ok) {
-                Toasts.push("LAN beam: " + name + " -> " + lanEndpoint,
-                            "#a0ff7c", 1800);
+                // Iter 233: read Content-Location and resolve against
+                // the POST URL so the result is a fully-qualified
+                // share URL regardless of whether the endpoint is a
+                // LAN IP, ngrok tunnel, or cloudflared host. Then
+                // copy to clipboard so the user can paste anywhere.
+                let shareUrl = null;
+                try {
+                  const loc = r.headers.get("content-location");
+                  if (loc) shareUrl = new URL(loc, lanEndpoint).toString();
+                } catch (_) {}
+                if (shareUrl) {
+                  try {
+                    await navigator.clipboard.writeText(shareUrl);
+                    Toasts.push("share URL copied: " +
+                                shareUrl.replace(/^https?:\/\//, ""),
+                                "#a0ff7c", 2200);
+                  } catch (_) {
+                    Toasts.push("LAN beam ok: " + shareUrl,
+                                "#a0ff7c", 2000);
+                  }
+                } else {
+                  Toasts.push("LAN beam: " + name + " -> " + lanEndpoint,
+                              "#a0ff7c", 1800);
+                }
               } else {
                 Toasts.push("LAN beam failed (" + r.status + ")",
                             "#ff7c8a", 1800);

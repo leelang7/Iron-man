@@ -230,6 +230,23 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # Silence the per-request console spam from SimpleHTTPRequestHandler.
         pass
 
+    def end_headers(self):
+        # Iter 233: permissive CORS so a web tab on a different origin
+        # (e.g. http://localhost:8000 hitting an ngrok-tunneled cv2)
+        # can POST to /upload AND read the Content-Location header
+        # back. Exposed headers list is required for the JS client to
+        # see Content-Location via fetch().
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Expose-Headers", "Content-Location")
+        return super().end_headers()
+
+    def do_OPTIONS(self):
+        # Preflight handshake for cross-origin POSTs.
+        self.send_response(204)
+        self.end_headers()
+
     def do_GET(self):
         # Iter 209: serve a small landing HTML at "/" instead of the raw
         # directory listing. Browsing into source/ etc. still falls through
@@ -320,6 +337,13 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             self.send_error(500, f"write failed: {e}")
             return
+        # Iter 233: build a relative URL for the just-written file so the
+        # response can include it as Content-Location. Behind ngrok /
+        # cloudflared / Tailscale, the public host is in the Host header
+        # — clients (web BEAM) read Content-Location and resolve against
+        # the URL they POSTed to, which is already the public one.
+        import urllib.parse as _urlparse
+        rel_url = "/source/" + _urlparse.quote(target.name)
         # Iter 209: bump upload counter so the main render loop knows
         # to refresh the FilesMode source view.
         try:
@@ -363,11 +387,19 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
             f"<!doctype html><html><body style='font-family:monospace;"
             f"background:#000;color:#a0ff7c;padding:24px'>"
             f"<p>uploaded: <b>{target.name}</b> ({len(data)} bytes)</p>"
+            f"<p><a style='color:#7cd6ff' href='{rel_url}'>"
+            f"{rel_url}</a></p>"
             f"<p><a style='color:#7cd6ff' href='/'>back</a></p>"
             f"</body></html>"
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        # Iter 233: shareable download URL exposed via Content-Location.
+        # Web BEAM resolves it against the POST URL (which is whatever
+        # public host they pasted in via Shift+B — works through ngrok /
+        # cloudflared / Tailscale just as well as a LAN IP). Receiver
+        # can then copy the URL to clipboard for sharing.
+        self.send_header("Content-Location", rel_url)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
