@@ -7387,22 +7387,42 @@ class App:
                 # mentions "LAN upload received" but you can't tell
                 # which folder grew. Push a shockwave at the projected
                 # source-cluster screen pos so the eye is drawn to it.
+                # Iter 267: also push a flying card from the top-right
+                # corner (where outbound beams would conceptually leave)
+                # to the receiving cluster center — parity w/ web BEAM
+                # inbound arc. Lands one flight per arrival in the
+                # missed-tail so a burst of N uploads spawns N flights.
                 try:
                     cur = self.modes[self.mode_i]
+                    target_xy = None
                     if isinstance(cur, OrbitMode):
                         src_node = next(
                             (n for n in cur.nodes
                              if n.get("name") == "source"), None)
                         if src_node is not None:
                             sx, sy, _sz, _ss = cur._project(src_node["pos"])
-                            push_shockwave((sx, sy),
+                            target_xy = (sx, sy)
+                            push_shockwave(target_xy,
                                            C["good"], r1=90, life=0.72,
                                            width=2)
                             try:
-                                cur.parts.burst((sx, sy),
+                                cur.parts.burst(target_xy,
                                                 C["good"], n=18)
                             except Exception:
                                 pass
+                    elif isinstance(cur, FilesMode):
+                        sx1, sy1, sx2, sy2 = cur.SOURCE_RECT
+                        target_xy = ((sx1 + sx2) // 2, (sy1 + sy2) // 2)
+                    if target_xy is not None:
+                        missed_n = max(1, seq - prev_seq)
+                        recent = list(_LAN_SHARE.recent_uploads)[-missed_n:]
+                        for i, entry in enumerate(recent):
+                            nm = (entry or {}).get("name") or "upload"
+                            # Stagger lifetimes so a burst reads as a
+                            # cascade rather than a simultaneous landing.
+                            push_flight((W - 40, 40), target_xy,
+                                        C["good"], nm,
+                                        life=0.55 + 0.08 * i)
                 except Exception:
                     pass
             # Iter 260: flush the LAN-upload burst once the 1.5s window
