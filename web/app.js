@@ -8067,6 +8067,19 @@ async function loop() {
     hands = classifyHands(res.landmarks, res.handednesses);
   }
   if (hands.L || hands.R) IdleHint.mark();
+  // Iter 243: surface post-filter hand count in the HUD chip so the
+  // user can tell at a glance whether MediaPipe is locked onto their
+  // hands. Mouse fallback below is intentionally NOT included in the
+  // count — the chip reflects camera-tracked hands only.
+  {
+    const n = (hands.L ? 1 : 0) + (hands.R ? 1 : 0);
+    const el = document.getElementById("hands-badge");
+    if (el) {
+      el.textContent = "hands " + n + "/2";
+      el.classList.remove("hands-0", "hands-1", "hands-2");
+      el.classList.add("hands-" + n);
+    }
+  }
   // Mouse fallback: synth a right-hand pinch at the cursor when LMB is held.
   // Overrides whatever the camera saw on the right so the user can test
   // without a webcam or while no one is in view.

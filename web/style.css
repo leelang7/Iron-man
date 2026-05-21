@@ -118,6 +118,24 @@ html, body {
 }
 .lan-pair-badge[hidden] { display: none; }
 
+/* Iter 243: hand-tracking count chip. Always visible; colour reflects
+   how many MediaPipe-Hands detections survived the score/span/geometry
+   filter that Iter 241 added on top of MediaPipe's own confidence
+   threshold. Lets the user spot 'tracker says 0 but I do see a
+   skeleton' as a real bug, vs the expected 'no hand visible' case. */
+.hands-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  letter-spacing: 0.10em;
+  vertical-align: middle;
+}
+.hands-badge.hands-0 { color: var(--red); }
+.hands-badge.hands-1 { color: var(--accent); }
+.hands-badge.hands-2 { color: var(--green); }
+
 /* Iter 229: BEAM peer-count chip. Same shape as lan-pair-badge but in
    the file-accent palette since beams travel to *file* receivers. Hidden
    when no other tabs are heard from (the common case for solo use). */
