@@ -5213,11 +5213,16 @@ class PaintMode:
         self._last_palm = False
         self._last_fist = False
 
-    def _stamp_segment(self, p1, p2, color, width):
+    def _stamp_segment(self, p1, p2, color, width, alpha=1.0):
         """Bake one stroke segment onto self.canvas with a glow halo
         (wider, dimmer pass) then a crisp foreground pass. Uses local
         bounding-box overlays so the cost stays proportional to segment
-        length, not full-frame size."""
+        length, not full-frame size.
+        Iter 252: per-stroke alpha multiplies both the glow halo blend
+        weight AND the foreground line (via addWeighted instead of a
+        direct cv2.line overwrite). alpha=1.0 reproduces the pre-iter
+        behaviour exactly so older code paths and undo rebuild stay
+        visually identical."""
         x1, y1 = p1
         x2, y2 = p2
         pad = width + 12
@@ -5227,18 +5232,28 @@ class PaintMode:
         by2 = min(H, max(y1, y2) + pad)
         if bx2 <= bx1 or by2 <= by1:
             return
+        a = max(0.0, min(1.0, alpha))
         # Local overlay for the glow halo pass (alpha blended).
         sub = self.canvas[by1:by2, bx1:bx2]
         ov = sub.copy()
         cv2.line(ov, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
                  color, width + 6, cv2.LINE_AA)
-        cv2.addWeighted(ov, 0.35, sub, 0.65, 0, sub)
-        # Crisp foreground line on top.
-        cv2.line(sub, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
-                 color, width, cv2.LINE_AA)
+        glow_w = 0.35 * a
+        cv2.addWeighted(ov, glow_w, sub, 1.0 - glow_w, 0, sub)
+        # Crisp foreground line on top. When alpha=1.0 the addWeighted
+        # call below reduces to a direct copy of `fg` onto `sub` —
+        # identical to the previous overwrite path.
+        if a >= 0.999:
+            cv2.line(sub, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
+                     color, width, cv2.LINE_AA)
+        else:
+            fg = sub.copy()
+            cv2.line(fg, (x1 - bx1, y1 - by1), (x2 - bx1, y2 - by1),
+                     color, width, cv2.LINE_AA)
+            cv2.addWeighted(fg, a, sub, 1.0 - a, 0, sub)
         self.canvas[by1:by2, bx1:bx2] = sub
 
-    def _stamp_arc(self, p0, p1, p2, color, width):
+    def _stamp_arc(self, p0, p1, p2, color, width, alpha=1.0):
         """Iter 247: stamp a quadratic arc that starts at midpoint(p0,p1),
         bends through p1 as the control, and ends at midpoint(p1,p2).
         Approximated as a chain of short straight stamps so the existing
@@ -5258,7 +5273,7 @@ class PaintMode:
             omt = 1.0 - t
             x = int(omt * omt * m1x + 2 * omt * t * p1[0] + t * t * m2x)
             y = int(omt * omt * m1y + 2 * omt * t * p1[1] + t * t * m2y)
-            self._stamp_segment(prev, (x, y), color, width)
+            self._stamp_segment(prev, (x, y), color, width, alpha)
             prev = (x, y)
 
     def update(self, hands, pinch_state):
@@ -5274,6 +5289,13 @@ class PaintMode:
         wt = max(0.0, min(1.0, (r - 0.55) / 0.85))
         self.cursor_w = int(2 + 10 * wt)
         self.thickness = self.cursor_w
+        # Iter 252: brush opacity from pinch ratio (parity w/ web Iter
+        # 251). Captured at stroke start (alongside width) so each
+        # stroke reads as a single ribbon: faint pinch = faint hairline,
+        # open hand = bold opaque ribbon. Mid-stroke pinch changes don't
+        # alter the in-flight stroke — user gets a fresh sample on the
+        # next stroke break.
+        self.cursor_a = 0.35 + 0.65 * wt
         self.cursor_pos = rh.tip
         if rh.is_palm:
             if not self._last_palm:
@@ -5321,7 +5343,8 @@ class PaintMode:
                         return rh.tip
             p = rh.tip
             if self.current is None:
-                self.current = [(p, self.color, self.thickness)]
+                self.current = [(p, self.color, self.thickness,
+                                 self.cursor_a)]
                 self.strokes.append(self.current)
             else:
                 last = self.current[-1][0]
@@ -5331,16 +5354,24 @@ class PaintMode:
                     # midpoint of p0/p1; from the third sample onward we
                     # stamp a quadratic arc through consecutive triplets
                     # so adjacent arcs share tangents at their midpoints.
+                    # Iter 252: stroke alpha is sampled from the FIRST
+                    # sample of the stroke (mirrors how width is sampled
+                    # there) so a stroke reads as a single ribbon, not a
+                    # gradient.
+                    stroke_a = self.current[0][3] if len(self.current[0]) > 3 else 1.0
                     if len(self.current) == 1:
                         mx = (last[0] + p[0]) // 2
                         my = (last[1] + p[1]) // 2
                         self._stamp_segment(last, (mx, my),
-                                            self.color, self.thickness)
+                                            self.color, self.thickness,
+                                            stroke_a)
                     else:
                         prev_prev = self.current[-2][0]
                         self._stamp_arc(prev_prev, last, p,
-                                        self.color, self.thickness)
-                    self.current.append((p, self.color, self.thickness))
+                                        self.color, self.thickness,
+                                        stroke_a)
+                    self.current.append((p, self.color, self.thickness,
+                                         stroke_a))
             self.parts.trail(p, self.color, n=1)
             return rh.tip
         self.current = None
@@ -5351,6 +5382,9 @@ class PaintMode:
         # _rebuild) reproduces the same smoothed strokes the user drew —
         # otherwise undoing one stroke would suddenly snap the rest back
         # to jagged poly-lines.
+        # Iter 252: also propagate per-stroke alpha so undo doesn't
+        # rasterise faint strokes at full opacity. Stroke alpha lives
+        # on the first sample (matches the live capture point).
         self.canvas[:] = 0
         for stroke in self.strokes:
             if len(stroke) < 2:
@@ -5359,12 +5393,15 @@ class PaintMode:
             p1 = stroke[1][0]
             first_color = stroke[1][1]
             first_width = stroke[1][2]
+            stroke_a = stroke[0][3] if len(stroke[0]) > 3 else 1.0
             mx = (p0[0] + p1[0]) // 2
             my = (p0[1] + p1[1]) // 2
-            self._stamp_segment(p0, (mx, my), first_color, first_width)
+            self._stamp_segment(p0, (mx, my), first_color, first_width,
+                                stroke_a)
             for i in range(2, len(stroke)):
                 self._stamp_arc(stroke[i - 2][0], stroke[i - 1][0],
-                                stroke[i][0], stroke[i][1], stroke[i][2])
+                                stroke[i][0], stroke[i][1], stroke[i][2],
+                                stroke_a)
 
     def draw(self, img, hands, pinch_pos):
         mask = self.canvas.any(axis=2)
