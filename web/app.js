@@ -6317,6 +6317,13 @@ const Paint = {
     const r = pinchRatio(lms);
     const wt = Math.max(0, Math.min(1, (r - 0.45) / 0.95));
     this.cursorW = 2 + 8 * wt;
+    // Iter 251: brush opacity from pinch ratio. Compounds with width
+    // so a fully-open hand draws a bold opaque ribbon; tight pinch
+    // produces a faint hairline. Alpha is captured at stroke start
+    // (matches how width is captured) so a single stroke reads as a
+    // single ribbon — the user gets a NEW pinch ratio for each new
+    // stroke, not a midline alpha shift inside one.
+    this.cursorA = 0.35 + 0.65 * wt;
 
     // Color picker: tip in top palette area
     const PALETTE_Y = 80, SIZE = 28, GAP = 6;
@@ -6347,7 +6354,7 @@ const Paint = {
     if (onlyIndex) {
       const cur = this.strokes[this.strokes.length - 1];
       cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx],
-                 w: this.cursorW });
+                 w: this.cursorW, a: this.cursorA });
     } else if (twoFingers) {
       // pause -> start new stroke segment
       if (this.strokes[this.strokes.length - 1].length) this.strokes.push([]);
@@ -6378,26 +6385,34 @@ const Paint = {
     }
     // Glow halo pass first (low alpha, wider stroke) so the foreground line
     // reads sharp on top.
+    // Iter 251: per-stroke alpha modulates both the glow halo and the
+    // foreground line so a faint pinch produces a faint ribbon end-
+    // to-end. Default to 1 for legacy strokes that predate the field.
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const s of this.strokes) {
       if (s.length < 2) continue;
+      const sa = (s[0].a != null) ? s[0].a : 1;
       ctx.strokeStyle = s[0].c;
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = 0.35 * sa;
       ctx.lineWidth = (s[0].w || 4) + 6;
       this._tracePath(ctx, s);
       ctx.stroke();
     }
     ctx.restore();
     // Foreground stroke
+    ctx.save();
     for (const s of this.strokes) {
       if (s.length < 2) continue;
+      const sa = (s[0].a != null) ? s[0].a : 1;
       ctx.strokeStyle = s[0].c;
+      ctx.globalAlpha = sa;
       ctx.lineWidth = s[0].w || 4;
       this._tracePath(ctx, s);
       ctx.stroke();
     }
+    ctx.restore();
     // Cursor preview: filled disc + outer ring sized to current width
     if (this.cursor) {
       const col = this.COLORS[this.colorIdx];
@@ -7453,25 +7468,33 @@ addEventListener("keydown", async (e) => {
       // Iter 246: use the same quadratic-curve smoothing as the live
       // render so the exported PNG isn't visibly jaggier than the
       // canvas was when the user pressed K.
+      // Iter 251: also mirror per-stroke alpha so faint strokes export
+      // faint (matches the live render rather than rasterising them
+      // at full opacity).
       octx.save();
       octx.globalCompositeOperation = "lighter";
       for (const s of Paint.strokes) {
         if (s.length < 2) continue;
+        const sa = (s[0].a != null) ? s[0].a : 1;
         octx.strokeStyle = s[0].c;
-        octx.globalAlpha = 0.35;
+        octx.globalAlpha = 0.35 * sa;
         octx.lineWidth = (s[0].w || 4) + 6;
         Paint._tracePath(octx, s);
         octx.stroke();
       }
       octx.restore();
       // Foreground pass.
+      octx.save();
       for (const s of Paint.strokes) {
         if (s.length < 2) continue;
+        const sa = (s[0].a != null) ? s[0].a : 1;
         octx.strokeStyle = s[0].c;
+        octx.globalAlpha = sa;
         octx.lineWidth = s[0].w || 4;
         Paint._tracePath(octx, s);
         octx.stroke();
       }
+      octx.restore();
       srcCanvas = off;
     }
 
