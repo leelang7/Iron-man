@@ -9483,8 +9483,62 @@ async function loop() {
   History.render();
   Preview.render();
   Boot.render();
+  // Iter 290: backfill SHA-256 for source files lacking _META.sha
+  // on idle ticks (throttled to 1 file / 1.5s) so the dup-detection
+  // system (Iter 287/289) covers the entire source set, not just
+  // files that arrived after the verification system landed. Fire
+  // and forget — _tickIdleHashBackfill self-throttles + self-gates.
+  _tickIdleHashBackfill();
 
   requestAnimationFrame(loop);
+}
+
+// Iter 290: idle SHA backfill state.
+const _IDLE_HASH_INTERVAL_MS = 1500;
+const _IDLE_HASH_MAX_BYTES = 16 * 1024 * 1024;
+let _idleHashLast = 0;
+let _idleHashInFlight = false;
+async function _tickIdleHashBackfill() {
+  if (_idleHashInFlight) return;
+  if (!WS.handle || !WS.subs || !WS.subs.source) return;
+  if (typeof crypto === "undefined" || !crypto.subtle) return;
+  const now = performance.now();
+  if (now - _idleHashLast < _IDLE_HASH_INTERVAL_MS) return;
+  const src = CLUSTER_DEFS.find(c => c.name === "source");
+  if (!src) return;
+  // Find the first source file whose meta lacks a sha entry. Empty
+  // string is a "permanently skipped" sentinel (oversize files) —
+  // treated as already-handled so the loop doesn't thrash on them.
+  let target = null;
+  for (const fn of src.files) {
+    const meta = _META.get("source/" + fn);
+    if (!meta || meta.sha == null) { target = fn; break; }
+  }
+  if (!target) return;
+  _idleHashInFlight = true;
+  _idleHashLast = now;
+  try {
+    const fh = await WS.subs.source.getFileHandle(target);
+    const f = await fh.getFile();
+    const k = "source/" + target;
+    const prev = _META.get(k) || {};
+    if (f.size > _IDLE_HASH_MAX_BYTES) {
+      // Permanently skip; sentinel so we never retry this session.
+      _META.set(k, { ...prev, sha: "" });
+    } else {
+      const buf = await f.arrayBuffer();
+      const dig = await crypto.subtle.digest("SHA-256", buf);
+      const hex = [...new Uint8Array(dig)]
+        .map(b => b.toString(16).padStart(2, "0")).join("");
+      _META.set(k, { ...prev, sha: hex });
+    }
+  } catch (_) {
+    // Transient read failure (file moved/deleted between tick and
+    // open). Don't mark; next pass will retry against whatever
+    // source list looks like then.
+  } finally {
+    _idleHashInFlight = false;
+  }
 }
 
 // ============================================================ boot
