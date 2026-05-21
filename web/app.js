@@ -2013,6 +2013,27 @@ function setWorkspaceBadge(name) {
   }
 }
 
+// Iter 223: LAN-PAIR breadcrumb. Reflects Prefs['lan_endpoint'] — set
+// by Shift+B with a URL on the clipboard, cleared by Shift+B with non-URL.
+// Hidden when unpaired.
+function setLanPairBadge(endpoint) {
+  const el = document.getElementById("lan-pair-badge");
+  if (!el) return;
+  if (!endpoint) {
+    el.hidden = true;
+    el.textContent = "LAN→ —";
+    el.title = "no paired LAN endpoint";
+    return;
+  }
+  // Strip the scheme + trailing slash for the short label; full URL in title.
+  let label = endpoint.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  if (label.length > 28) label = label.slice(0, 26) + "…";
+  el.textContent = "LAN→ " + label;
+  el.title = "paired LAN endpoint: " + endpoint
+           + "  ·  Shift+B (empty clipboard) to unpair";
+  el.hidden = false;
+}
+
 async function tryRestoreWorkspace() {
   try {
     const handle = await IDB.get("ws_handle");
@@ -6681,15 +6702,30 @@ addEventListener("keydown", async (e) => {
     // addition to the BroadcastChannel fanout. Real cross-stack
     // transfer in one keystroke pair.
     if (e.shiftKey) {
+      // Iter 223: if the clipboard doesn't look like an http URL AND a
+      // pairing is already saved, treat Shift+B as 'UNPAIR'. Lets the
+      // user clear a stale pairing without opening dev tools.
+      const existing = Prefs.get("lan_endpoint", "");
       try {
         const txt = (await navigator.clipboard.readText()).trim();
         if (!/^https?:\/\/[^\s]+/i.test(txt)) {
-          Toasts.push("pair: clipboard isn't an http(s) URL", "#888", 1500);
-          SFX.click(); return;
+          if (existing) {
+            Prefs.set("lan_endpoint", "");
+            setLanPairBadge(null);
+            Toasts.push("unpaired (was " + existing + ")",
+                        "#ffd07c", 1800);
+            SFX.click();
+          } else {
+            Toasts.push("pair: clipboard isn't an http(s) URL",
+                        "#888", 1500);
+            SFX.click();
+          }
+          return;
         }
         // Normalise: trailing slash so we can append '/upload' cleanly.
         const endpoint = txt.endsWith("/") ? txt : (txt + "/");
         Prefs.set("lan_endpoint", endpoint);
+        setLanPairBadge(endpoint);
         Toasts.push("paired with " + endpoint, "#a0ff7c", 1800);
         SFX.armed && SFX.armed();
       } catch (err) {
@@ -7897,6 +7933,9 @@ async function loop() {
     // user previously granted persistent permission. Runs after the boot
     // animation kicks in so it doesn't delay first paint.
     tryRestoreWorkspace().catch(() => {});
+    // Iter 223: restore the LAN-pair breadcrumb chip if a previous
+    // session paired this tab to a cv2 endpoint.
+    setLanPairBadge(Prefs.get("lan_endpoint", "") || null);
   } catch (e) {
     loading.textContent = "boot failed: " + (e.message || e);
     console.error(e);

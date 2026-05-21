@@ -97,6 +97,27 @@ html, body {
   vertical-align: middle;
 }
 
+/* Iter 223: LAN-PAIR badge in the HUD top-right. Shows the cv2 endpoint
+   the tab will cross-stack POST to when B is pressed. Same shape as the
+   ws-badge but green to match the cv2 LAN HUD chip palette. Hidden when
+   no pairing is set. */
+.lan-pair-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid rgba(160, 255, 124, 0.55);
+  border-radius: 3px;
+  color: var(--green);
+  font-size: 10px;
+  letter-spacing: 0.10em;
+  text-transform: lowercase;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.lan-pair-badge[hidden] { display: none; }
+
 .kbd {
   display: inline-block;
   min-width: 18px;
