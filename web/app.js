@@ -2293,6 +2293,87 @@ async function _writeBlob(dir, name, blob) {
   return name;
 }
 
+// Iter 221: TWO-PINCH DUPLICATE — copy a source file in place with a
+// '(copy)' suffix. With a workspace attached, reads the file via FSA and
+// writes to a unique name in the same directory. Demo mode just registers
+// a synthesised name in the in-memory cluster. Refuses on locked files.
+// Logs to ActivityLog as 'source -> source-copy'.
+async function duplicateInSource(cluster, fileName) {
+  if (!cluster || !fileName) return;
+  if (Files.locked.has(fileName)) {
+    Toasts.push("duplicate refused: '" + fileName + "' is locked",
+                "#ffd07c", 1500);
+    SFX.click();
+    return;
+  }
+  const dot = fileName.lastIndexOf(".");
+  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const ext  = dot > 0 ? fileName.slice(dot)    : "";
+  // Pick a unique copy-suffix name walker.
+  function _walk(existsFn) {
+    let cand = stem + " (copy)" + ext;
+    if (!existsFn(cand)) return cand;
+    for (let i = 2; i < 100; i++) {
+      cand = stem + " (copy " + i + ")" + ext;
+      if (!existsFn(cand)) return cand;
+    }
+    return null;
+  }
+  try {
+    if (WS.handle && WS.subs.source) {
+      // Real-disk path: clone the FSA file blob and write under a fresh name.
+      const fh = await WS.subs.source.getFileHandle(fileName);
+      const f  = await fh.getFile();
+      const taken = new Set(cluster.files);
+      const finalName = _walk(n => taken.has(n));
+      if (!finalName) {
+        Toasts.push("duplicate: ran out of unique names", "#888", 1500);
+        SFX.click(); return;
+      }
+      await _writeBlob(WS.subs.source, finalName, f);
+      if (!cluster.files.includes(finalName)) cluster.files.push(finalName);
+      Files.applySort();
+      Toasts.push("duplicated -> " + finalName, "#ffd07c", 1500);
+      SFX.drop();
+      try {
+        ActivityLog.push("source", "source-copy", [finalName], "move");
+      } catch (e) {}
+      // Brief amber flash on the new row — same palette as cv2 dup flash.
+      _flashSourceRow(finalName);
+    } else {
+      // Demo path: synthesise a name + meta so the new row appears.
+      const taken = new Set(cluster.files);
+      const finalName = _walk(n => taken.has(n));
+      if (!finalName) {
+        Toasts.push("duplicate: ran out of unique names", "#888", 1500);
+        SFX.click(); return;
+      }
+      cluster.files.push(finalName);
+      _META.set("source/" + finalName,
+                { size: (_META.get("source/" + fileName) || {}).size || 0,
+                  mtime: Date.now() });
+      Files.applySort();
+      Toasts.push("duplicated -> " + finalName, "#ffd07c", 1500);
+      SFX.drop();
+      try {
+        ActivityLog.push("source", "source-copy", [finalName], "move");
+      } catch (e) {}
+      _flashSourceRow(finalName);
+    }
+  } catch (err) {
+    Toasts.push("duplicate failed: " + (err && err.message || err),
+                "#ff7c8a", 1800);
+    SFX.click();
+  }
+}
+
+// Brief amber halo on a freshly-duplicated source row. Just a flash
+// entry consumed by the row renderer; fades over 900ms.
+const _DUP_FLASHES = new Map();  // fileName -> startMs
+function _flashSourceRow(fileName) {
+  _DUP_FLASHES.set(fileName, performance.now());
+}
+
 // Iter 207: BROADCAST BEAM — send a source file across same-origin tabs
 // of air-control via BroadcastChannel. No backend, no server, no LAN
 // configuration. Open two tabs of the page, press B over a source file
@@ -3408,6 +3489,31 @@ const Files = {
     // following the label would drop the grab. Following the closest visible
     // hand to the anchor survives the flip.
     if (this.grab) {
+      // Iter 221: TWO-PINCH DUPLICATE detection (parity w/ cv2 Iter 220).
+      // If the OTHER hand fresh-pinches on the same source file within
+      // DUP_WINDOW_MS of this grab starting, cancel the grab and copy
+      // the file instead. Two hands saying YES = deliberate duplicate.
+      const DUP_WINDOW_MS = 250;
+      const grabAge = performance.now() - (this.grab._startMs || 0);
+      if (grabAge < DUP_WINDOW_MS
+          && this.grab.from && this.grab.from.name === "source"
+          && (this.grab.byHand === "L" || this.grab.byHand === "R")) {
+        const otherLab = this.grab.byHand === "L" ? "R" : "L";
+        if (isP[otherLab] && !prevP[otherLab] && hands[otherLab]) {
+          const p2 = pinchPoint(hands[otherLab]);
+          const hit2 = this.hitTest(p2);
+          if (hit2 && hit2.file === this.grab.file
+              && hit2.from === this.grab.from) {
+            const duped = this.grab.file;
+            const fromCluster = this.grab.from;
+            this.grab = null;
+            this.tagged.clear();
+            this.lostFrames = 0;
+            duplicateInSource(fromCluster, duped);
+            return;
+          }
+        }
+      }
       const cands = [];
       if (hands.L) cands.push({ lab: "L", lms: hands.L, pos: pinchPoint(hands.L) });
       if (hands.R) cands.push({ lab: "R", lms: hands.R, pos: pinchPoint(hands.R) });
@@ -3585,7 +3691,12 @@ const Files = {
           } else {
             this.tagged.clear();
           }
-          this.grab = { ...hit, byHand: lab, x: pos.x, y: pos.y, bonusFiles: bonus };
+          this.grab = { ...hit, byHand: lab, x: pos.x, y: pos.y,
+                        bonusFiles: bonus,
+                        // Iter 221: stamp grab start so the active-grab
+                        // block can detect a TWO-PINCH DUPLICATE within
+                        // 250 ms of this moment.
+                        _startMs: performance.now() };
           this.lostFrames = 0;
           break;
         }
@@ -3600,6 +3711,28 @@ const Files = {
     const w = x2 - x1;
     ctx.fillStyle = this._rowBg(isDrag);
     fillRound(x1, y, w, rowH, 6);
+    // Iter 221: brief amber halo on a freshly-duplicated source row.
+    // Matches the cv2 _dup_flash visual + the DUPLICATE-warning palette.
+    if (c.name === "source") {
+      const t0 = _DUP_FLASHES.get(file);
+      if (t0 != null) {
+        const age = (performance.now() - t0) / 1000;
+        if (age < 0.9) {
+          const a = 1 - age / 0.9;
+          ctx.save();
+          ctx.globalAlpha = 0.35 * a;
+          ctx.fillStyle = "#ffd07c";
+          fillRound(x1, y, w, rowH, 6);
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = "#ffd07c";
+          ctx.lineWidth = 2;
+          strokeRound(x1 + 0.5, y + 0.5, w - 1, rowH - 1, 6);
+          ctx.restore();
+        } else {
+          _DUP_FLASHES.delete(file);
+        }
+      }
+    }
     // Iter 175: tagged-row outer ring so multi-selection is visible at a glance.
     // Tag set is only meaningful for source files.
     const tagged = c.name === "source" && this.tagged.has(file);
@@ -6292,6 +6425,7 @@ const Help = {
         ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
         ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
         ["Y", "lock / unlock hovered source file (blocks accidental grab)"],
+        ["two-pinch", "both hands pinch same source row -> duplicate"],
         ["K", "screenshot the canvas into source as a PNG"],
         ["B", "beam hovered source file to all other air-control tabs"],
         ["C", "copy file content to clipboard (text body / image / name)"],
