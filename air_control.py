@@ -37,6 +37,7 @@ import queue as _queue
 import json
 import socket
 import http.server
+import hashlib
 from collections import deque, OrderedDict
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -2614,6 +2615,8 @@ _PREVIEW_IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
 class _Preview:
+    SHA_MAX_BYTES = 8 * 1024 * 1024
+
     def __init__(self):
         self.visible = False
         self.file_path = None         # pathlib.Path
@@ -2623,6 +2626,11 @@ class _Preview:
         self.size = 0
         self.mtime = 0.0
         self.error = None
+        # Iter 279: SHA-256 first-12-hex fingerprint (parity w/ web
+        # Iter 278). Computed synchronously when the user opens the
+        # peek modal; files past SHA_MAX_BYTES skip the hash to keep
+        # the render thread snappy. Renders into the header sub line.
+        self.sha = None
 
     def close(self):
         self.visible = False
@@ -2633,6 +2641,7 @@ class _Preview:
         self.size = 0
         self.mtime = 0.0
         self.error = None
+        self.sha = None
 
     def open(self, path, cluster_name):
         # Same file already showing -> toggle off (parity w/ web Preview.open).
@@ -2651,6 +2660,18 @@ class _Preview:
             self.kind = "error"
             self.error = f"stat failed: {e}"
             return
+        # Iter 279: compute SHA-256 first-12-hex synchronously. For
+        # files past SHA_MAX_BYTES skip — multi-MB hashing on the
+        # render thread would visibly hitch the camera feed.
+        if self.size and self.size <= self.SHA_MAX_BYTES:
+            try:
+                h = hashlib.sha256()
+                with open(path, "rb") as f_h:
+                    for chunk in iter(lambda: f_h.read(64 * 1024), b""):
+                        h.update(chunk)
+                self.sha = h.hexdigest()[:12]
+            except OSError:
+                self.sha = None
         ext = path.suffix.lower()
         try:
             if ext in _PREVIEW_IMG_EXT and self.size <= 8 * 1024 * 1024:
@@ -2702,6 +2723,9 @@ class _Preview:
             sub_bits.append(_format_bytes(self.size))
         if self.mtime:
             sub_bits.append(_format_age(self.mtime))
+        # Iter 279: append sha fingerprint when available.
+        if self.sha:
+            sub_bits.append(f"sha {self.sha}")
         text(img, "  *  ".join(sub_bits), (x0 + 22, y0 + 50), 0.42, C["muted"])
         hint = "press Esc / V to close"
         (hw, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
