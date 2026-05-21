@@ -2872,6 +2872,28 @@ if (_BEAM_CH) {
       const blob = new Blob([m.data], { type: m.type || "application/octet-stream" });
       const src = CLUSTER_DEFS.find(c => c.name === "source");
       if (!src) return;
+      // Iter 280: content verification. If the sender included a sha
+      // field (Iter 280+), re-hash the inbound buffer and compare.
+      // Mismatch fires a red warning toast — for in-tab BroadcastChannel
+      // this should never trigger, but the primitive lets future
+      // LAN-routed paths (where transit can corrupt) flag bad transfers
+      // immediately. Best-effort; missing crypto.subtle / missing sha
+      // both silently skip verification.
+      let _verifyResult = null;   // "ok" | "mismatch" | null (skipped)
+      if (m.sha && typeof crypto !== "undefined" && crypto.subtle) {
+        try {
+          const dig = await crypto.subtle.digest("SHA-256", m.data);
+          const hex = [...new Uint8Array(dig)]
+            .map(b => b.toString(16).padStart(2, "0")).join("");
+          _verifyResult = (hex === m.sha) ? "ok" : "mismatch";
+          if (_verifyResult === "mismatch") {
+            Toasts.push("⚠ beam hash mismatch on " + m.name
+                        + " (sent " + m.sha.slice(0, 8)
+                        + ", got " + hex.slice(0, 8) + ")",
+                        "#ff7c8a", 3200);
+          }
+        } catch (_) { /* verification best-effort */ }
+      }
       let finalName = m.name;
       if (!WS.handle) {
         // Demo mode: register filename only, synthesize meta.
@@ -7937,8 +7959,23 @@ addEventListener("keydown", async (e) => {
         if (peersExpected > 0) {
           _registerBeamInflight(name, peersExpected);
         }
+        // Iter 280: compute SHA-256 of the outbound payload and
+        // attach as `sha` field. Receiver re-hashes the inbound
+        // blob and warns on mismatch — content verification
+        // primitive that future LAN-routed BEAM paths can lean on.
+        // Best-effort; if crypto.subtle is unavailable the beam
+        // still goes out with sha=null (receiver just skips verify).
+        let shaHex = null;
+        try {
+          if (typeof crypto !== "undefined" && crypto.subtle) {
+            const dig = await crypto.subtle.digest("SHA-256", buf);
+            shaHex = [...new Uint8Array(dig)]
+              .map(b => b.toString(16).padStart(2, "0")).join("");
+          }
+        } catch (_) { /* leave shaHex null */ }
         _BEAM_CH.postMessage({
           kind: "beam", name, type, data: buf, from: _BEAM_PEER_ID,
+          sha: shaHex,
         });
         // Iter 222: if Shift+B has paired this tab with a cv2 LAN
         // endpoint, POST the file to that endpoint's /upload as well
