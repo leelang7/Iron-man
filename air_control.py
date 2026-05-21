@@ -2343,6 +2343,19 @@ _UNDO_STACK = []
 _UNDO_CAP = 20
 _UNDO_TOAST = {"msg": "", "ts": 0.0}   # transient feedback from Z key
 _UNDO_TOAST_TTL = 1.6
+# Iter 286: blue restore-from-undo halo registry. Keyed by
+# (cluster_name, filename) so a restore back into source AND a restore
+# into a target cluster both light up. FilesMode source-card render
+# checks the registry each frame and paints a fading blue ring on
+# matching rows. Distinct from the green recv-flash so the user can
+# tell "this came from undo" apart from "this arrived from a peer."
+# Parity with web Iter 285.
+_UNDO_FLASHES = {}   # (cluster_name, filename) -> epoch_seconds
+_UNDO_FLASH_LIFE_SEC = 2.2
+
+def _flash_undo_row(cluster_name, name):
+    if cluster_name and name:
+        _UNDO_FLASHES[(cluster_name, name)] = time.time()
 
 
 def push_undo(pairs):
@@ -2400,6 +2413,12 @@ def undo_last_move():
             from_names.add(new_p.parent.name)
             to_names.add(orig_p.parent.name)
             restored += 1
+            # Iter 286: flash the row that just came back so the user
+            # sees WHICH file was restored — distinct from the green
+            # recv-flash (Iter 249) since "restored from undo" reads
+            # differently from "arrived from a peer." Parity w/ web
+            # Iter 285.
+            _flash_undo_row(orig_p.parent.name, orig_p.name)
         except OSError as e:
             last_err = str(e)
     if restored:
@@ -4327,6 +4346,36 @@ class FilesMode:
                                      thickness=2)
                 else:
                     self._recv_flashes.pop(p, None)
+            # Iter 286: blue restore-from-undo halo. Distinct from the
+            # green recv-flash so the user reads "this came back from
+            # Z" apart from "this arrived from a peer." Same fade
+            # life as recv (RECV_FLASH_SEC). Parity w/ web Iter 285.
+            tu = _UNDO_FLASHES.get(("source", p.name))
+            if tu is not None:
+                age_u = time.time() - tu
+                if age_u < _UNDO_FLASH_LIFE_SEC:
+                    au = 1.0 - (age_u / _UNDO_FLASH_LIFE_SEC)
+                    overlay = img.copy()
+                    rounded_rect(overlay, (x1, y1), (x2, y2),
+                                 (255, 214, 124), radius=10,
+                                 thickness=-1)
+                    cv2.addWeighted(overlay, 0.28 * au, img,
+                                    1 - 0.28 * au, 0, img)
+                    rounded_rect(img, (x1 + 1, y1 + 1),
+                                 (x2 - 1, y2 - 1),
+                                 (255, 214, 124), radius=10, thickness=2)
+                    # Expanding outer pulse during the first 0.6s.
+                    if age_u < 0.6:
+                        pu = age_u / 0.6
+                        grow_u = int(6 + 14 * pu)
+                        rounded_rect(img,
+                                     (x1 - grow_u, y1 - grow_u),
+                                     (x2 + grow_u, y2 + grow_u),
+                                     (255, 214, 124),
+                                     radius=10 + grow_u // 2,
+                                     thickness=2)
+                else:
+                    _UNDO_FLASHES.pop(("source", p.name), None)
             # Iter 200: lock badge — small padlock glyph on the right edge.
             # Renders BEFORE the tag ring so the tag ring overdraws the
             # corner cleanly when both are set.
