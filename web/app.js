@@ -6275,6 +6275,16 @@ const Paint = {
     return Number.isFinite(raw) && raw >= 0 && raw < 6 ? raw : 0;
   })(),
   lastIsFist: false,
+  // Iter 255: ghosts of recently-undone strokes. Each undo pushes the
+  // popped stroke here with a startMs; render fades them out over
+  // GHOST_LIFE_MS so the user sees WHAT just got undone instead of
+  // a silent disappearance. Cleared as entries age past the window.
+  undoGhosts: [],
+  GHOST_LIFE_MS: 420,
+  _pushGhost(stroke) {
+    if (!stroke || stroke.length < 2) return;
+    this.undoGhosts.push({ stroke, startMs: performance.now() });
+  },
 
   // Iter 246: trace a stroke as a mid-point quadratic curve instead of
   // straight lineTo segments between every sample. Each interior sample
@@ -6355,7 +6365,14 @@ const Paint = {
     }
     if (fist) {
       if (!this.lastIsFist && this.strokes.length > 1) {
-        this.strokes.pop(); this.strokes.push([]);
+        // Iter 255: capture the about-to-be-popped stroke as a ghost
+        // so it fades out instead of vanishing instantly. Same pop
+        // semantics as before (drop the trailing slot, push a fresh
+        // empty to receive future dots); _pushGhost no-ops on empty
+        // or single-point pops.
+        const popped = this.strokes.pop();
+        this.strokes.push([]);
+        this._pushGhost(popped);
         SFX.click();
       }
       this.lastIsFist = true; return;
@@ -6423,6 +6440,33 @@ const Paint = {
       ctx.stroke();
     }
     ctx.restore();
+    // Iter 255: fade-out ghosts of recently-undone strokes. Drawn AFTER
+    // the live strokes so they overlay correctly during the fade; aged
+    // entries are culled in-place. Uses the same trace path + alpha
+    // pipeline as live strokes so the ghost matches what was there.
+    if (this.undoGhosts.length) {
+      const now = performance.now();
+      const surviving = [];
+      ctx.save();
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const g of this.undoGhosts) {
+        const age = now - g.startMs;
+        if (age >= this.GHOST_LIFE_MS) continue;
+        const t = age / this.GHOST_LIFE_MS;
+        const fade = 1 - t;
+        const s = g.stroke;
+        if (!s || s.length < 2) continue;
+        const sa = (s[0].a != null) ? s[0].a : 1;
+        ctx.strokeStyle = s[0].c;
+        ctx.lineWidth = (s[0].w || 4) + 6 * t;   // slightly fattens as it dissolves
+        ctx.globalAlpha = sa * fade * 0.85;
+        this._tracePath(ctx, s);
+        ctx.stroke();
+        surviving.push(g);
+      }
+      ctx.restore();
+      this.undoGhosts = surviving;
+    }
     // Cursor preview: filled disc + outer ring sized to current width
     if (this.cursor) {
       const col = this.COLORS[this.colorIdx];
@@ -8004,6 +8048,9 @@ addEventListener("keydown", async (e) => {
       const before = Paint.strokes.length;
       if (e.shiftKey) {
         // Shift+Z = clear all strokes.
+        // Iter 255: ghost every cleared stroke so the canvas fades out
+        // gracefully instead of snapping black on a Shift+Z bulk wipe.
+        for (const s of Paint.strokes) Paint._pushGhost(s);
         Paint.strokes = [[]];
         // Iter 150: same fix as cv2 — drop the misleading "paint cleared
         // (0)" toast when there was nothing on the canvas to begin with.
@@ -8011,7 +8058,10 @@ addEventListener("keydown", async (e) => {
         Toasts.push(n ? "paint cleared (" + n + ")" : "paint already empty",
                     "#ffd07c", 1300);
       } else if (Paint.strokes.length > 1) {
-        Paint.strokes.pop();
+        // Iter 255: capture the popped stroke as a fade-out ghost
+        // (matches the fist-undo path).
+        const popped = Paint.strokes.pop();
+        Paint._pushGhost(popped);
         // Keep the trailing "current stroke" slot for incoming dots.
         Paint.strokes.push([]);
       } else {
