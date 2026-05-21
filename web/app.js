@@ -6340,7 +6340,17 @@ const Paint = {
     }
 
     if (palm) {
-      if (this.strokes.length > 1 || this.strokes[0].length) SFX.click();
+      // Iter 253: AUTO-SAVE BEFORE CLEAR. Palm wipes the canvas; if
+      // there's anything worth saving, drop a PNG into source first so
+      // the gesture isn't unrecoverably destructive. The user can
+      // re-import via the saved paint_<ts>.png if they wanted to keep
+      // it. Only fires on the rising edge of palm (when strokes still
+      // exist) — subsequent palm frames see empty strokes and skip.
+      if (this.strokes.length > 1 || this.strokes[0].length) {
+        SFX.click();
+        try { _savePaintLayerToSource("auto-saved"); }
+        catch (_) { /* save best-effort; never block the clear */ }
+      }
       this.strokes = [[]]; return;
     }
     if (fist) {
@@ -7035,6 +7045,79 @@ const Help = {
   },
 };
 
+// Iter 253: shared PAINT-strokes-to-source helper. Rasterises just the
+// brush layer onto a transparent canvas (no camera / HUD / palette /
+// cursor / legend) and writes it into source as paint_<ts>.png. Used
+// by both the K screenshot key (Iter 244) and the palm-clear auto-
+// save path (Iter 253) so palm wipes never destroy work without a
+// recoverable artifact landing in source.
+function _savePaintLayerToSource(reason) {
+  if (!Paint.strokes.some(s => s.length >= 2)) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const name = "paint_" + stamp + ".png";
+  const off = document.createElement("canvas");
+  off.width = canvas.width;
+  off.height = canvas.height;
+  const octx = off.getContext("2d");
+  octx.lineCap = "round";
+  octx.lineJoin = "round";
+  // Glow + foreground passes mirror Paint.render so the saved PNG
+  // visually matches what was on canvas (minus the camera/HUD).
+  octx.save();
+  octx.globalCompositeOperation = "lighter";
+  for (const s of Paint.strokes) {
+    if (s.length < 2) continue;
+    const sa = (s[0].a != null) ? s[0].a : 1;
+    octx.strokeStyle = s[0].c;
+    octx.globalAlpha = 0.35 * sa;
+    octx.lineWidth = (s[0].w || 4) + 6;
+    Paint._tracePath(octx, s);
+    octx.stroke();
+  }
+  octx.restore();
+  octx.save();
+  for (const s of Paint.strokes) {
+    if (s.length < 2) continue;
+    const sa = (s[0].a != null) ? s[0].a : 1;
+    octx.strokeStyle = s[0].c;
+    octx.globalAlpha = sa;
+    octx.lineWidth = s[0].w || 4;
+    Paint._tracePath(octx, s);
+    octx.stroke();
+  }
+  octx.restore();
+
+  const prefix = reason ? (reason + " ") : "saved ";
+  off.toBlob(async (blob) => {
+    if (!blob) {
+      Toasts.push("paint save failed (toBlob null)", "#ff7c8a", 1500);
+      return;
+    }
+    const src = CLUSTER_DEFS.find(c => c.name === "source");
+    if (!WS.handle) {
+      if (src && !src.files.includes(name)) {
+        src.files.push(name);
+        _META.set("source/" + name,
+                  { size: blob.size, mtime: Date.now() });
+      }
+      Files.applySort();
+      Toasts.push(prefix + "(demo) " + name, "#a0ff7c", 1500);
+      return;
+    }
+    const f = new File([blob], name, { type: "image/png" });
+    const final = await importBlobToSource(f).catch(() => null);
+    if (final) {
+      if (src && !src.files.includes(final)) src.files.push(final);
+      Files.applySort();
+      if (Orbit.initialized) Orbit.rebuildNodes();
+      if (Topo.initialized)  Topo.rebuildNodes();
+      Toasts.push(prefix + final, "#a0ff7c", 1500);
+    } else {
+      Toasts.push("paint save failed", "#ff7c8a", 1500);
+    }
+  }, "image/png");
+}
+
 // ============================================================ keys
 addEventListener("keydown", async (e) => {
   const k = e.key.toLowerCase();
@@ -7446,59 +7529,20 @@ addEventListener("keydown", async (e) => {
     // palette swatches, cursor preview, mode legend, and HUD chrome
     // are all omitted so the result is a clean, reusable stroke
     // artifact instead of a full-viewport screenshot.
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    // Iter 253: PAINT branch delegates to _savePaintLayerToSource so
+    // the K key and the palm-clear auto-save (Paint.update) share a
+    // single PNG-export code path. Non-PAINT modes keep the full-
+    // viewport screenshot behaviour (camera + HUD baked in).
     const isPaintMode = MODES[modeIdx] === "PAINT";
     const hasStrokes = isPaintMode && Paint.strokes.some(s => s.length >= 2);
-    const name = (isPaintMode && hasStrokes)
-      ? "paint_" + stamp + ".png"
-      : "screenshot_" + stamp + ".png";
-
-    // Build the source canvas: bare strokes for PAINT (when there's
-    // something to save), full viewport otherwise.
-    let srcCanvas = canvas;
     if (isPaintMode && hasStrokes) {
-      const off = document.createElement("canvas");
-      off.width = canvas.width;
-      off.height = canvas.height;
-      const octx = off.getContext("2d");
-      octx.lineCap = "round";
-      octx.lineJoin = "round";
-      // Glow halo pass (mirrors Paint.render so the saved PNG matches
-      // what the user sees on canvas, minus the camera/HUD backdrop).
-      // Iter 246: use the same quadratic-curve smoothing as the live
-      // render so the exported PNG isn't visibly jaggier than the
-      // canvas was when the user pressed K.
-      // Iter 251: also mirror per-stroke alpha so faint strokes export
-      // faint (matches the live render rather than rasterising them
-      // at full opacity).
-      octx.save();
-      octx.globalCompositeOperation = "lighter";
-      for (const s of Paint.strokes) {
-        if (s.length < 2) continue;
-        const sa = (s[0].a != null) ? s[0].a : 1;
-        octx.strokeStyle = s[0].c;
-        octx.globalAlpha = 0.35 * sa;
-        octx.lineWidth = (s[0].w || 4) + 6;
-        Paint._tracePath(octx, s);
-        octx.stroke();
-      }
-      octx.restore();
-      // Foreground pass.
-      octx.save();
-      for (const s of Paint.strokes) {
-        if (s.length < 2) continue;
-        const sa = (s[0].a != null) ? s[0].a : 1;
-        octx.strokeStyle = s[0].c;
-        octx.globalAlpha = sa;
-        octx.lineWidth = s[0].w || 4;
-        Paint._tracePath(octx, s);
-        octx.stroke();
-      }
-      octx.restore();
-      srcCanvas = off;
+      _savePaintLayerToSource("saved");
+      SFX.click();
+      return;
     }
-
-    srcCanvas.toBlob(async (blob) => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const name = "screenshot_" + stamp + ".png";
+    canvas.toBlob(async (blob) => {
       if (!blob) {
         Toasts.push("screenshot failed (toBlob null)", "#ff7c8a", 1500);
         SFX.click(); return;
