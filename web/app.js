@@ -2506,11 +2506,12 @@ function _flashSourceRow(fileName) {
 // + audio cue per file — only the toast string is aggregated.
 const _RECV_BURST = {
   files: [],
+  senders: [],
   windowEnd: 0,
   flushTimer: null,
   WINDOW_MS: 1500,
 };
-function _recordRecvForBurst(name) {
+function _recordRecvForBurst(name, fromId) {
   const now = performance.now();
   if (_RECV_BURST.files.length === 0) {
     _RECV_BURST.windowEnd = now + _RECV_BURST.WINDOW_MS;
@@ -2518,19 +2519,30 @@ function _recordRecvForBurst(name) {
     _RECV_BURST.flushTimer = setTimeout(_flushRecvBurst, delay);
   }
   _RECV_BURST.files.push(name);
+  _RECV_BURST.senders.push(fromId || null);
 }
 function _flushRecvBurst() {
   const n = _RECV_BURST.files.length;
   _RECV_BURST.flushTimer = null;
   if (n === 0) return;
+  // Iter 274: surface sender peer id(s) so multi-peer flows are
+  // attributable in the toast — single-peer bursts read as "from
+  // 4f2a", multi-peer as "from 2 peers".
+  const uniq = new Set();
+  for (const s of _RECV_BURST.senders) if (s) uniq.add(_peerShort(s));
+  let suffix = "";
+  if (uniq.size === 1) suffix = " from " + [...uniq][0];
+  else if (uniq.size > 1) suffix = " from " + uniq.size + " peers";
   if (n === 1) {
-    Toasts.push("beam in: " + _RECV_BURST.files[0], "#a0ff7c", 1800);
+    Toasts.push("beam in: " + _RECV_BURST.files[0] + suffix,
+                "#a0ff7c", 1800);
   } else {
     const latest = _RECV_BURST.files[n - 1];
-    Toasts.push("beam in: " + n + " files (" + latest + " latest)",
+    Toasts.push("beam in: " + n + " files (" + latest + " latest)" + suffix,
                 "#a0ff7c", 2200);
   }
   _RECV_BURST.files = [];
+  _RECV_BURST.senders = [];
 }
 
 // Iter 248: green halo + outer pulse on a freshly-arrived BEAM file.
@@ -2816,7 +2828,9 @@ if (_BEAM_CH) {
       // arrivals collapses into a single "beam in: N files" instead
       // of spamming one toast per file. Per-row flash + audio drop
       // still fire immediately for per-arrival feedback.
-      _recordRecvForBurst(finalName);
+      // Iter 274: pass sender id through so the rollup toast can
+      // attribute the burst ("from 4f2a" / "from 2 peers").
+      _recordRecvForBurst(finalName, m.from || null);
       SFX.drop(1);
       // Iter 248: highlight the arrival in the source list so the
       // recipient can spot WHICH row just appeared in a long list
@@ -2863,6 +2877,9 @@ if (_BEAM_CH) {
       // Iter 266: in 3D modes, retarget the arc to the projected 3D
       // source-cluster center — otherwise the line ends at off-screen
       // FILES coords. Parity with the outbound arc origin fix below.
+      // Iter 274: prefix the arc label with the sender's short peer
+      // id ("4f2a foo.png") so multi-peer flows are attributable at a
+      // glance.
       const r = Files.sourceRect();
       const _in3D = MODES[modeIdx] === "ORBIT"
                  || MODES[modeIdx] === "TOPO";
@@ -2871,10 +2888,11 @@ if (_BEAM_CH) {
       if (_in3D && src._x != null && src._y != null) {
         toXi = src._x; toYi = src._y;
       }
+      const _sender = m.from ? _peerShort(m.from) : "?";
       BeamFX.emit({
         fromX: W - 40, fromY: 40,
         toX: toXi, toY: toYi,
-        label: finalName.slice(0, 20),
+        label: _sender + " " + finalName.slice(0, 18),
         dir:   "in",
       });
     } catch (err) {
