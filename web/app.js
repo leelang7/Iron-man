@@ -4871,6 +4871,72 @@ const Files = {
       }
     }
 
+    // Iter 268: PASSIVE SUGGESTION ARROW. While the user's pointer
+    // rests over a source row and they're NOT carrying anything,
+    // render a faint dashed arrow from that row's right edge to the
+    // cluster A would route the file to. Ambient intent visualization
+    // — lets users learn the affinity heuristic without firing A.
+    if (!this.grab && this._lastPointers && this._lastPointers.length) {
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (src) {
+        let hovered = null;
+        for (const p of this._lastPointers) {
+          const h = this.hitTest(p);
+          if (h && h.from === src) {
+            hovered = h;
+            break;
+          }
+        }
+        if (hovered && !this.locked.has(hovered.file)) {
+          const dst = this.suggestTarget(hovered.file, src);
+          if (dst) {
+            // Find the row Y for the hovered file (uses scroll window).
+            const sr = this.sourceRect();
+            const padTop = 56, footerPad = 22;
+            const w = this._scrollWin(src, sr, padTop, footerPad);
+            const visible = this.visibleSourceFiles(src);
+            const idx = visible.indexOf(hovered.file);
+            const local = idx - w.top;
+            if (local >= 0 && local < w.maxRows) {
+              const fromX = sr.x2 - 10;
+              const fromY = sr.y1 + padTop + local * (w.rowH + w.gap)
+                          + w.rowH / 2;
+              const zone = this.zoneRects().find(z => z.cluster === dst);
+              if (zone) {
+                const toX = (zone.x1 + zone.x2) / 2;
+                const toY = (zone.y1 + zone.y2) / 2;
+                const t = performance.now();
+                ctx.save();
+                ctx.strokeStyle = dst.color;
+                ctx.globalAlpha = 0.40;
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([5, 7]);
+                ctx.lineDashOffset = -((t / 32) % 12);
+                ctx.beginPath();
+                ctx.moveTo(fromX, fromY);
+                ctx.lineTo(toX, toY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                // Small target ring + caption.
+                ctx.globalAlpha = 0.55;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(toX, toY, 10, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = dst.color;
+                ctx.globalAlpha = 0.70;
+                ctx.font = "9px 'JetBrains Mono', monospace";
+                ctx.textAlign = "center";
+                ctx.fillText("A -> " + dst.name, toX, toY - 14);
+                ctx.textAlign = "left";
+                ctx.restore();
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Iter 264: AUTO-SORT DRY-RUN OVERLAY. Draw animated dashed lines
     // from each source-row right edge to the projected center of the
     // destination cluster zone so the user can see WHERE each file
