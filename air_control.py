@@ -1000,8 +1000,12 @@ class FaceTracker:
 
     def _mesher(self):
         if self._mesh is None:
+            # Iter 236: refine_landmarks=True enables the extra 10 iris
+            # landmarks (indices 468-477) needed for EYE GAZE tracking.
+            # First 468 indices stay identical to the refine=False mesh
+            # so iron-man / style / privacy renderers keep working.
             self._mesh = mp_face_mesh.FaceMesh(
-                max_num_faces=1, refine_landmarks=False,
+                max_num_faces=1, refine_landmarks=True,
                 min_detection_confidence=0.5, min_tracking_confidence=0.5)
         return self._mesh
 
@@ -1026,6 +1030,93 @@ class FaceTracker:
         h, w = bgr.shape[:2]
         return [(int(p.x * w), int(p.y * h))
                 for p in res.multi_face_landmarks[0].landmark]
+
+
+# Iter 236: EYE GAZE tracking via face-mesh iris landmarks. With
+# refine_landmarks=True, MediaPipe face mesh returns indices 468..477:
+#   468..472 : left iris (5 ring + center)
+#   473..477 : right iris
+# Combined with eye-corner landmarks 33 / 263 we estimate where on the
+# canvas the user is looking, smooth it, and surface a crosshair the
+# rest of the app can hover-test against. Toggleable via E key.
+#
+# Calibration is rough — sensitivity values were eyeballed against a
+# laptop webcam at normal sitting distance. Good enough for showing
+# 'this is where I'm looking' as a visible cue; not precise enough to
+# pick out a specific source row blindly. The HoverTip dwell threshold
+# absorbs the residual jitter via EMA smoothing.
+class _GazeState:
+    SMOOTH = 0.78
+    SENS_X = 5.0   # multiplied with normalised iris offset
+    SENS_Y = 4.0
+    STALE_SEC = 1.0
+
+    def __init__(self):
+        self.enabled = bool(_PREFS.get("gaze_enabled", False))
+        self.pos = None
+        self.last_update_t = 0.0
+
+    def update_from_landmarks(self, lms):
+        if not self.enabled or lms is None or len(lms) < 478:
+            return
+        try:
+            # Iris centers (averaging the 5-point iris ring gives a
+            # more stable centre than landmark[468] alone, but the
+            # ring centre is close enough). Mirror image - cam flipped
+            # already in main render, so 'left iris' here is the user's
+            # right iris and vice versa, but symmetry means it doesn't
+            # matter for the averaged gaze vector.
+            li = lms[468]
+            ri = lms[473]
+            ix = (li[0] + ri[0]) / 2.0
+            iy = (li[1] + ri[1]) / 2.0
+            # Outer eye corners as the face-axis reference.
+            le_out = lms[33]
+            re_out = lms[263]
+            face_cx = (le_out[0] + re_out[0]) / 2.0
+            face_cy = (le_out[1] + re_out[1]) / 2.0
+            eye_span = math.hypot(re_out[0] - le_out[0],
+                                   re_out[1] - le_out[1])
+            if eye_span < 10:
+                return
+            # Normalised iris offset from face axis in eye-span units.
+            dx = (ix - face_cx) / eye_span
+            dy = (iy - face_cy) / eye_span
+            # Project to screen.
+            gx = W * 0.5 + dx * self.SENS_X * W
+            gy = H * 0.5 + dy * self.SENS_Y * H
+            gx = max(0.0, min(W - 1.0, gx))
+            gy = max(0.0, min(H - 1.0, gy))
+            # EMA smoothing.
+            if self.pos is None:
+                self.pos = (gx, gy)
+            else:
+                s = self.SMOOTH
+                self.pos = (s * self.pos[0] + (1 - s) * gx,
+                            s * self.pos[1] + (1 - s) * gy)
+            self.last_update_t = time.time()
+        except (IndexError, TypeError):
+            pass
+
+    def render(self, img):
+        if not self.enabled or self.pos is None:
+            return
+        if time.time() - self.last_update_t > self.STALE_SEC:
+            return
+        x, y = int(self.pos[0]), int(self.pos[1])
+        # Outer ring + centre dot + crosshair ticks.
+        cv2.circle(img, (x, y), 22, C["accent"], 2, cv2.LINE_AA)
+        cv2.circle(img, (x, y), 4, C["accent"], -1, cv2.LINE_AA)
+        for dx0, dy0, dx1, dy1 in (
+            (-30, 0, -10, 0), (10, 0, 30, 0),
+            (0, -30, 0, -10), (0, 10, 0, 30),
+        ):
+            cv2.line(img, (x + dx0, y + dy0), (x + dx1, y + dy1),
+                     C["accent"], 1, cv2.LINE_AA)
+        text(img, "GAZE", (x + 26, y - 24), 0.38, C["accent"], 1)
+
+
+_GAZE = _GazeState()
 
 
 def apply_privacy_blur(img, bbox):
@@ -6609,6 +6700,7 @@ class App:
             ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("two-pinch", "both hands pinch same source row -> duplicate"),
             ("hand-off", "while carrying, other hand pinches nearby; first releases -> baton pass"),
+            ("E", "toggle eye-gaze crosshair (face mesh iris)"),
             ("K", "screenshot to source (PAINT: saves the bare paint canvas)"),
             ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
@@ -6780,13 +6872,16 @@ class App:
 
             # Face landmarks needed for iron_man and/or style. Pull them once,
             # share across both. privacy uses cheaper bbox detector instead.
+            # Iter 236: also pull when gaze tracking is on so EYE GAZE
+            # has iris landmarks to project from.
             face_lms = None
-            if self.iron_man or self.style:
+            if self.iron_man or self.style or _GAZE.enabled:
                 if self._first_face_attempt_t == 0.0:
                     self._first_face_attempt_t = time.time()
                 face_lms = self.face_tracker.landmarks(frame)
             if face_lms is not None:
                 self._last_face_t = time.time()
+                _GAZE.update_from_landmarks(face_lms)
             if self.iron_man and face_lms is not None:
                 draw_iron_man(img, face_lms)
             elif self.privacy:
@@ -6889,6 +6984,10 @@ class App:
             # filter input) is open or while a grab/lasso is in flight.
             _HOVER_TIP.tick(self, mode, hands)
             _HOVER_TIP.render(img)
+            # Iter 236: EYE GAZE crosshair. Sits above the tooltip so a
+            # parked gaze always shows even when a tip is fading. Below
+            # help so the help overlay reclaims focus on '?'.
+            _GAZE.render(img)
             self._draw_help(img)
             render_boot(img)
             flush_text(img)
@@ -7219,6 +7318,17 @@ class App:
                     mode.timeline_playhead = 0.0
                     _set_undo_toast("timeline: off")
                     SFX.click()
+            elif k in (ord('e'), ord('E')):
+                # Iter 236: toggle EYE GAZE crosshair. Pulls face mesh
+                # iris landmarks (refine_landmarks=True) and projects
+                # gaze to canvas coords; renders a small crosshair where
+                # the user is looking. Persisted across launches.
+                _GAZE.enabled = not _GAZE.enabled
+                _PREFS["gaze_enabled"] = _GAZE.enabled
+                prefs_save(_PREFS)
+                _set_undo_toast(
+                    "eye gaze: on" if _GAZE.enabled else "eye gaze: off")
+                SFX.click()
             elif k in (ord('b'), ord('B')):
                 # Iter 208: LAN HTTP SHARE — toggle a small read-only HTTP
                 # server on FILES_WORKSPACE so another device on the LAN
