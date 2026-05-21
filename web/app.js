@@ -6428,6 +6428,7 @@ const Help = {
         ["two-pinch", "both hands pinch same source row -> duplicate"],
         ["K", "screenshot the canvas into source as a PNG"],
         ["B", "beam hovered source file to all other air-control tabs"],
+        ["Shift+B", "pair with cv2 LAN endpoint (URL on clipboard) — B then also POSTs to /upload"],
         ["C", "copy file content to clipboard (text body / image / name)"],
         ["N", "download hovered file (or pinch + flick to bottom edge)"],
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
@@ -6672,6 +6673,32 @@ addEventListener("keydown", async (e) => {
     Lasso.arm();
   }
   else if (k === "b") {
+    // Iter 222: Shift+B pairs the web tab with a cv2 LAN-share endpoint
+    // read from the clipboard. The user starts B on cv2, the URL chip
+    // and QR card pop up; they copy the URL (or read it off the chip),
+    // come to web, hit Shift+B with the URL on the clipboard, and the
+    // web's regular B-key beam now ALSO POSTs to that LAN /upload in
+    // addition to the BroadcastChannel fanout. Real cross-stack
+    // transfer in one keystroke pair.
+    if (e.shiftKey) {
+      try {
+        const txt = (await navigator.clipboard.readText()).trim();
+        if (!/^https?:\/\/[^\s]+/i.test(txt)) {
+          Toasts.push("pair: clipboard isn't an http(s) URL", "#888", 1500);
+          SFX.click(); return;
+        }
+        // Normalise: trailing slash so we can append '/upload' cleanly.
+        const endpoint = txt.endsWith("/") ? txt : (txt + "/");
+        Prefs.set("lan_endpoint", endpoint);
+        Toasts.push("paired with " + endpoint, "#a0ff7c", 1800);
+        SFX.armed && SFX.armed();
+      } catch (err) {
+        Toasts.push("pair: clipboard read failed (" +
+                    (err && err.message || err) + ")", "#ff7c8a", 1800);
+        SFX.click();
+      }
+      return;
+    }
     // Iter 207: BROADCAST BEAM — send the source file under the pointer
     // to every other air-control tab on the same origin via the
     // BroadcastChannel API. No backend; works as long as the receiving
@@ -6743,6 +6770,33 @@ addEventListener("keydown", async (e) => {
         _BEAM_CH.postMessage({
           kind: "beam", name, type, data: buf,
         });
+        // Iter 222: if Shift+B has paired this tab with a cv2 LAN
+        // endpoint, POST the file to that endpoint's /upload as well
+        // so the BEAM reaches the cv2 workstation, not just other web
+        // tabs. Fire-and-forget — failures show as a toast but don't
+        // block the BroadcastChannel fanout that already succeeded.
+        const lanEndpoint = Prefs.get("lan_endpoint", "");
+        if (lanEndpoint) {
+          (async () => {
+            try {
+              const fd = new FormData();
+              fd.append("file", blob, name);
+              const r = await fetch(lanEndpoint + "upload", {
+                method: "POST", body: fd,
+              });
+              if (r.ok) {
+                Toasts.push("LAN beam: " + name + " -> " + lanEndpoint,
+                            "#a0ff7c", 1800);
+              } else {
+                Toasts.push("LAN beam failed (" + r.status + ")",
+                            "#ff7c8a", 1800);
+              }
+            } catch (err) {
+              Toasts.push("LAN beam unreachable: " + lanEndpoint,
+                          "#ff7c8a", 1800);
+            }
+          })();
+        }
         // FX: arc from the pointer (or source-row mid as fallback) out
         // to the top-right corner so the user sees the file physically
         // leave the canvas toward 'other tabs out there'.

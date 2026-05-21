@@ -84,6 +84,7 @@ so it's hard to miss.
 | two-pinch | both hands pinch same source row within ~0.25s → duplicate with `(copy)` suffix |
 | `K`       | screenshot the canvas into source as a PNG              |
 | `B`       | beam hovered source file to all other air-control tabs (same browser, BroadcastChannel) |
+| `Shift+B` | pair with cv2 LAN-share endpoint (URL on clipboard) — B then also POSTs to `/upload` |
 | drag-drop | drop OS files onto the page to import them into source  |
 
 ### Workspace + history
