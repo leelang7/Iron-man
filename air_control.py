@@ -1046,6 +1046,10 @@ class FaceTracker:
 # pick out a specific source row blindly. The HoverTip dwell threshold
 # absorbs the residual jitter via EMA smoothing.
 class _GazeState:
+    """Iter 236/238: VIEW-ONLY gaze indicator. Renders a crosshair where
+    the user is looking; intentionally does NOT participate in any
+    control path (V/T/Y/B/HoverTip/...) so it can't conflict with
+    hand-pointed intent. Pure visual feedback."""
     SMOOTH = 0.78
     SENS_X = 5.0   # multiplied with normalised iris offset
     SENS_Y = 4.0
@@ -2768,12 +2772,9 @@ class _HoverTip:
                 continue
             ptrs.append(h.tip)
             ptrs.append(FilesMode._pinch_pos(h))
-        # Iter 237: gaze becomes a hover source too. Useful when hands
-        # are out of frame — just LOOK at a row and the dwell-tooltip
-        # pops up. Comes after fingertips so hand intent still wins.
-        if _GAZE.enabled and _GAZE.pos is not None:
-            if time.time() - _GAZE.last_update_t <= _GAZE.STALE_SEC:
-                ptrs.append((int(_GAZE.pos[0]), int(_GAZE.pos[1])))
+        # Iter 238: gaze is intentionally NOT a hover source either —
+        # eyes track for display + correction only, never drive a tip
+        # pop or any control surface on their own.
         hit_path, hit_origin, hit_pos = None, None, None
         for p in ptrs:
             if p is None:
@@ -3373,6 +3374,10 @@ class FilesMode:
         Iter 237: also considers EYE GAZE as a pointer candidate after
         fingertips. Lets the user drive V/T/Y by *looking* at a row when
         hands aren't visible (or are doing something else)."""
+        # Iter 238: gaze is intentionally NOT a pointer source. Eyes
+        # track but do not control — keeps V/T/Y/B/etc. deterministic
+        # on hand intent without competing with where the user happens
+        # to be looking.
         cand_ptrs = []
         for h_label in ("Right", "Left"):
             h = hands.get(h_label)
@@ -3380,12 +3385,6 @@ class FilesMode:
                 continue
             cand_ptrs.append(FilesMode._pinch_pos(h))
             cand_ptrs.append(h.tip)
-        # Iter 237: gaze pointer comes after fingertips so hand intent
-        # wins when both are available, but kicks in cleanly when hands
-        # aren't tracking.
-        if _GAZE.enabled and _GAZE.pos is not None:
-            if time.time() - _GAZE.last_update_t <= _GAZE.STALE_SEC:
-                cand_ptrs.append((int(_GAZE.pos[0]), int(_GAZE.pos[1])))
         for p in cand_ptrs:
             if p is None:
                 continue
@@ -3579,6 +3578,16 @@ class FilesMode:
             cands.append(("source", C["accent"], "move",
                           (sx1, sy1, sx2, sy2),
                           (sx1 + sx2) // 2, (sy1 + sy2) // 2))
+        # Iter 238: gaze tie-break. If gaze is active and fresh, give
+        # candidates near where the user is looking a small score
+        # bonus. NOT enough to override a clearly-aimed flick (cos_a
+        # weight is 2x the diag bias), but enough to disambiguate when
+        # velocity points BETWEEN two clusters — the user looking left
+        # means 'I meant the left one'. Correction, not control.
+        gaze_xy = None
+        if (_GAZE.enabled and _GAZE.pos is not None
+                and time.time() - _GAZE.last_update_t <= _GAZE.STALE_SEC):
+            gaze_xy = _GAZE.pos
         best = None
         best_score = -1e9
         for (name, col, kind, rect, cx, cy) in cands:
@@ -3593,6 +3602,11 @@ class FilesMode:
             if cos_a < 0.7:                    # > 45 deg off
                 continue
             score = cos_a * 2 - dist_ / 1000
+            if gaze_xy is not None:
+                gd = math.hypot(cx - gaze_xy[0], cy - gaze_xy[1])
+                # 0..0.4 bonus; 0 at gaze-distance >= W, ~0.4 at gaze on cluster.
+                gaze_bonus = 0.4 * max(0.0, 1.0 - gd / float(W))
+                score += gaze_bonus
             if score > best_score:
                 best_score = score
                 best = (name, col, kind, rect)
@@ -6716,7 +6730,7 @@ class App:
             ("Y", "lock / unlock source file (blocks accidental grab)"),
             ("two-pinch", "both hands pinch same source row -> duplicate"),
             ("hand-off", "while carrying, other hand pinches nearby; first releases -> baton pass"),
-            ("E", "toggle eye-gaze crosshair (face mesh iris)"),
+            ("E", "eye gaze crosshair (view + biases ambiguous flicks)"),
             ("K", "screenshot to source (PAINT: saves the bare paint canvas)"),
             ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
