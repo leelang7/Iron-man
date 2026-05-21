@@ -266,10 +266,21 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # key history overlay shows where files came from, not just where
         # they went. Origin label includes the client IP so multiple
         # phones uploading at once stay distinguishable.
+        client = self.client_address[0] if self.client_address else "?"
         try:
-            client = self.client_address[0] if self.client_address else "?"
             push_activity(f"LAN<{client}>", "source",
                           [target.name], "move")
+        except Exception:
+            pass
+        # Iter 218: bump per-client tally so the HUD can render a live
+        # 'N from <ip>' breakdown under the QR card. Move-to-end so
+        # the most recent uploader sits at the bottom of the chip list.
+        try:
+            count = _LAN_SHARE.clients.get(client, 0) + 1
+            _LAN_SHARE.clients[client] = count
+            _LAN_SHARE.clients.move_to_end(client)
+            while len(_LAN_SHARE.clients) > 6:
+                _LAN_SHARE.clients.popitem(last=False)
         except Exception:
             pass
         body = (
@@ -303,6 +314,12 @@ class _LanShare:
         # computed once per start() via cv2.QRCodeEncoder. Phone scans
         # this instead of typing the IP into a browser.
         self.qr_image = None
+        # Iter 218: rolling client count keyed by IP. Bumped by do_POST
+        # on each successful upload. Rendered under the QR card so the
+        # user sees a live 'N from <ip>' breakdown of who's pushing
+        # files. Capped at 6 entries; oldest drops. OrderedDict so the
+        # render order is insertion order (newest at the bottom).
+        self.clients = OrderedDict()
 
     @staticmethod
     def _lan_ip():
@@ -381,6 +398,7 @@ class _LanShare:
         self.server = None
         self.thread = None
         self.qr_image = None
+        self.clients = OrderedDict()
         return True
 
 
@@ -6085,6 +6103,31 @@ class App:
                              panel_y2 - 7),
                             cv2.FONT_HERSHEY_DUPLEX, 0.45,
                             (20, 20, 20), 1, cv2.LINE_AA)
+                # Iter 218: live client tally under the QR card. Each
+                # entry is 'N <ip>' so the user sees who's been pushing
+                # files. Empty until the first upload — keeps the panel
+                # clean for the common case of zero clients.
+                clients = _LAN_SHARE.clients
+                if clients:
+                    cli_x1 = panel_x1
+                    cli_y1 = panel_y2 + 4
+                    cli_w = panel_w
+                    cli_h = 14 + 14 * len(clients) + 8
+                    rounded_rect(img, (cli_x1, cli_y1),
+                                 (cli_x1 + cli_w, cli_y1 + cli_h),
+                                 (16, 22, 28), radius=8, thickness=-1)
+                    rounded_rect(img, (cli_x1, cli_y1),
+                                 (cli_x1 + cli_w, cli_y1 + cli_h),
+                                 (60, 130, 90), radius=8, thickness=1)
+                    text(img, "UPLOADS",
+                         (cli_x1 + 10, cli_y1 + 14),
+                         0.36, C["good"], 1)
+                    line_y = cli_y1 + 28
+                    for ip, count in clients.items():
+                        label = f"{count}  {ip}"
+                        text(img, label, (cli_x1 + 10, line_y),
+                             0.38, C["fg"], 1)
+                        line_y += 14
             rx -= ls_bw + 10
         if self.style:
             bw = 110
