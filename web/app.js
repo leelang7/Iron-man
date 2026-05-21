@@ -3550,6 +3550,14 @@ const Files = {
   // user's choices.
   manuallyLocked:   new Set(Prefs.get("manually_locked", []) || []),
   manuallyUnlocked: new Set(Prefs.get("manually_unlocked", []) || []),
+  // Iter 264: AUTO-SORT DRY-RUN. Shift+A computes the routing plan
+  // and stashes it here; render() draws animated lines from each
+  // source row to its destination so the user can see WHERE files
+  // would land before pressing A to commit. Expires automatically
+  // after PREVIEW_LIFE_MS; ESC clears immediately.
+  _dryRunPlan: null,        // Map(filename -> destCluster) or null
+  _dryRunUntil: 0,
+  DRY_RUN_LIFE_MS: 5000,
   // Iter 245: HAND-OFF state. Parity with cv2 Iter 235 — once a grab is
   // older than the DUP window, a fresh pinch by the OTHER hand within
   // HANDOFF_RADIUS_PX of the chip arms a baton-pass. If the carrying
@@ -4851,6 +4859,79 @@ const Files = {
           ctx.restore();
         }
       }
+    }
+
+    // Iter 264: AUTO-SORT DRY-RUN OVERLAY. Draw animated dashed lines
+    // from each source-row right edge to the projected center of the
+    // destination cluster zone so the user can see WHERE each file
+    // would go before pressing A to commit. Expires after
+    // DRY_RUN_LIFE_MS; rendered last so the lines layer over rows
+    // and zones (but under the carry chip, which is above).
+    if (this._dryRunPlan && performance.now() < this._dryRunUntil) {
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (src) {
+        const sr = this.sourceRect();
+        const padTop = 56, footerPad = 22;
+        const w = this._scrollWin(src, sr, padTop, footerPad);
+        const visible = this.visibleSourceFiles(src);
+        // Index target cluster centers once.
+        const zoneCenter = new Map();
+        for (const z of this.zoneRects()) {
+          zoneCenter.set(z.cluster, {
+            x: (z.x1 + z.x2) / 2, y: (z.y1 + z.y2) / 2,
+          });
+        }
+        const remaining = this._dryRunUntil - performance.now();
+        const fade = Math.max(0, Math.min(1,
+          remaining / Math.max(1, this.DRY_RUN_LIFE_MS)));
+        ctx.save();
+        ctx.lineCap = "round";
+        const dashOff = -((performance.now() / 36) % 16);
+        // Tally per-destination so we can render a small "+N" badge
+        // beside each receiving zone.
+        const dstCount = new Map();
+        for (const dst of this._dryRunPlan.values()) {
+          dstCount.set(dst, (dstCount.get(dst) || 0) + 1);
+        }
+        // Lines: one per visible row that's in the plan.
+        for (let i = 0; i < w.maxRows; i++) {
+          const idx = w.top + i;
+          if (idx >= visible.length) break;
+          const file = visible[idx];
+          const dst = this._dryRunPlan.get(file);
+          if (!dst) continue;
+          const center = zoneCenter.get(dst);
+          if (!center) continue;
+          const fromX = sr.x2 - 10;
+          const fromY = sr.y1 + padTop + i * (w.rowH + w.gap) + w.rowH / 2;
+          ctx.strokeStyle = dst.color;
+          ctx.globalAlpha = (0.45 + 0.35 * fade);
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([6, 6]);
+          ctx.lineDashOffset = dashOff;
+          ctx.beginPath();
+          ctx.moveTo(fromX, fromY);
+          ctx.lineTo(center.x, center.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        // Per-destination "+N" badge above the zone center.
+        ctx.font = "600 11px 'JetBrains Mono', monospace";
+        ctx.textAlign = "center";
+        for (const [dst, n] of dstCount) {
+          const center = zoneCenter.get(dst);
+          if (!center) continue;
+          ctx.globalAlpha = 0.8 + 0.2 * fade;
+          ctx.fillStyle = dst.color;
+          ctx.fillText("+" + n, center.x, center.y - 22);
+        }
+        ctx.textAlign = "left";
+        ctx.restore();
+      }
+    } else if (this._dryRunPlan) {
+      // Window expired; sweep the state.
+      this._dryRunPlan = null;
+      this._dryRunUntil = 0;
     }
   },
 };
@@ -7299,6 +7380,14 @@ addEventListener("keydown", async (e) => {
     if (Timeline.playhead > 0) { Timeline.reset(); consumed = true; }
     if (Files.filter)    { Files.filter = ""; consumed = true; }
     if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
+    // Iter 264: cancel an active auto-sort dry-run BEFORE the trash
+    // confirm block — ESC during a dry-run should pop the preview
+    // without unrelated side effects (no toast, just cleared).
+    if (Files._dryRunPlan) {
+      Files._dryRunPlan = null;
+      Files._dryRunUntil = 0;
+      consumed = true;
+    }
     if (pendingTrash.active) {
       // Iter 160: tag the ESC cancel like the palm/timeout paths do,
       // so the three trash-cancel reasons (palm / timeout / esc) all
@@ -7774,6 +7863,38 @@ addEventListener("keydown", async (e) => {
       Toasts.push("auto-sort: source already empty", "#888", 1100);
       SFX.click(); return;
     }
+    // Iter 264: Shift+A = DRY RUN. Compute the plan, stash it for
+    // the renderer, but do NOT commit. User confirms with a plain A
+    // (which falls through to the normal path below) or cancels with
+    // ESC. Lets users see WHERE files will land before triggering a
+    // bulk dispatch they'd then need to undo.
+    if (e.shiftKey) {
+      const dryPlan = new Map();
+      let dryLocked = 0, drySkipped = 0;
+      for (const f of src.files) {
+        if (Files.locked.has(f)) { dryLocked++; continue; }
+        const sug = Files.suggestTarget(f, src);
+        if (!sug) { drySkipped++; continue; }
+        dryPlan.set(f, sug);
+      }
+      Files._dryRunPlan = dryPlan;
+      Files._dryRunUntil = performance.now() + Files.DRY_RUN_LIFE_MS;
+      const parts = [];
+      if (dryLocked) parts.push(dryLocked + " locked");
+      if (drySkipped) parts.push(drySkipped + " no affinity");
+      const tail = parts.length ? " (" + parts.join(", ") + ")" : "";
+      Toasts.push(
+        "auto-sort dry-run: " + dryPlan.size + " would move" + tail +
+        "  (A to confirm, ESC to cancel)",
+        "#7cd6ff", Math.min(4000, Files.DRY_RUN_LIFE_MS - 200));
+      SFX.click();
+      return;
+    }
+    // Plain A: clear any pending dry-run plan since we're about to
+    // commit the real thing — keeps the preview lines from lingering
+    // over the cascade animation.
+    Files._dryRunPlan = null;
+    Files._dryRunUntil = 0;
     // file -> destination cluster (or null = no affinity, leave in source)
     // Iter 202: AUTO-SORT respects FILE LOCKs. Without this filter the A
     // key would bypass the protection that Iter 200 wires into manual
