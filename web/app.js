@@ -216,12 +216,45 @@ addEventListener("drop", async (e) => {
     return;
   }
   let added = 0;
+  // Iter 289: hash incoming drag-drop files and warn on byte-equal
+  // matches against existing source rows (mirror of Iter 287 BEAM-in
+  // dedup). Also persists the sha onto _META.sha so future arrivals
+  // — whether via drop or BEAM — can compare against this set too.
   for (const f of files) {
     const name = await importBlobToSource(f).catch(() => null);
     if (name) {
       const src = CLUSTER_DEFS.find(c => c.name === "source");
       if (!src.files.includes(name)) src.files.push(name);
       added++;
+      // Hash + dedup check. Cheap relative to the disk write that
+      // importBlobToSource just did; only runs when crypto.subtle is
+      // available (it is in all modern browsers).
+      if (typeof crypto !== "undefined" && crypto.subtle) {
+        try {
+          const buf = await f.arrayBuffer();
+          const dig = await crypto.subtle.digest("SHA-256", buf);
+          const hex = [...new Uint8Array(dig)]
+            .map(b => b.toString(16).padStart(2, "0")).join("");
+          let dupName = null;
+          for (const [key, val] of _META) {
+            if (!key.startsWith("source/")) continue;
+            if (key === "source/" + name) continue;
+            if (val && val.sha === hex) {
+              dupName = key.slice("source/".length);
+              break;
+            }
+          }
+          const metaKey = "source/" + name;
+          const prev = _META.get(metaKey) || {};
+          _META.set(metaKey, { ...prev, sha: hex });
+          if (dupName) {
+            Toasts.push("⚠ '" + name
+                        + "' is byte-equal to existing '" + dupName
+                        + "' (sha " + hex.slice(0, 8) + ")",
+                        "#ffd07c", 3200);
+          }
+        } catch (_) { /* hash best-effort */ }
+      }
     }
   }
   Files.applySort();
