@@ -157,6 +157,51 @@ addEventListener("drop", async (e) => {
   e.preventDefault();
   ImportRim.active = false;
   const files = Array.from(e.dataTransfer.files);
+  // Iter 232: Shift-held drop sends the files to BEAM peers + the
+  // paired LAN endpoint instead of importing them locally. Convenient
+  // 'take this off my desktop and ship it to the other side' move.
+  if (e.shiftKey && _BEAM_CH) {
+    const lanEndpoint = Prefs.get("lan_endpoint", "");
+    let beamed = 0;
+    let lanOk = 0, lanFail = 0;
+    for (const f of files) {
+      const buf = await f.arrayBuffer().catch(() => null);
+      if (!buf) continue;
+      // Same wire shape as the B-key BEAM.
+      const peersExpected = _beamPeerCount();
+      if (peersExpected > 0) {
+        _registerBeamInflight(f.name, peersExpected);
+      }
+      try {
+        _BEAM_CH.postMessage({
+          kind: "beam", name: f.name, type: f.type || "",
+          data: buf, from: _BEAM_PEER_ID,
+        });
+        beamed++;
+        try {
+          ActivityLog.push("source", "(beam-out)", [f.name], "move");
+        } catch (_) {}
+      } catch (err) {}
+      if (lanEndpoint) {
+        try {
+          const fd = new FormData();
+          fd.append("file", f, f.name);
+          const r = await fetch(lanEndpoint + "upload",
+                                { method: "POST", body: fd });
+          if (r.ok) lanOk++; else lanFail++;
+        } catch (err) { lanFail++; }
+      }
+    }
+    const parts = [];
+    parts.push("drop-beam: " + beamed + " file"
+               + (beamed === 1 ? "" : "s"));
+    if (lanOk) parts.push(lanOk + " to LAN");
+    if (lanFail) parts.push(lanFail + " LAN-fail");
+    Toasts.push(parts.join(" · "),
+                lanFail ? "#ffd07c" : "#a0ff7c", 1800);
+    SFX.armed();
+    return;
+  }
   if (!WS.handle) {
     // Demo mode: just register filenames in the source CLUSTER_DEFS so
     // they appear in the UI. Nothing hits disk.
@@ -4007,6 +4052,7 @@ const Files = {
     const returning = this.grab && this.grab.from !== src;
     // Iter 177: import-drag rim — pulse cyan when an OS drag is over the
     // page, so the user sees "drop here to import" visually.
+    // Iter 232: caption also hints that Shift turns the drop into a BEAM.
     if (typeof ImportRim !== "undefined" && ImportRim.active) {
       const breath = 0.6 + 0.4 * Math.sin(performance.now() / 200);
       ctx.save();
@@ -4021,6 +4067,11 @@ const Files = {
       ctx.font = "600 13px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
       ctx.fillText("↓ DROP TO IMPORT", (r.x1 + r.x2) / 2, r.y1 - 12);
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillStyle = "rgba(255, 208, 124, "
+                     + (0.7 * breath).toFixed(3) + ")";
+      ctx.fillText("hold Shift to BEAM instead",
+                   (r.x1 + r.x2) / 2, r.y1 + 6);
       ctx.textAlign = "left";
       ctx.restore();
     }
@@ -6606,6 +6657,7 @@ const Help = {
         ["T", "tag / untag source file for batch dispatch (pinch any tagged file moves all)"],
         ["Shift+T", "tag all currently visible source files (honors F filter)"],
         ["drag-drop", "drop OS files on the page to import them into source"],
+        ["Shift+drop", "drop OS files with Shift held to BEAM them out instead of importing"],
         ["Shift+S", "share hovered file via OS share sheet (Web Share API)"],
         ["[ / ]", "decrease / increase camera feed opacity"],
         ["/", "toggle UI sound"],

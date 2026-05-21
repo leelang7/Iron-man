@@ -86,6 +86,7 @@ so it's hard to miss.
 | `B`       | beam hovered source file to all other air-control tabs (same browser, BroadcastChannel) |
 | `Shift+B` | pair with cv2 LAN-share endpoint (URL on clipboard) — B then also POSTs to `/upload` |
 | drag-drop | drop OS files onto the page to import them into source  |
+| Shift+drop | drop OS files with Shift held → BEAM them to peers + paired LAN instead of importing |
 
 ### Workspace + history
 
