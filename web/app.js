@@ -6137,6 +6137,28 @@ const Paint = {
   })(),
   lastIsFist: false,
 
+  // Iter 246: trace a stroke as a mid-point quadratic curve instead of
+  // straight lineTo segments between every sample. Each interior sample
+  // becomes a control point, with the curve passing through the midpoint
+  // between consecutive samples — the classic "smooth handwriting"
+  // technique. Endpoints stay anchored to the first/last sample so
+  // strokes don't drift away from where the user actually pointed.
+  _tracePath(ictx, s) {
+    if (s.length < 2) return;
+    ictx.beginPath();
+    ictx.moveTo(s[0].x, s[0].y);
+    if (s.length === 2) {
+      ictx.lineTo(s[1].x, s[1].y);
+      return;
+    }
+    for (let i = 1; i < s.length - 1; i++) {
+      const mx = (s[i].x + s[i + 1].x) * 0.5;
+      const my = (s[i].y + s[i + 1].y) * 0.5;
+      ictx.quadraticCurveTo(s[i].x, s[i].y, mx, my);
+    }
+    ictx.lineTo(s[s.length - 1].x, s[s.length - 1].y);
+  },
+
   update(hands) {
     Pinch.update("L", hands.L); Pinch.update("R", hands.R);
     // Pick whichever hand is active (right priority)
@@ -6225,9 +6247,7 @@ const Paint = {
       ctx.strokeStyle = s[0].c;
       ctx.globalAlpha = 0.35;
       ctx.lineWidth = (s[0].w || 4) + 6;
-      ctx.beginPath();
-      ctx.moveTo(s[0].x, s[0].y);
-      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+      this._tracePath(ctx, s);
       ctx.stroke();
     }
     ctx.restore();
@@ -6236,9 +6256,7 @@ const Paint = {
       if (s.length < 2) continue;
       ctx.strokeStyle = s[0].c;
       ctx.lineWidth = s[0].w || 4;
-      ctx.beginPath();
-      ctx.moveTo(s[0].x, s[0].y);
-      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+      this._tracePath(ctx, s);
       ctx.stroke();
     }
     // Cursor preview: filled disc + outer ring sized to current width
@@ -7293,6 +7311,9 @@ addEventListener("keydown", async (e) => {
       octx.lineJoin = "round";
       // Glow halo pass (mirrors Paint.render so the saved PNG matches
       // what the user sees on canvas, minus the camera/HUD backdrop).
+      // Iter 246: use the same quadratic-curve smoothing as the live
+      // render so the exported PNG isn't visibly jaggier than the
+      // canvas was when the user pressed K.
       octx.save();
       octx.globalCompositeOperation = "lighter";
       for (const s of Paint.strokes) {
@@ -7300,9 +7321,7 @@ addEventListener("keydown", async (e) => {
         octx.strokeStyle = s[0].c;
         octx.globalAlpha = 0.35;
         octx.lineWidth = (s[0].w || 4) + 6;
-        octx.beginPath();
-        octx.moveTo(s[0].x, s[0].y);
-        for (let i = 1; i < s.length; i++) octx.lineTo(s[i].x, s[i].y);
+        Paint._tracePath(octx, s);
         octx.stroke();
       }
       octx.restore();
@@ -7311,9 +7330,7 @@ addEventListener("keydown", async (e) => {
         if (s.length < 2) continue;
         octx.strokeStyle = s[0].c;
         octx.lineWidth = s[0].w || 4;
-        octx.beginPath();
-        octx.moveTo(s[0].x, s[0].y);
-        for (let i = 1; i < s.length; i++) octx.lineTo(s[i].x, s[i].y);
+        Paint._tracePath(octx, s);
         octx.stroke();
       }
       srcCanvas = off;
