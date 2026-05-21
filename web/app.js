@@ -3455,6 +3455,15 @@ const Files = {
   // user's choices.
   manuallyLocked:   new Set(Prefs.get("manually_locked", []) || []),
   manuallyUnlocked: new Set(Prefs.get("manually_unlocked", []) || []),
+  // Iter 245: HAND-OFF state. Parity with cv2 Iter 235 — once a grab is
+  // older than the DUP window, a fresh pinch by the OTHER hand within
+  // HANDOFF_RADIUS_PX of the chip arms a baton-pass. If the carrying
+  // hand releases while the other hand is still pinching AND within
+  // HANDOFF_WINDOW_MS, the grab transfers instead of dispatching.
+  // Lets the user pass a file across the body without setting it down.
+  _handoffState: null,    // { otherHand: "L"|"R", armedMs }
+  HANDOFF_RADIUS_PX: 110,
+  HANDOFF_WINDOW_MS: 450,
   visibleSourceFiles(src) {
     if (!this.filter) return src.files;
     const q = this.filter;
@@ -3756,6 +3765,37 @@ const Files = {
           }
         }
       }
+      // Iter 245: HAND-OFF arming. After the DUP window has expired (so
+      // a near-simultaneous double-pinch doesn't accidentally arm),
+      // watch for a fresh pinch from the OTHER hand close to the chip.
+      // Release will check this state and transfer instead of dispatch.
+      if (grabAge >= DUP_WINDOW_MS
+          && (this.grab.byHand === "L" || this.grab.byHand === "R")) {
+        const otherLab = this.grab.byHand === "L" ? "R" : "L";
+        const otherLms = hands[otherLab];
+        if (otherLms && isP[otherLab] && !prevP[otherLab]) {
+          const op = pinchPoint(otherLms);
+          const d = Math.hypot(op.x - this.grab.x, op.y - this.grab.y);
+          if (d <= this.HANDOFF_RADIUS_PX) {
+            this._handoffState = {
+              otherHand: otherLab,
+              armedMs: performance.now(),
+            };
+          }
+        }
+        // Clear arming if the receiving hand stops pinching.
+        if (this._handoffState
+            && this._handoffState.otherHand === otherLab
+            && !isP[otherLab]) {
+          this._handoffState = null;
+        }
+        // Expire stale arming after the window.
+        if (this._handoffState
+            && performance.now() - this._handoffState.armedMs
+               > this.HANDOFF_WINDOW_MS) {
+          this._handoffState = null;
+        }
+      }
       const cands = [];
       if (hands.L) cands.push({ lab: "L", lms: hands.L, pos: pinchPoint(hands.L) });
       if (hands.R) cands.push({ lab: "R", lms: hands.R, pos: pinchPoint(hands.R) });
@@ -3791,6 +3831,33 @@ const Files = {
         this.grab.x = best.pos.x;
         this.grab.y = best.pos.y;
       } else {
+        // Iter 245: HAND-OFF intercept. If the other hand is currently
+        // pinching AND we armed within the window, transfer the grab
+        // to that hand instead of dispatching. Drag pos jumps to the
+        // receiver's pinch point and velocity resets — the user feels
+        // like the file was caught mid-air. Re-stamping _startMs
+        // prevents the DUP window from re-triggering on the new hand.
+        const ho = this._handoffState;
+        if (ho
+            && hands[ho.otherHand]
+            && isP[ho.otherHand]
+            && performance.now() - ho.armedMs <= this.HANDOFF_WINDOW_MS) {
+          const newPos = pinchPoint(hands[ho.otherHand]);
+          this.grab.x = newPos.x;
+          this.grab.y = newPos.y;
+          this.grab.byHand = ho.otherHand;
+          this.grab._vx = 0;
+          this.grab._vy = 0;
+          this.grab._startMs = performance.now();
+          this._handoffState = null;
+          this.lostFrames = 0;
+          if (typeof Particles !== "undefined" && Particles.burst) {
+            Particles.burst(this.grab.x, this.grab.y, "#7cd6ff", 14);
+          }
+          Toasts.push("hand-off -> " + ho.otherHand, "#7cd6ff", 1100);
+          SFX.click();
+          return;
+        }
         // Iter 174: bottom-edge release with downward velocity = DOWNLOAD.
         // The user yanks the file off the screen toward the OS download
         // tray. Checked before drop-target so a flick across the bottom
@@ -4561,6 +4628,35 @@ const Files = {
         ? this.grab.file
         : (this.grab.file + "  + " + (batchN - 1) + " more");
       ctx.fillText(titleTxt, x - bw / 2 + 6 + badgeW + 8, y + 4);
+
+      // Iter 245: HAND-OFF arming indicator. Dashed accent ring around
+      // the chip + caption "HAND-OFF -> L/R". Fades as the window
+      // drains so the user has visual confirmation of how long they
+      // have to commit the transfer by releasing the carrying hand.
+      const ho = this._handoffState;
+      if (ho) {
+        const age = performance.now() - ho.armedMs;
+        const fade = Math.max(0, 1 - age / this.HANDOFF_WINDOW_MS);
+        if (fade > 0) {
+          ctx.save();
+          ctx.globalAlpha = 0.35 + 0.45 * fade;
+          ctx.strokeStyle = "#7cd6ff";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.arc(x, y, this.HANDOFF_RADIUS_PX, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.8 + 0.2 * fade;
+          ctx.fillStyle = "#7cd6ff";
+          ctx.font = "10px 'JetBrains Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillText("HAND-OFF -> " + ho.otherHand,
+                       x, y - this.HANDOFF_RADIUS_PX - 8);
+          ctx.textAlign = "left";
+          ctx.restore();
+        }
+      }
     }
   },
 };
