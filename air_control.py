@@ -373,6 +373,26 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
                     _LAN_SHARE.verified_names.add(target.name)
                 except Exception:
                     pass
+        # Iter 288: byte-equal duplicate detection. Compare server_sha
+        # against every previously-seen filename's sha — if a match
+        # exists under a different name, enqueue a notice so the user
+        # can decide what to do (we never auto-dedupe; user may want
+        # to keep both names for clarity / archival). Then record the
+        # new mapping. Parity w/ web Iter 287.
+        if server_sha:
+            try:
+                existing = None
+                for nm, sh in _LAN_SHARE.file_shas.items():
+                    if sh == server_sha and nm != target.name:
+                        existing = nm
+                        break
+                if existing is not None:
+                    _LAN_SHARE.pending_dup_notices.append(
+                        (target.name, existing, server_sha[:8])
+                    )
+                _LAN_SHARE.file_shas[target.name] = server_sha
+            except Exception:
+                pass
         # Iter 233: build a relative URL for the just-written file so the
         # response can include it as Content-Location. Behind ngrok /
         # cloudflared / Tailscale, the public host is in the Host header
@@ -504,6 +524,18 @@ class _LanShare:
         # write thread (do_POST) and the render thread are decoupled
         # by Python's GIL + set being thread-safe for add/__contains__.
         self.verified_names = set()
+        # Iter 288: filename -> sha256 hex digest map of every file
+        # that has ever arrived via /upload. Lets the next arrival's
+        # do_POST check whether the new bytes match an existing source
+        # file (byte-equal duplicate) and enqueue a warning notice.
+        # Parity w/ web Iter 287 — same shape as the JS _META.sha
+        # cache. Both threads (server + main) touch this; the GIL +
+        # str-key dict assignment makes the race acceptable.
+        self.file_shas = {}
+        # Iter 288: thread-safe queue of "byte-equal duplicate" notices
+        # for the main loop to toast. Entries are
+        # (new_name, existing_name, sha_short).
+        self.pending_dup_notices = deque(maxlen=8)
 
     @staticmethod
     def _lan_ip():
@@ -7736,6 +7768,19 @@ class App:
                 while _LAN_SHARE.pending_join_notices:
                     new_ip = _LAN_SHARE.pending_join_notices.popleft()
                     _set_undo_toast(f"LAN client {new_ip} connected")
+            except Exception:
+                pass
+            # Iter 288: drain byte-equal duplicate notices. One toast
+            # per dup so the user knows the new arrival is content-
+            # identical to an existing source file. We never auto-
+            # dedupe; the user gets to decide. Parity w/ web Iter 287.
+            try:
+                while _LAN_SHARE.pending_dup_notices:
+                    new_nm, existing_nm, sha8 = \
+                        _LAN_SHARE.pending_dup_notices.popleft()
+                    _set_undo_toast(
+                        f"warn: '{new_nm}' = '{existing_nm}' (sha {sha8})"
+                    )
             except Exception:
                 pass
             # Iter 260: flush the LAN-upload burst once the 1.5s window
