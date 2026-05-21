@@ -2590,10 +2590,25 @@ const _BEAM_PEER_ID = (typeof crypto !== "undefined" && crypto.randomUUID)
 const _BEAM_PEERS = new Map();  // peerId -> lastHeardMs
 const _BEAM_PEER_PING_MS = 3000;
 const _BEAM_PEER_TTL_MS = 7000;
+// Iter 270: short-suffix nickname for a peer UUID so toasts read as
+// "peer 4f2a left" instead of dumping the whole random id. First 4
+// hex chars of the id are stable across the peer's session lifetime.
+function _peerShort(id) {
+  return String(id || "").slice(0, 4) || "?";
+}
 function _beamPeerCount() {
   const now = performance.now();
   for (const [id, t] of _BEAM_PEERS) {
-    if (now - t > _BEAM_PEER_TTL_MS) _BEAM_PEERS.delete(id);
+    if (now - t > _BEAM_PEER_TTL_MS) {
+      _BEAM_PEERS.delete(id);
+      // Iter 270: surface peer disconnect so the user knows their
+      // mesh of receivers shrank. Toast only — the peer chip count
+      // already updates via setBeamPeersBadge.
+      try {
+        Toasts.push("peer " + _peerShort(id) + " disconnected",
+                    "#ffd07c", 1400);
+      } catch (_) {}
+    }
   }
   return _BEAM_PEERS.size;
 }
@@ -2718,14 +2733,27 @@ if (_BEAM_CH) {
     const m = ev.data || {};
     if (m.kind === "discover" && m.from && m.from !== _BEAM_PEER_ID) {
       // Reply with our own presence; also note them as a peer.
+      // Iter 270: detect a fresh join (peer not previously in the
+      // roster OR previously expired) and toast it so the user sees
+      // their mesh of receivers grow without scanning the chip count.
+      const wasKnown = _BEAM_PEERS.has(m.from);
       _BEAM_PEERS.set(m.from, performance.now());
       try {
         _BEAM_CH.postMessage({ kind: "here", from: _BEAM_PEER_ID });
       } catch {}
       setBeamPeersBadge(_beamPeerCount());
+      if (!wasKnown) {
+        Toasts.push("peer " + _peerShort(m.from) + " connected",
+                    "#a0ff7c", 1400);
+      }
     } else if (m.kind === "here" && m.from && m.from !== _BEAM_PEER_ID) {
+      const wasKnown = _BEAM_PEERS.has(m.from);
       _BEAM_PEERS.set(m.from, performance.now());
       setBeamPeersBadge(_beamPeerCount());
+      if (!wasKnown) {
+        Toasts.push("peer " + _peerShort(m.from) + " connected",
+                    "#a0ff7c", 1400);
+      }
     } else if (m.kind === "beam-ack" && m.to === _BEAM_PEER_ID
                && m.from && m.name) {
       // Iter 231: ack from a receiver. Aggregate per in-flight beam
