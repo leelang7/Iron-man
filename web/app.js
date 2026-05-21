@@ -732,18 +732,21 @@ const Preview = {
       Toasts.push("peek: switch to FILES mode first", "#888", 1100);
       return;
     }
-    // Build a list of candidate pointers: each tracked hand fingertip,
-    // plus the mouse cursor when present.
-    const ptrs = [];
-    if (typeof _LAST_HAND_PTRS !== "undefined") {
-      for (const p of _LAST_HAND_PTRS) ptrs.push(p);
-    }
-    if (Mouse.pos) ptrs.push(Mouse.pos);
-    for (const p of ptrs) {
-      const hit = Files.hitTest(p);
-      if (hit) { await this.open(hit.from, hit.file); return; }
-    }
-    Toasts.push("peek: hover a file row first", "#888", 1100);
+    // Iter 226: pointer hit-test first, then fall back to tagged or
+    // first visible source row so V works keyboard-only in remote /
+    // headless sessions. peek isn't source-only — chips in targets
+    // can be peeked too — so we try ANY hit first, only falling back
+    // to source for the keyboard path.
+    const hit = (typeof _pointerOrFallback === "function")
+      ? _pointerOrFallback({
+          sourceOnly: false,
+          fallbackTagged: true,
+          fallbackVisible: true,
+        })
+      : null;
+    if (hit) { await this.open(hit.from, hit.file); return; }
+    Toasts.push("peek: hover a file row first (or tag/pinch to designate)",
+                "#888", 1300);
   },
   render() {
     if (!this.visible) return;
@@ -2097,6 +2100,36 @@ const SENSITIVE_EXTENSIONS = new Set([
 //   else                                              -> unlocked
 // Replacing locked entirely (instead of mutating) means files that
 // have left source automatically drop out — no separate cleanup pass.
+// Iter 226: shared keyboard-fallback resolver for per-file keys (V/T/Y).
+// Returns { file, from } or null. Walks pointer candidates first, then
+// optionally falls back to the tagged set / first visible source row so
+// remote / headless users can drive these keys without a hovering cursor.
+//   sourceOnly       : require hit.from.name === "source"
+//   fallbackTagged   : if no pointer hit, try first tagged source file
+//   fallbackVisible  : if still nothing, try first visible source file
+function _pointerOrFallback(opts) {
+  const requireSource = !!(opts && opts.sourceOnly);
+  const ptrs = [];
+  for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+  if (Mouse.pos) ptrs.push(Mouse.pos);
+  for (const p of ptrs) {
+    const h = Files.hitTest(p);
+    if (h && (!requireSource || h.from.name === "source")) return h;
+  }
+  const src = CLUSTER_DEFS.find(c => c.name === "source");
+  if (!src) return null;
+  if (opts && opts.fallbackTagged) {
+    for (const f of Files.tagged) {
+      if (src.files.includes(f)) return { file: f, from: src };
+    }
+  }
+  if (opts && opts.fallbackVisible) {
+    const visible = Files.visibleSourceFiles(src);
+    if (visible.length) return { file: visible[0], from: src };
+  }
+  return null;
+}
+
 function applyAutoLock() {
   const src = CLUSTER_DEFS.find(c => c.name === "source");
   if (!src) return;
@@ -6948,13 +6981,13 @@ addEventListener("keydown", async (e) => {
       Toasts.push("lock: switch to FILES mode first", "#888", 1100);
       SFX.click(); return;
     }
-    const ptrs = [];
-    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
-    if (Mouse.pos) ptrs.push(Mouse.pos);
-    let hit = null;
-    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
-    if (!hit || hit.from.name !== "source") {
-      Toasts.push("lock: hover a source row first", "#888", 1100);
+    // Iter 226: pointer first, then fall back to tagged or first
+    // visible source row so Y is keyboard-friendly for remote sessions.
+    const hit = _pointerOrFallback({
+      sourceOnly: true, fallbackTagged: true, fallbackVisible: true,
+    });
+    if (!hit) {
+      Toasts.push("lock: source is empty", "#888", 1100);
       SFX.click(); return;
     }
     // Iter 217: update the persistent override sets so the Y press
@@ -7112,15 +7145,29 @@ addEventListener("keydown", async (e) => {
       SFX.click();
       return;
     }
-    const ptrs = [];
-    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
-    if (Mouse.pos) ptrs.push(Mouse.pos);
+    // Iter 226: pointer first; if none, tag the first UNTAGGED visible
+    // source row so repeated T presses without a pointer tag sequentially
+    // (rather than thrashing one row in and out of the set).
     let hit = null;
-    for (const p of ptrs) { hit = Files.hitTest(p); if (hit) break; }
+    const ptrs2 = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs2.push(p);
+    if (Mouse.pos) ptrs2.push(Mouse.pos);
+    for (const p of ptrs2) {
+      const h = Files.hitTest(p);
+      if (h) { hit = h; break; }
+    }
     if (!hit) {
-      Toasts.push("tag: hover a file row first (Shift+T = all visible)",
-                  "#888", 1300);
-      SFX.click(); return;
+      const src = CLUSTER_DEFS.find(c => c.name === "source");
+      if (src) {
+        const visible = Files.visibleSourceFiles(src);
+        const pick = visible.find(f => !Files.tagged.has(f)) || null;
+        if (pick) hit = { file: pick, from: src };
+      }
+      if (!hit) {
+        Toasts.push("tag: source is empty (Shift+T = all visible)",
+                    "#888", 1300);
+        SFX.click(); return;
+      }
     }
     if (hit.from.name !== "source") {
       Toasts.push("tag: source files only", "#888", 1100);
