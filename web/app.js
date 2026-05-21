@@ -2921,6 +2921,16 @@ if (_BEAM_CH) {
       Files.applySort();
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
+      // Iter 283: persist the verification result onto the meta entry
+      // so the row renderer can paint a ✓ next to verified arrivals.
+      // Builds on Iter 280's verification primitive — the user now
+      // gets a *persistent* signal that "this file landed clean"
+      // instead of just the silent absence of a mismatch toast.
+      if (_verifyResult === "ok") {
+        const metaKey = "source/" + finalName;
+        const prev = _META.get(metaKey) || {};
+        _META.set(metaKey, { ...prev, verified: true });
+      }
       // Iter 259: defer toast through the burst rollup so a flood of
       // arrivals collapses into a single "beam in: N files" instead
       // of spamming one toast per file. Per-row flash + audio drop
@@ -4437,8 +4447,13 @@ const Files = {
     // Iter 272: prefix a ★ when the row is pinned so the marker
     // shares the meta cell instead of fighting the lock badge for
     // the same right edge. Source-only.
+    // Iter 283: also prefix a green ✓ when the row was BEAM-verified
+    // (sender SHA matched receiver hash). Persisted in _META.verified
+    // so the indicator survives across sort/render cycles until the
+    // user moves / trashes / overwrites the row.
     const isPinned = c.name === "source" && Files.pinned.has(file);
     const meta = _meta;
+    const isVerified = c.name === "source" && meta && meta.verified === true;
     if (meta) {
       const right = formatSize(meta.size) +
                     (meta.mtime ? "  " + formatTimeAgo(meta.mtime) : "");
@@ -4447,13 +4462,22 @@ const Files = {
       ctx.textAlign = "right";
       ctx.fillStyle = "#666";
       ctx.fillText(right, x2 - 8, y + rowH / 2 + 4);
+      const metaW = ctx.measureText(right).width;
+      let leftEdge = x2 - 8 - metaW - 6;
       if (isPinned) {
         // Star slightly larger and amber, immediately left of the
         // meta text so the row reads "★ 24 KB · 3m" at a glance.
-        const metaW = ctx.measureText(right).width;
         ctx.font = "11px 'JetBrains Mono', monospace";
         ctx.fillStyle = "#ffd07c";
-        ctx.fillText("★", x2 - 8 - metaW - 6, y + rowH / 2 + 4);
+        ctx.fillText("★", leftEdge, y + rowH / 2 + 4);
+        leftEdge -= 14;
+      }
+      if (isVerified) {
+        // Green ✓ further left of the star so a pinned-and-verified
+        // row reads "✓ ★ 24 KB · 3m".
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillStyle = "#a0ff7c";
+        ctx.fillText("✓", leftEdge, y + rowH / 2 + 4);
       }
       ctx.textAlign = "left";
       ctx.restore();
