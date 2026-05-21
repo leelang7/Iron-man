@@ -5164,6 +5164,29 @@ class PaintMode:
                  color, width, cv2.LINE_AA)
         self.canvas[by1:by2, bx1:bx2] = sub
 
+    def _stamp_arc(self, p0, p1, p2, color, width):
+        """Iter 247: stamp a quadratic arc that starts at midpoint(p0,p1),
+        bends through p1 as the control, and ends at midpoint(p1,p2).
+        Approximated as a chain of short straight stamps so the existing
+        local-overlay glow pipeline still applies. Adjacent arcs join at
+        midpoints with C0 + tangent continuity — strokes read as smooth
+        curves rather than poly-line zig-zags. Parity with web Iter 246."""
+        m1x = (p0[0] + p1[0]) // 2
+        m1y = (p0[1] + p1[1]) // 2
+        m2x = (p1[0] + p2[0]) // 2
+        m2y = (p1[1] + p2[1]) // 2
+        arc_len = (math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+                   + math.hypot(p2[0] - p1[0], p2[1] - p1[1])) / 2.0
+        steps = max(2, min(16, int(arc_len / 4.0)))
+        prev = (m1x, m1y)
+        for k in range(1, steps + 1):
+            t = k / steps
+            omt = 1.0 - t
+            x = int(omt * omt * m1x + 2 * omt * t * p1[0] + t * t * m2x)
+            y = int(omt * omt * m1y + 2 * omt * t * p1[1] + t * t * m2y)
+            self._stamp_segment(prev, (x, y), color, width)
+            prev = (x, y)
+
     def update(self, hands, pinch_state):
         rh = hands["Right"]
         if rh is None:
@@ -5229,7 +5252,20 @@ class PaintMode:
             else:
                 last = self.current[-1][0]
                 if dist(last, p) > 2:
-                    self._stamp_segment(last, p, self.color, self.thickness)
+                    # Iter 247: smoothed stamping. The first new sample of
+                    # a stroke can only draw straight from p0 to the
+                    # midpoint of p0/p1; from the third sample onward we
+                    # stamp a quadratic arc through consecutive triplets
+                    # so adjacent arcs share tangents at their midpoints.
+                    if len(self.current) == 1:
+                        mx = (last[0] + p[0]) // 2
+                        my = (last[1] + p[1]) // 2
+                        self._stamp_segment(last, (mx, my),
+                                            self.color, self.thickness)
+                    else:
+                        prev_prev = self.current[-2][0]
+                        self._stamp_arc(prev_prev, last, p,
+                                        self.color, self.thickness)
                     self.current.append((p, self.color, self.thickness))
             self.parts.trail(p, self.color, n=1)
             return rh.tip
@@ -5237,11 +5273,24 @@ class PaintMode:
         return rh.tip
 
     def _rebuild(self):
+        # Iter 247: mirror the live update path so undo (which calls
+        # _rebuild) reproduces the same smoothed strokes the user drew —
+        # otherwise undoing one stroke would suddenly snap the rest back
+        # to jagged poly-lines.
         self.canvas[:] = 0
         for stroke in self.strokes:
-            for i in range(1, len(stroke)):
-                self._stamp_segment(stroke[i - 1][0], stroke[i][0],
-                                    stroke[i][1], stroke[i][2])
+            if len(stroke) < 2:
+                continue
+            p0 = stroke[0][0]
+            p1 = stroke[1][0]
+            first_color = stroke[1][1]
+            first_width = stroke[1][2]
+            mx = (p0[0] + p1[0]) // 2
+            my = (p0[1] + p1[1]) // 2
+            self._stamp_segment(p0, (mx, my), first_color, first_width)
+            for i in range(2, len(stroke)):
+                self._stamp_arc(stroke[i - 2][0], stroke[i - 1][0],
+                                stroke[i][0], stroke[i][1], stroke[i][2])
 
     def draw(self, img, hands, pinch_pos):
         mask = self.canvas.any(axis=2)
