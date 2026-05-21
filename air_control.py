@@ -7840,6 +7840,19 @@ class App:
                             if hasattr(m, "refresh"):
                                 try: m.refresh()
                                 except Exception: pass
+                        # Iter 263: green-row flash + autoscroll on the
+                        # saved file so the user sees WHERE it landed
+                        # in source instead of silently appending it.
+                        # Parity w/ web Iter 262 and consistency w/
+                        # cv2 Iter 254 palm-autosave path.
+                        try:
+                            fm = next((m for m in self.modes
+                                       if hasattr(m, "flash_recv")),
+                                      None)
+                            if fm is not None:
+                                fm.flash_recv(snap_path.name)
+                        except Exception:
+                            pass
                         SFX.click()
                     else:
                         _set_undo_toast(
