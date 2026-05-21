@@ -6755,6 +6755,13 @@ addEventListener("keydown", async (e) => {
     }
     // Iter 211: prefer the in-flight carry over hit-test if a grab is
     // active and the source-of-grab is source.
+    // Iter 225: when no pointer hovers a source row (e.g. remote/headless
+    // session with no hand tracking and cursor parked off-canvas), fall
+    // back to a selection in this order:
+    //   tagged set non-empty -> first tagged source file
+    //   else                 -> first visible source row
+    // Lets B work as a pure keyboard command without requiring the user
+    // to move the cursor onto the panel just to fire the beam.
     let hit = null, hitPos = null;
     if (Files.grab && Files.grab.from
         && Files.grab.from.name === "source" && Files.grab.file) {
@@ -6768,9 +6775,30 @@ addEventListener("keydown", async (e) => {
         const h = Files.hitTest(p);
         if (h) { hit = h; hitPos = p; break; }
       }
+      if (!hit || hit.from.name !== "source") {
+        const src = CLUSTER_DEFS.find(c => c.name === "source");
+        if (src) {
+          // Prefer a tagged file — user has explicitly designated it.
+          let pick = null;
+          for (const f of Files.tagged) {
+            if (src.files.includes(f)) { pick = f; break; }
+          }
+          // Else first visible (post-filter, post-sort) source file.
+          if (!pick) {
+            const visible = Files.visibleSourceFiles(src);
+            pick = visible[0] || null;
+          }
+          if (pick) {
+            hit = { file: pick, from: src };
+            const r = Files.sourceRect();
+            hitPos = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
+          }
+        }
+      }
     }
     if (!hit || hit.from.name !== "source") {
-      Toasts.push("beam: hover a source row first", "#888", 1300);
+      Toasts.push("beam: source is empty (T to tag, or pinch a file first)",
+                  "#888", 1500);
       SFX.click(); return;
     }
     // Iter 215: BEAM honours FILE LOCK. Same protection that Iter 200
