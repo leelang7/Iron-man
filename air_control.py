@@ -3105,9 +3105,17 @@ class FilesMode:
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=40 + 6 * (len(moved) - 1),
                              speed=7, direction=self.drag_vel)
-            push_flight(self.drag_pos, (cx, cy), col,
-                        (src.name if len(moved) == 1
-                         else f"{len(moved)} files"))
+            # Iter 212: per-file staggered flights for batch dispatch so a
+            # multi-file move reads as a wave instead of a single chip
+            # labelled '+N files'. Matches the AUTO-SORT cascade visual.
+            if len(moved) == 1:
+                push_flight(self.drag_pos, (cx, cy), col,
+                            moved[0][1].name)
+            else:
+                for i, (_dst, original_src) in enumerate(moved):
+                    life = 0.46 + 0.06 * i
+                    push_flight(self.drag_pos, (cx, cy), col,
+                                original_src.name, life=life)
             push_shockwave(self.drag_pos, col, r1=110)
             push_shockwave((cx, cy), col, r1=70, life=0.46, width=2)
             self.success_flash.append((dst_name, time.time()))
@@ -3147,9 +3155,14 @@ class FilesMode:
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=60 + 6 * (len(trashed) - 1),
                              speed=9, direction=self.drag_vel)
-            push_flight(self.drag_pos, (cx, cy), col,
-                        (src.name if len(trashed) == 1
-                         else f"{len(trashed)} files"))
+            # Iter 212: per-file staggered flights so a multi-file trash
+            # also reads as a cascade rather than a single chip.
+            if len(trashed) == 1:
+                push_flight(self.drag_pos, (cx, cy), col, trashed[0].name)
+            else:
+                for i, s in enumerate(trashed):
+                    life = 0.46 + 0.06 * i
+                    push_flight(self.drag_pos, (cx, cy), col, s.name, life=life)
             push_shockwave(self.drag_pos, col, r1=130, width=4)
             push_shockwave((cx, cy), col, r1=80, life=0.48, width=2)
             self.success_flash.append((name, time.time()))

@@ -3485,19 +3485,31 @@ const Files = {
             Shockwave.push(this.grab.x, this.grab.y, dst.color);
             SFX.drop(batch.length);
             this.tagged.clear();
-            // Flight ghost: small card animates from release point to dst center
+            // Flight ghost: per-file staggered cascade for batches so a
+            // multi-file move reads as a wave (matching AUTO-SORT) instead
+            // of a single chip labelled '+N files'. Iter 212.
             let dstRect = null;
             for (const z of this.zoneRects()) if (z.cluster === dst) { dstRect = z; break; }
             if (!dstRect && dst.name === "source") dstRect = this.sourceRect();
             if (dstRect) {
               const dcx = (dstRect.x1 + dstRect.x2) / 2;
               const dcy = (dstRect.y1 + dstRect.y2) / 2;
-              Flights.push({
-                file: batch.length === 1 ? batch[0] : (batch.length + " files"),
-                color: dst.color,
-                x: this.grab.x, y: this.grab.y,
-                tx: dcx, ty: dcy,
-              });
+              if (batch.length === 1) {
+                Flights.push({
+                  file: batch[0], color: dst.color,
+                  x: this.grab.x, y: this.grab.y,
+                  tx: dcx, ty: dcy,
+                });
+              } else {
+                for (let i = 0; i < batch.length; i++) {
+                  Flights.push({
+                    file: batch[i], color: dst.color,
+                    x: this.grab.x, y: this.grab.y,
+                    tx: dcx, ty: dcy,
+                    life: 460 + i * 90,
+                  });
+                }
+              }
               Shockwave.push(dcx, dcy, dst.color,
                              { r1: 60 + 4 * batch.length, life: 460, width: 2 });
             }
