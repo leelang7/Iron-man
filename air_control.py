@@ -3062,6 +3062,14 @@ class FilesMode:
         self._grab_start_t = 0.0
         self._dup_flash = None    # (path, ts) — yellow halo on the duped row
         self.DUP_WINDOW_SEC = 0.25
+        # Iter 249: BEAM/LAN-arrival flash registry (parity w/ web Iter
+        # 248). Each LAN /upload pushes the new filename here at landing
+        # time; the source-row renderer paints a green halo + expanding
+        # pulse ring for 2.2s so the recipient can spot WHICH row just
+        # appeared in a long inbox. Auto-scroll brings the arrival into
+        # the visible window if it landed off-screen.
+        self._recv_flashes = {}      # Path -> arrived_at (epoch seconds)
+        self.RECV_FLASH_SEC = 2.2
         # Iter 235: HAND-OFF gesture. While carrying with hand A, if hand
         # B fresh-pinches NEAR drag_pos (within HANDOFF_RADIUS_PX) AND
         # the grab is older than the DUP window, arm the handoff. When
@@ -3327,6 +3335,42 @@ class FilesMode:
             elif n in self.manually_locked:
                 new_locked.add(p)
         self.locked = new_locked
+
+    def flash_recv(self, name):
+        """Iter 249: register an inbound LAN/BEAM arrival so the source
+        row glows + auto-scrolls into view. `name` is the filename as
+        written into FILES_SOURCE (matches Path.name). No-op if the
+        file isn't in source_files (e.g. user dragged it out before we
+        got the notification)."""
+        if not name:
+            return
+        match = None
+        for p in self.source_files:
+            if p.name == name:
+                match = p
+                break
+        if match is None:
+            return
+        self._recv_flashes[match] = time.time()
+        self._autoscroll_to(match)
+
+    def _autoscroll_to(self, path):
+        """Adjust source_scroll so `path` is inside the visible window.
+        Honors the active filter — if the row is filtered out we no-op
+        rather than fight the filter; the flash will still play when
+        the user clears the filter."""
+        pool = self.visible_source_files()
+        try:
+            idx = pool.index(path)
+        except ValueError:
+            return
+        _vis, max_rows, top = self._source_visible_window()
+        if idx >= top and idx < top + max_rows:
+            return
+        max_top = max(0, len(pool) - max_rows)
+        new_top = idx if idx < top else min(max_top, idx - max_rows + 1)
+        self.source_scroll = new_top
+        self.source_scroll_f = float(new_top)
 
     def _source_visible_window(self):
         """Returns (visible_files, max_rows, top_index) for the source panel.
@@ -4101,6 +4145,36 @@ class FilesMode:
                                  (60, 200, 240), radius=10, thickness=2)
                 else:
                     self._dup_flash = None
+            # Iter 249: green halo + expanding pulse for a row that just
+            # arrived via LAN /upload. Distinct from the dup flash so
+            # the user can tell "this just came in from a peer" apart
+            # from "this is a local duplicate." Mirrors web Iter 248.
+            tr = self._recv_flashes.get(p)
+            if tr is not None:
+                age_r = time.time() - tr
+                if age_r < self.RECV_FLASH_SEC:
+                    ar = 1.0 - (age_r / self.RECV_FLASH_SEC)
+                    overlay = img.copy()
+                    rounded_rect(overlay, (x1, y1), (x2, y2),
+                                 (124, 255, 160), radius=10, thickness=-1)
+                    cv2.addWeighted(overlay, 0.30 * ar, img,
+                                    1 - 0.30 * ar, 0, img)
+                    rounded_rect(img, (x1 + 1, y1 + 1),
+                                 (x2 - 1, y2 - 1),
+                                 (124, 255, 160), radius=10, thickness=2)
+                    # Expanding outer pulse over the first 0.6s so the
+                    # arrival reads from peripheral vision too.
+                    if age_r < 0.6:
+                        pr = age_r / 0.6
+                        grow = int(6 + 14 * pr)
+                        rounded_rect(img,
+                                     (x1 - grow, y1 - grow),
+                                     (x2 + grow, y2 + grow),
+                                     (124, 255, 160),
+                                     radius=10 + grow // 2,
+                                     thickness=2)
+                else:
+                    self._recv_flashes.pop(p, None)
             # Iter 200: lock badge — small padlock glyph on the right edge.
             # Renders BEFORE the tag ring so the tag ring overdraws the
             # corner cleanly when both are set.
@@ -7072,6 +7146,7 @@ class App:
             # so the new file pops into view in <1 frame.
             seq = _LAN_SHARE.upload_seq
             if seq != getattr(self, "_lan_upload_seq", 0):
+                prev_seq = getattr(self, "_lan_upload_seq", 0)
                 self._lan_upload_seq = seq
                 for m in self.modes:
                     if hasattr(m, "refresh"):
@@ -7079,6 +7154,20 @@ class App:
                         except Exception: pass
                 _set_undo_toast("LAN upload received")
                 SFX.drop() if hasattr(SFX, "drop") else None
+                # Iter 249: flash + autoscroll each just-arrived row in
+                # FilesMode so the recipient can spot WHICH file landed
+                # in a long inbox. Walk recent_uploads from the count
+                # we missed (seq - prev_seq), most-recent at the end.
+                try:
+                    fm = next((m for m in self.modes
+                               if hasattr(m, "flash_recv")), None)
+                    if fm is not None:
+                        missed = max(1, seq - prev_seq)
+                        tail = list(_LAN_SHARE.recent_uploads)[-missed:]
+                        for entry in tail:
+                            fm.flash_recv(entry.get("name"))
+                except Exception:
+                    pass
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
             mode.draw(img, hands, pinch_pos)
