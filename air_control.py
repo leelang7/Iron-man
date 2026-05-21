@@ -1435,10 +1435,17 @@ class Tracker:
         # Looser-than-default thresholds so the SECOND hand isn't dropped
         # early. Default 0.7/0.55 lost the non-dominant hand often. Going too
         # low (0.45/0.35) introduced jitter and broke pinch-drag stability.
+        # Iter 240: raise min_detection_confidence so MediaPipe ITSELF
+        # is less generous about fitting a 21-point skeleton onto
+        # ambiguous regions; downstream Tracker.process still applies
+        # span + score + geometry filters as a second line of defence.
+        # Tracking confidence kept low so a real hand mid-motion doesn't
+        # drop, but a freshly-detected hand has to be 0.70+ to enter
+        # the tracker at all.
         self.hands = mp_hands.Hands(
             model_complexity=complexity,
             max_num_hands=2,
-            min_detection_confidence=0.55,
+            min_detection_confidence=0.70,
             min_tracking_confidence=0.45,
         )
         self.smoother = Smoother(alpha=0.55)
@@ -1477,20 +1484,42 @@ class Tracker:
                 except Exception:
                     pass
                 detected.append((wrist_x, hand_lms, score))
-            # Iter 239: filter ghost detections — MediaPipe Hands sometimes
-            # fits a 21-point skeleton to a face / cluster of pixels with
-            # no real hand present, producing a 'hand' that hovers without
-            # the user raising anything. A tiny span (wrist-MCP distance)
-            # is the cheapest discriminator: a real hand at typical webcam
-            # distance is much larger than ~35px in screen coords.
-            MIN_HAND_SPAN_PX = 35
+            # Iter 239 / 240: filter ghost detections — MediaPipe Hands
+            # sometimes fits a 21-point skeleton to a face / cluster of
+            # skin-tone pixels with no real hand present, producing a
+            # 'hand' that hovers without the user raising anything.
+            # Three cheap filters combined:
+            #   span      : wrist-MCP distance, real hand at usual
+            #               webcam distance is well above ~55px
+            #   score     : detector classification confidence; ghost
+            #               fits commonly score around 0.6-0.7 while
+            #               real hands score 0.85+
+            #   geometry  : finger landmarks should be DOWNSTREAM of
+            #               wrist along the palm axis (palm vector ·
+            #               (tip - wrist) > 0). Random fits often
+            #               violate this with kinked skeletons.
+            MIN_HAND_SPAN_PX = 55
+            MIN_DETECT_SCORE = 0.80
             valid = []
             for wrist_x, hand_lms, score in detected:
+                if score < MIN_DETECT_SCORE:
+                    continue
                 lm = hand_lms.landmark
                 w_pt = (lm[0].x * wd, lm[0].y * h)
                 m_pt = (lm[9].x * wd, lm[9].y * h)
+                t_pt = (lm[12].x * wd, lm[12].y * h)
                 span_px = math.hypot(w_pt[0] - m_pt[0], w_pt[1] - m_pt[1])
                 if span_px < MIN_HAND_SPAN_PX:
+                    continue
+                # Palm axis: wrist -> middle-MCP. Tip of middle finger
+                # should lie along (or past) that axis. Negative dot
+                # means the 'skeleton' is folded backwards on itself —
+                # near-certain ghost fit.
+                ax = m_pt[0] - w_pt[0]
+                ay = m_pt[1] - w_pt[1]
+                tx = t_pt[0] - w_pt[0]
+                ty = t_pt[1] - w_pt[1]
+                if (ax * tx + ay * ty) < 0:
                     continue
                 valid.append((wrist_x, hand_lms, score))
             valid.sort(key=lambda d: d[0])
