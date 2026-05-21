@@ -6498,6 +6498,10 @@ addEventListener("keydown", async (e) => {
     // BroadcastChannel API. No backend; works as long as the receiving
     // tab is open in the same browser. Useful for hand-off between two
     // monitors / windows.
+    // Iter 211: B during a pinch carry beams the in-flight file
+    // instead. Compound gesture — same key, related semantic. After
+    // the beam fires the grab is cancelled cleanly so the user isn't
+    // stuck holding a phantom file.
     if (modeIdx !== 0) {
       Toasts.push("beam: switch to FILES mode first", "#888", 1100);
       SFX.click(); return;
@@ -6507,13 +6511,21 @@ addEventListener("keydown", async (e) => {
                   "#888", 1500);
       SFX.click(); return;
     }
-    const ptrs = [];
-    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
-    if (Mouse.pos) ptrs.push(Mouse.pos);
+    // Iter 211: prefer the in-flight carry over hit-test if a grab is
+    // active and the source-of-grab is source.
     let hit = null, hitPos = null;
-    for (const p of ptrs) {
-      const h = Files.hitTest(p);
-      if (h) { hit = h; hitPos = p; break; }
+    if (Files.grab && Files.grab.from
+        && Files.grab.from.name === "source" && Files.grab.file) {
+      hit = { file: Files.grab.file, from: Files.grab.from };
+      hitPos = { x: Files.grab.x, y: Files.grab.y };
+    } else {
+      const ptrs = [];
+      for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+      if (Mouse.pos) ptrs.push(Mouse.pos);
+      for (const p of ptrs) {
+        const h = Files.hitTest(p);
+        if (h) { hit = h; hitPos = p; break; }
+      }
     }
     if (!hit || hit.from.name !== "source") {
       Toasts.push("beam: hover a source row first", "#888", 1300);
@@ -6559,6 +6571,16 @@ addEventListener("keydown", async (e) => {
         });
         Toasts.push("beam out: " + name, "#7cd6ff", 1500);
         SFX.click();
+        // Iter 211: if a grab was in flight we just consumed it via B
+        // — cancel the grab so the carry chip doesn't sit on screen
+        // waiting for a release. Tag set is also cleared (matches the
+        // normal dispatch cleanup convention).
+        if (Files.grab && Files.grab.from
+            && Files.grab.from.name === "source"
+            && Files.grab.file === name) {
+          Files.grab = null;
+          Files.tagged.clear();
+        }
       } catch (err) {
         Toasts.push("beam out failed: " + (err && err.message || err),
                     "#ff7c8a", 1800);
