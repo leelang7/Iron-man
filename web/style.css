@@ -118,6 +118,21 @@ html, body {
 }
 .lan-pair-badge[hidden] { display: none; }
 
+/* Iter 229: BEAM peer-count chip. Same shape as lan-pair-badge but in
+   the file-accent palette since beams travel to *file* receivers. Hidden
+   when no other tabs are heard from (the common case for solo use). */
+.beam-peers-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid rgba(124, 214, 255, 0.55);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.10em;
+  vertical-align: middle;
+}
+.beam-peers-badge[hidden] { display: none; }
+
 .kbd {
   display: inline-block;
   min-width: 18px;

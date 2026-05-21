@@ -2439,6 +2439,37 @@ const _BEAM_CH = (() => {
   try { return new BroadcastChannel("aircontrol-beam"); }
   catch { return null; }
 })();
+// Iter 229: BEAM peer discovery — every PEER_PING_MS we broadcast a
+// 'discover' message. Other tabs respond with 'here' carrying a per-tab
+// id (random at load). We count how many distinct ids we've heard from
+// in the last PEER_TTL_MS and surface it as a HUD chip + a count
+// suffix in the beam-out toast. No backend, no signaling — just
+// BroadcastChannel ambient presence.
+const _BEAM_PEER_ID = (typeof crypto !== "undefined" && crypto.randomUUID)
+  ? crypto.randomUUID()
+  : ("p-" + Math.random().toString(36).slice(2, 10));
+const _BEAM_PEERS = new Map();  // peerId -> lastHeardMs
+const _BEAM_PEER_PING_MS = 3000;
+const _BEAM_PEER_TTL_MS = 7000;
+function _beamPeerCount() {
+  const now = performance.now();
+  for (const [id, t] of _BEAM_PEERS) {
+    if (now - t > _BEAM_PEER_TTL_MS) _BEAM_PEERS.delete(id);
+  }
+  return _BEAM_PEERS.size;
+}
+function setBeamPeersBadge(n) {
+  const el = document.getElementById("beam-peers-badge");
+  if (!el) return;
+  if (n <= 0) {
+    el.hidden = true;
+    return;
+  }
+  el.textContent = "⇄ " + n;
+  el.title = "BEAM peers (other air-control tabs heard from in the last "
+           + Math.round(_BEAM_PEER_TTL_MS / 1000) + "s)";
+  el.hidden = false;
+}
 // Animated arc that fires when a beam goes out or comes in. Lives the
 // length of the canvas → cluster center, so the user sees the file
 // physically leave / arrive.
@@ -2505,6 +2536,32 @@ const BeamFX = {
 
 // Wire the receive path once at module load.
 if (_BEAM_CH) {
+  // Iter 229: discover/here handshake. Periodic ping + reply maintains
+  // a rolling roster of peer tab IDs so the HUD chip can show 'how
+  // many tabs will receive my beam'.
+  _BEAM_CH.addEventListener("message", (ev) => {
+    const m = ev.data || {};
+    if (m.kind === "discover" && m.from && m.from !== _BEAM_PEER_ID) {
+      // Reply with our own presence; also note them as a peer.
+      _BEAM_PEERS.set(m.from, performance.now());
+      try {
+        _BEAM_CH.postMessage({ kind: "here", from: _BEAM_PEER_ID });
+      } catch {}
+      setBeamPeersBadge(_beamPeerCount());
+    } else if (m.kind === "here" && m.from && m.from !== _BEAM_PEER_ID) {
+      _BEAM_PEERS.set(m.from, performance.now());
+      setBeamPeersBadge(_beamPeerCount());
+    }
+  });
+  // Initial discover + repeating ping. Each tick also prunes stale
+  // entries (> TTL_MS without a 'here') via _beamPeerCount.
+  function _beamPing() {
+    try { _BEAM_CH.postMessage({ kind: "discover", from: _BEAM_PEER_ID }); }
+    catch {}
+    setBeamPeersBadge(_beamPeerCount());
+  }
+  setTimeout(_beamPing, 200);
+  setInterval(_beamPing, _BEAM_PEER_PING_MS);
   _BEAM_CH.addEventListener("message", async (ev) => {
     const m = ev.data || {};
     if (m.kind !== "beam" || !m.name || !m.data) return;
@@ -6906,7 +6963,14 @@ addEventListener("keydown", async (e) => {
           label: name.slice(0, 20),
           dir: "out",
         });
-        Toasts.push("beam out: " + name, "#7cd6ff", 1500);
+        // Iter 229: include peer count in the toast so the user knows
+        // if the beam went somewhere or into the void.
+        const peers = _beamPeerCount();
+        const peerSuffix = peers > 0
+          ? " (-> " + peers + " tab" + (peers === 1 ? "" : "s") + ")"
+          : " (no other tabs heard)";
+        Toasts.push("beam out: " + name + peerSuffix,
+                    peers > 0 ? "#7cd6ff" : "#ffd07c", 1700);
         SFX.click();
         // Iter 213: also log the outbound beam to ActivityLog so 'sent
         // X to another tab' shows up in the L history overlay.
