@@ -6530,7 +6530,7 @@ class App:
             return None
         return None
 
-    def _draw_hud(self, img):
+    def _draw_hud(self, img, hands=None):
         panel(img, (10, 10), (W - 10, 80), alpha=0.66)
         for i, (name, (x1, y1, x2, y2)) in enumerate(self._tab_rects()):
             sel = (i == self.mode_i)
@@ -6611,6 +6611,33 @@ class App:
         text_center(img, ws_label, (rx - ws_bw // 2, 46),
                     0.42, C["accent"], 1)
         rx -= ws_bw + 10
+        # Iter 242: hand-tracking count chip. Tells the user at a glance
+        # how many hands the (post-filter) tracker is currently locked
+        # onto. With the Iter 240 span/score/geometry gates, ghosts get
+        # dropped before they reach 'hands' so this count reflects
+        # genuine detections only. Coloured by count:
+        #   0 = muted red (no input)
+        #   1 = accent (single hand active)
+        #   2 = green (both hands locked)
+        hand_count = 0
+        if hands:
+            for lab in ("Left", "Right"):
+                if hands.get(lab) is not None:
+                    hand_count += 1
+        hc_label = f"hands {hand_count}/2"
+        (hcw, _), _ = cv2.getTextSize(hc_label, cv2.FONT_HERSHEY_DUPLEX,
+                                       0.42, 1)
+        hc_bw = hcw + 20
+        hc_col = (C["bad"] if hand_count == 0
+                  else C["accent"] if hand_count == 1
+                  else C["good"])
+        rounded_rect(img, (rx - hc_bw, 24), (rx, 60),
+                     (28, 40, 50), radius=10, thickness=-1)
+        rounded_rect(img, (rx - hc_bw, 24), (rx, 60),
+                     hc_col, radius=10, thickness=1)
+        text_center(img, hc_label, (rx - hc_bw // 2, 46),
+                    0.42, hc_col, 1)
+        rx -= hc_bw + 10
         # Iter 208: LAN SHARE chip — present only while the HTTP server
         # is up. Shows the LAN URL so the user can read it off and type
         # it into a phone on the same wifi.
@@ -7030,7 +7057,7 @@ class App:
                 apply_style_overlay(img, now)
 
             draw_hud_frame(img)
-            self._draw_hud(img)
+            self._draw_hud(img, hands)
             render_stats(img)
             render_fps_chart(img)
             render_activity(img)
