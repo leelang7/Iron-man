@@ -2256,6 +2256,35 @@ function clusterCountSubtitle(cluster) {
   if (mt != null) s = s + " · " + formatTimeAgo(mt);
   return s;
 }
+// Iter 276: bounce a cluster's subtitle when its file count changes.
+// Each frame the render code calls clusterBounceScale(c); the function
+// detects deltas vs the previously-seen count, sets a one-shot bounce
+// timestamp, and returns a scale factor that decays back to 1.0 over
+// BOUNCE_LIFE_MS. Callers wrap the subtitle text in save/scale/restore
+// so the subtitle springs visibly when files land or leave.
+const CLUSTER_BOUNCE_LIFE_MS = 380;
+function clusterBounceScale(cluster) {
+  if (!cluster || !cluster.files) return 1.0;
+  const n = cluster.files.length;
+  if (cluster._lastCount === undefined) {
+    cluster._lastCount = n;
+    return 1.0;
+  }
+  if (n !== cluster._lastCount) {
+    cluster._lastCount = n;
+    cluster._countBounceAt = performance.now();
+  }
+  const at = cluster._countBounceAt || 0;
+  if (!at) return 1.0;
+  const age = performance.now() - at;
+  if (age >= CLUSTER_BOUNCE_LIFE_MS) {
+    cluster._countBounceAt = 0;
+    return 1.0;
+  }
+  const t = age / CLUSTER_BOUNCE_LIFE_MS;
+  // Quick rise to 1.35, decay to 1.0 (half-sine envelope).
+  return 1.0 + 0.35 * Math.sin(Math.PI * t);
+}
 
 async function listDir(dir, clusterName = null) {
   const out = [];
@@ -4475,7 +4504,20 @@ const Files = {
     }
     ctx.textAlign = "left";
     ctx.fillStyle = "#888";
-    ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);
+    // Iter 276: scale-around-anchor bounce so the subtitle springs
+    // when files arrive / leave. _bs decays back to 1.0 each frame.
+    {
+      const _bs = clusterBounceScale(src);
+      if (_bs !== 1.0) {
+        ctx.save();
+        ctx.translate(r.x1 + 18, r.y1 + 42);
+        ctx.scale(_bs, _bs);
+        ctx.fillText(clusterCountSubtitle(src), 0, 0);
+        ctx.restore();
+      } else {
+        ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);
+      }
+    }
     if (returning) {
       ctx.fillStyle = "#7cd6ff";
       ctx.font = "10px 'JetBrains Mono', monospace";
@@ -4565,8 +4607,25 @@ const Files = {
       ctx.fillText(c.name + (c.kind === "trash" ? "   (!)" : ""), z.x1 + 18, z.y1 + 28);
       ctx.fillStyle = "#888";
       ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText(c.kind === "trash" ? "drop -> two-hand confirm" : clusterCountSubtitle(c),
-                   z.x1 + 18, z.y1 + 46);
+      // Iter 276: count bounce on target zone subtitle (trash zones
+      // skip — their subtitle is a static "drop -> ..." hint, not a
+      // count).
+      if (c.kind === "trash") {
+        ctx.fillText("drop -> two-hand confirm",
+                     z.x1 + 18, z.y1 + 46);
+      } else {
+        const _bs = clusterBounceScale(c);
+        if (_bs !== 1.0) {
+          ctx.save();
+          ctx.translate(z.x1 + 18, z.y1 + 46);
+          ctx.scale(_bs, _bs);
+          ctx.fillText(clusterCountSubtitle(c), 0, 0);
+          ctx.restore();
+        } else {
+          ctx.fillText(clusterCountSubtitle(c),
+                       z.x1 + 18, z.y1 + 46);
+        }
+      }
 
       if (c.kind === "trash") {
         const inset = 30;
@@ -5719,7 +5778,24 @@ const Orbit = {
       ctx.fillStyle = "#888";
       ctx.font = Math.max(9, Math.floor(11 * p.s)) + "px 'JetBrains Mono', monospace";
       const sub = c.kind === "trash" ? "drop to delete" : clusterCountSubtitle(c);
-      ctx.fillText(sub, p.x, p.y + Math.floor(bodyH * 0.32));
+      // Iter 276: count bounce on Orbit cluster subtitle (skip trash —
+      // its sub is static text, not a count).
+      const _ox = p.x;
+      const _oy = p.y + Math.floor(bodyH * 0.32);
+      if (c.kind !== "trash") {
+        const _bs = clusterBounceScale(c);
+        if (_bs !== 1.0) {
+          ctx.save();
+          ctx.translate(_ox, _oy);
+          ctx.scale(_bs, _bs);
+          ctx.fillText(sub, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.fillText(sub, _ox, _oy);
+        }
+      } else {
+        ctx.fillText(sub, _ox, _oy);
+      }
       ctx.textAlign = "left";
     }
 
@@ -6428,7 +6504,21 @@ const Topo = {
       ctx.fillStyle = "#888";
       ctx.font = "10px 'JetBrains Mono', monospace";
       const sub = c.kind === "trash" ? "drop to delete" : clusterCountSubtitle(c);
-      ctx.fillText(sub, c._x, c._y + 32);
+      // Iter 276: count bounce on Topo cluster subtitle.
+      if (c.kind !== "trash") {
+        const _bs = clusterBounceScale(c);
+        if (_bs !== 1.0) {
+          ctx.save();
+          ctx.translate(c._x, c._y + 32);
+          ctx.scale(_bs, _bs);
+          ctx.fillText(sub, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.fillText(sub, c._x, c._y + 32);
+        }
+      } else {
+        ctx.fillText(sub, c._x, c._y + 32);
+      }
     }
     ctx.textAlign = "left";
     // File nodes
