@@ -7461,11 +7461,19 @@ class App:
                 tail = list(_LAN_SHARE.recent_uploads)[-missed:]
                 if not hasattr(self, "_lan_burst_files"):
                     self._lan_burst_files = []
+                    self._lan_burst_ips = []
                     self._lan_burst_first_t = 0.0
+                if not hasattr(self, "_lan_burst_ips"):
+                    # Iter 275: backfill on running instances where the
+                    # burst state was created pre-275 without an ips
+                    # companion list.
+                    self._lan_burst_ips = []
                 for entry in tail:
                     n = entry.get("name")
+                    ip = entry.get("ip")
                     if n:
                         self._lan_burst_files.append(n)
+                        self._lan_burst_ips.append(ip or "")
                 if self._lan_burst_first_t == 0.0:
                     self._lan_burst_first_t = time.time()
                 SFX.drop() if hasattr(SFX, "drop") else None
@@ -7519,11 +7527,19 @@ class App:
                         missed_n = max(1, seq - prev_seq)
                         recent = list(_LAN_SHARE.recent_uploads)[-missed_n:]
                         for i, entry in enumerate(recent):
-                            nm = (entry or {}).get("name") or "upload"
+                            entry = entry or {}
+                            nm = entry.get("name") or "upload"
+                            ip_short = (entry.get("ip") or "").split(".")[-1]
+                            # Iter 275: prefix the flight label with
+                            # the sender IP's last octet so multi-peer
+                            # bursts are attributable as cards land
+                            # ("42 foo.png").
+                            label = (f"{ip_short} {nm}"
+                                     if ip_short else nm)
                             # Stagger lifetimes so a burst reads as a
                             # cascade rather than a simultaneous landing.
                             push_flight((W - 40, 40), target_xy,
-                                        C["good"], nm,
+                                        C["good"], label,
                                         life=0.55 + 0.08 * i)
                 except Exception:
                     pass
@@ -7546,12 +7562,25 @@ class App:
             if burst:
                 if time.time() - self._lan_burst_first_t >= 1.5:
                     n = len(burst)
+                    # Iter 275: surface sender IP(s) in the rollup so
+                    # multi-peer bursts are attributable — single IP
+                    # reads as "from 192.168.1.42", multi-IP as
+                    # "from 3 peers".
+                    ips = getattr(self, "_lan_burst_ips", []) or []
+                    unique_ips = {ip for ip in ips if ip}
+                    if len(unique_ips) == 1:
+                        suffix = f" from {next(iter(unique_ips))}"
+                    elif len(unique_ips) > 1:
+                        suffix = f" from {len(unique_ips)} peers"
+                    else:
+                        suffix = ""
                     if n == 1:
-                        _set_undo_toast(f"LAN upload: {burst[0]}")
+                        _set_undo_toast(f"LAN upload: {burst[0]}{suffix}")
                     else:
                         _set_undo_toast(
-                            f"LAN upload x{n} (latest: {burst[-1]})")
+                            f"LAN upload x{n} (latest: {burst[-1]}){suffix}")
                     self._lan_burst_files = []
+                    self._lan_burst_ips = []
                     self._lan_burst_first_t = 0.0
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
