@@ -1726,16 +1726,41 @@ function classifyHands(lmsArr, handednessArr) {
   const out = { L: null, R: null };
   HandConf.L = 0; HandConf.R = 0;
   if (!lmsArr || !lmsArr.length) return out;
+  // Iter 241: same three-filter gate as cv2 Iter 240. MediaPipe Hands
+  // sometimes fits a 21-point skeleton to a face or skin-tone cluster
+  // with no real hand present, producing a ghost that floats on screen.
+  //   score    : >= 0.80 (real hands score 0.85+)
+  //   span     : wrist (0) -> middle-MCP (9) >= 0.07 of frame width
+  //              in normalized coords (real hands at typical webcam
+  //              distance span well over that)
+  //   geometry : middle-finger tip (12) must lie along (or past) the
+  //              wrist->MCP palm axis. Negative dot = folded skeleton.
+  const MIN_SCORE = 0.80;
+  const MIN_SPAN_NORM = 0.07;
   // Higher mirrored-x = farther right on screen = user's right hand.
-  const entries = lmsArr.map((l, i) => {
+  const entries = [];
+  for (let i = 0; i < lmsArr.length; i++) {
+    const l = lmsArr[i];
+    if (!l || l.length < 13) continue;
     const h = handednessArr && handednessArr[i] && handednessArr[i][0];
-    return { l, mx: 1 - l[0].x, score: (h && h.score) || 0 };
-  }).sort((a, b) => a.mx - b.mx);
+    const score = (h && h.score) || 0;
+    if (score < MIN_SCORE) continue;
+    const wx = l[0].x, wy = l[0].y;
+    const mx_l = l[9].x, my = l[9].y;
+    const tx = l[12].x, ty = l[12].y;
+    const span = Math.hypot(mx_l - wx, my - wy);
+    if (span < MIN_SPAN_NORM) continue;
+    const ax = mx_l - wx, ay = my - wy;
+    const dx = tx - wx,   dy = ty - wy;
+    if ((ax * dx + ay * dy) < 0) continue;
+    entries.push({ l, mx: 1 - wx, score });
+  }
+  entries.sort((a, b) => a.mx - b.mx);
   if (entries.length === 1) {
     const lab = entries[0].mx < 0.5 ? "L" : "R";
     out[lab] = entries[0].l;
     HandConf[lab] = entries[0].score;
-  } else {
+  } else if (entries.length >= 2) {
     out.L = entries[0].l;       HandConf.L = entries[0].score;
     out.R = entries[1].l;       HandConf.R = entries[1].score;
   }
@@ -6316,6 +6341,10 @@ async function initVision() {
   visionRoot = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.9/wasm"
   );
+  // Iter 241: stricter detection confidence (parity w/ cv2 Iter 240)
+  // so MediaPipe itself rejects more ghost fits. Tracking confidence
+  // stays low so a real hand mid-motion doesn't drop. Downstream
+  // result-filter (below) adds the geometry + span gate.
   handLm = await HandLandmarker.createFromOptions(visionRoot, {
     baseOptions: {
       modelAssetPath:
@@ -6324,7 +6353,7 @@ async function initVision() {
     },
     runningMode: "VIDEO",
     numHands: 2,
-    minHandDetectionConfidence: 0.55,
+    minHandDetectionConfidence: 0.70,
     minTrackingConfidence: 0.45,
   });
   statusEl.textContent = "ready";
