@@ -710,6 +710,13 @@ const Preview = {
   mtime: 0,
   loading: false,
   _objectUrl: null,  // tracked so we can revokeObjectURL on close
+  // Iter 278: SHA-256 first-12-hex fingerprint. Computed in parallel
+  // with content load; renders into the header sub line so the user
+  // can verify "is this the file I expect by hash" without opening it
+  // in another tool. Files >8MB skip the hash to keep peek responsive.
+  sha: null,
+  shaPending: false,
+  SHA_MAX_BYTES: 8 * 1024 * 1024,
   close() {
     if (this._objectUrl) { try { URL.revokeObjectURL(this._objectUrl); } catch {} }
     this._objectUrl = null;
@@ -721,6 +728,8 @@ const Preview = {
     this.size = 0;
     this.mtime = 0;
     this.loading = false;
+    this.sha = null;
+    this.shaPending = false;
   },
   async open(cluster, file) {
     if (!cluster || !file) return;
@@ -744,6 +753,34 @@ const Preview = {
       const f = await fh.getFile();
       this.size = f.size;
       this.mtime = f.lastModified;
+      // Iter 278: kick off SHA-256 compute in parallel. crypto.subtle
+      // is async; we don't block content rendering on it. Cap at
+      // SHA_MAX_BYTES so huge files (videos, archives) don't stall the
+      // peek. Pending state surfaces as "sha …" in the header.
+      if (typeof crypto !== "undefined" && crypto.subtle
+          && f.size <= this.SHA_MAX_BYTES) {
+        this.shaPending = true;
+        const _self = this;
+        const _expectFile = file;
+        const _expectCluster = cluster;
+        f.arrayBuffer().then(buf =>
+          crypto.subtle.digest("SHA-256", buf)
+        ).then(digest => {
+          // Late-arriving hash for a preview the user already closed
+          // or replaced should NOT overwrite current state.
+          if (_self.file !== _expectFile
+              || _self.cluster !== _expectCluster) return;
+          const hex = [...new Uint8Array(digest)]
+            .map(b => b.toString(16).padStart(2, "0")).join("");
+          _self.sha = hex.slice(0, 12);
+          _self.shaPending = false;
+        }).catch(() => {
+          if (_self.file === _expectFile
+              && _self.cluster === _expectCluster) {
+            _self.shaPending = false;
+          }
+        });
+      }
       const ext = (file.includes(".") ? file.split(".").pop() : "").toLowerCase();
       const IMG_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
       const TEXT_EXT = new Set([
@@ -819,9 +856,18 @@ const Preview = {
     ctx.fillText(nameTxt, x + 22, y + 28);
     ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
+    // Iter 278: append a sha-256 first-12-hex fingerprint to the
+    // header sub. While the hash is computing it reads "sha …"; once
+    // resolved it reads "sha ab12cd34ef56". For files past
+    // SHA_MAX_BYTES the segment is omitted entirely (no toast — the
+    // user can see the size and infer why).
+    const shaSeg = this.sha
+      ? "  ·  sha " + this.sha
+      : (this.shaPending ? "  ·  sha …" : "");
     const sub = (this.cluster ? this.cluster.name : "?")
               + (this.size ? "  ·  " + formatSize(this.size) : "")
-              + (this.mtime ? "  ·  " + formatTimeAgo(this.mtime) : "");
+              + (this.mtime ? "  ·  " + formatTimeAgo(this.mtime) : "")
+              + shaSeg;
     ctx.fillText(sub, x + 22, y + 46);
     ctx.fillStyle = "#666";
     ctx.textAlign = "right";
