@@ -3175,6 +3175,46 @@ class FilesMode:
                     return p, name
         return None, None
 
+    def _pointer_or_fallback(self, hands, source_only=False,
+                              fallback_tagged=True,
+                              fallback_visible=True,
+                              prefer_untagged=False):
+        """Iter 228: shared keyboard-fallback resolver for per-file keys
+        (V/T/Y). Walks hand candidates first, then optionally falls back
+        to the tagged set or first visible source row so the keys work
+        without a hovering pointer (mirrors the web Iter 226 helper).
+        Returns (path, origin) or (None, None).
+
+        prefer_untagged: when falling back to visible, pick the first
+        UNTAGGED row instead of just the first — so T pressed without a
+        pointer tags successive files instead of toggling one in/out."""
+        cand_ptrs = []
+        for h_label in ("Right", "Left"):
+            h = hands.get(h_label)
+            if h is None:
+                continue
+            cand_ptrs.append(FilesMode._pinch_pos(h))
+            cand_ptrs.append(h.tip)
+        for p in cand_ptrs:
+            if p is None:
+                continue
+            path, origin = self._hit_test_grab(p)
+            if path is not None and (not source_only or origin == "source"):
+                return path, origin
+        if fallback_tagged:
+            for t in self.tagged:
+                if t in self.source_files:
+                    return t, "source"
+        if fallback_visible:
+            visible = self.visible_source_files()
+            if prefer_untagged:
+                pick = next((p for p in visible if p not in self.tagged), None)
+            else:
+                pick = visible[0] if visible else None
+            if pick is not None:
+                return pick, "source"
+        return None, None
+
     def _unique_dest(self, src, dst_dir):
         dst = dst_dir / src.name
         if not dst.exists():
@@ -6948,30 +6988,18 @@ class App:
             elif k in (ord('v'), ord('V')):
                 # Iter 181: peek the file under any pointer (fingertip or
                 # pinch-midpoint). Parity w/ web Iter 171 V-key Preview.
-                # Walks left/right hand candidates in order, opens the first
-                # file that hit-tests as a source card or target chip. ESC
-                # / V again closes the modal.
+                # Iter 228: keyboard fallback — when no pointer hovers a
+                # row, fall back to first tagged source / first visible
+                # source so V works without hand tracking.
                 if isinstance(mode, FilesMode):
-                    cand_ptrs = []
-                    for h_label in ("Left", "Right"):
-                        h = hands.get(h_label)
-                        if h is None:
-                            continue
-                        cand_ptrs.append(FilesMode._pinch_pos(h))
-                        cand_ptrs.append(h.tip)
-                    hit_path, hit_origin = None, None
-                    for p in cand_ptrs:
-                        if p is None:
-                            continue
-                        path, origin = mode._hit_test_grab(p)
-                        if path is not None:
-                            hit_path, hit_origin = path, origin
-                            break
+                    hit_path, hit_origin = mode._pointer_or_fallback(
+                        hands, source_only=False)
                     if hit_path is not None:
                         _PREVIEW.open(hit_path, hit_origin)
                         SFX.click()
                     else:
-                        _set_undo_toast("peek: hover a file row first")
+                        _set_undo_toast(
+                            "peek: source is empty (or tag with T)")
                         SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
@@ -7052,24 +7080,13 @@ class App:
                 # under any fingertip. Locked files refuse a fresh grab,
                 # which surfaces a 'locked - press Y to unlock' toast so
                 # an accidental pinch over a sensitive row can't dispatch.
+                # Iter 228: keyboard fallback so Y works without hand
+                # tracking. Parity w/ web Iter 226.
                 if isinstance(mode, FilesMode):
-                    cand_ptrs = []
-                    for h_label in ("Left", "Right"):
-                        h = hands.get(h_label)
-                        if h is None:
-                            continue
-                        cand_ptrs.append(FilesMode._pinch_pos(h))
-                        cand_ptrs.append(h.tip)
-                    hit_path, hit_origin = None, None
-                    for p in cand_ptrs:
-                        if p is None:
-                            continue
-                        path, origin = mode._hit_test_grab(p)
-                        if path is not None and origin == "source":
-                            hit_path, hit_origin = path, origin
-                            break
+                    hit_path, hit_origin = mode._pointer_or_fallback(
+                        hands, source_only=True)
                     if hit_path is None:
-                        _set_undo_toast("lock: hover a source row first")
+                        _set_undo_toast("lock: source is empty")
                         SFX.click()
                     else:
                         # Iter 217: update the persistent override sets
@@ -7121,24 +7138,15 @@ class App:
                 # Iter 185: tag/untag the source file under any fingertip.
                 # Only source rows are tag-eligible (the dispatch batch
                 # assumes a single source cluster).
+                # Iter 228: when no pointer hovers, fall back to the
+                # first UNTAGGED visible source row so repeated T
+                # presses tag sequentially. Parity w/ web Iter 226.
                 if isinstance(mode, FilesMode):
-                    cand_ptrs = []
-                    for h_label in ("Left", "Right"):
-                        h = hands.get(h_label)
-                        if h is None:
-                            continue
-                        cand_ptrs.append(FilesMode._pinch_pos(h))
-                        cand_ptrs.append(h.tip)
-                    hit_path, hit_origin = None, None
-                    for p in cand_ptrs:
-                        if p is None:
-                            continue
-                        path, origin = mode._hit_test_grab(p)
-                        if path is not None:
-                            hit_path, hit_origin = path, origin
-                            break
+                    hit_path, hit_origin = mode._pointer_or_fallback(
+                        hands, source_only=True, prefer_untagged=True)
                     if hit_path is None or hit_origin != "source":
-                        _set_undo_toast("tag: hover a source row first (Shift+T = all)")
+                        _set_undo_toast(
+                            "tag: source is empty (Shift+T = all)")
                         SFX.click()
                     else:
                         if hit_path in mode.tagged:
