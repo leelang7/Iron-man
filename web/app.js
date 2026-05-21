@@ -1672,6 +1672,10 @@ async function undoLast() {
     // Visual: put back into source cluster. Disk: move from trash subdir back.
     for (const f of op.files) {
       if (!op.from.files.includes(f)) op.from.files.push(f);
+      // Iter 285: flash the restored row blue so the user sees WHICH
+      // file just came back (the toast names them but the row needs
+      // its own visual anchor for batch undos).
+      try { _flashUndoRow(op.from, f); } catch (_) {}
     }
     flashCluster(op.from);
     Toasts.push("undo: restored " + op.files.length + " from trash",
@@ -1688,6 +1692,9 @@ async function undoLast() {
     for (const f of op.files) {
       op.to.files = op.to.files.filter(x => x !== f);
       if (!op.from.files.includes(f)) op.from.files.push(f);
+      // Iter 285: flash the restored row blue (matches the trash-undo
+      // path above).
+      try { _flashUndoRow(op.from, f); } catch (_) {}
     }
     flashCluster(op.from);
     Toasts.push("undo: " + (op.files.length > 1 ? op.files.length + " files" : op.files[0]) +
@@ -2618,6 +2625,17 @@ function _flushRecvBurst() {
   }
   _RECV_BURST.files = [];
   _RECV_BURST.senders = [];
+}
+
+// Iter 285: blue halo on a row that was just restored via undo. Keyed
+// by "<cluster>/<file>" so a restore back into source AND a restore
+// into a target cluster both light up. Distinct color from the green
+// recv flash (Iter 248) so the user can tell "this came from undo"
+// apart from "this came from a peer." Same fade life as recv (2.2s).
+const _UNDO_FLASHES = new Map();  // "cluster/file" -> startMs
+function _flashUndoRow(cluster, file) {
+  if (!cluster || !file) return;
+  _UNDO_FLASHES.set(cluster.name + "/" + file, performance.now());
 }
 
 // Iter 248: green halo + outer pulse on a freshly-arrived BEAM file.
@@ -4371,6 +4389,42 @@ const Files = {
           ctx.restore();
         } else {
           _RECV_FLASHES.delete(file);
+        }
+      }
+    }
+    // Iter 285: blue halo on a row that was just restored via undo.
+    // Works on ANY cluster (source row OR target chip) since undo
+    // can restore to either side. Key includes the cluster name so
+    // a restore-to-archive doesn't accidentally light up the same
+    // filename in source.
+    {
+      const undoKey = c.name + "/" + file;
+      const tu = _UNDO_FLASHES.get(undoKey);
+      if (tu != null) {
+        const ageU = (performance.now() - tu) / 1000;
+        if (ageU < 2.2) {
+          const au = 1 - ageU / 2.2;
+          ctx.save();
+          ctx.globalAlpha = 0.28 * au;
+          ctx.fillStyle = "#7cd6ff";
+          fillRound(x1, y, w, rowH, 6);
+          ctx.globalAlpha = Math.min(1, 0.85 * au + 0.15);
+          ctx.strokeStyle = "#7cd6ff";
+          ctx.lineWidth = 2;
+          strokeRound(x1 + 0.5, y + 0.5, w - 1, rowH - 1, 6);
+          // Expanding pulse during the first 0.6s.
+          if (ageU < 0.6) {
+            const pu = ageU / 0.6;
+            const growU = 6 + 14 * pu;
+            ctx.globalAlpha = (1 - pu) * 0.7;
+            ctx.lineWidth = 1.5;
+            strokeRound(x1 - growU + 0.5, y - growU + 0.5,
+                        w + growU * 2 - 1, rowH + growU * 2 - 1,
+                        8 + growU * 0.6);
+          }
+          ctx.restore();
+        } else {
+          _UNDO_FLASHES.delete(undoKey);
         }
       }
     }
