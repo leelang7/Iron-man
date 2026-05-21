@@ -2470,6 +2470,42 @@ function setBeamPeersBadge(n) {
            + Math.round(_BEAM_PEER_TTL_MS / 1000) + "s)";
   el.hidden = false;
 }
+
+// Iter 231: in-flight beam tracker. Each outbound beam registers a
+// pending entry keyed by name+sentAt; receivers post a 'beam-ack'
+// reply on successful write, sender aggregates over a settle window
+// and emits a follow-up 'delivered: N/M' toast. Confirms reach, not
+// just intent.
+const _BEAM_INFLIGHT = new Map();   // key -> {name, expected, acked:Set, deadline}
+const _BEAM_ACK_SETTLE_MS = 1500;
+function _registerBeamInflight(name, expected) {
+  if (expected <= 0) return;
+  const key = name + "|" + performance.now().toFixed(0)
+            + "|" + Math.random().toString(36).slice(2, 6);
+  _BEAM_INFLIGHT.set(key, {
+    name, expected, acked: new Set(),
+    deadline: performance.now() + _BEAM_ACK_SETTLE_MS,
+  });
+  setTimeout(() => {
+    const e = _BEAM_INFLIGHT.get(key);
+    if (!e) return;
+    _BEAM_INFLIGHT.delete(key);
+    const got = e.acked.size;
+    if (got >= e.expected) {
+      Toasts.push("beam ack: " + got + "/" + e.expected + "  " +
+                  e.name.slice(0, 24),
+                  "#a0ff7c", 1400);
+    } else if (got > 0) {
+      Toasts.push("beam ack: " + got + "/" + e.expected + " (partial)  " +
+                  e.name.slice(0, 24),
+                  "#ffd07c", 1700);
+    } else {
+      Toasts.push("beam: no acks for " + e.name.slice(0, 24),
+                  "#ff7c8a", 1700);
+    }
+  }, _BEAM_ACK_SETTLE_MS + 50);
+  return key;
+}
 // Animated arc that fires when a beam goes out or comes in. Lives the
 // length of the canvas → cluster center, so the user sees the file
 // physically leave / arrive.
@@ -2551,6 +2587,19 @@ if (_BEAM_CH) {
     } else if (m.kind === "here" && m.from && m.from !== _BEAM_PEER_ID) {
       _BEAM_PEERS.set(m.from, performance.now());
       setBeamPeersBadge(_beamPeerCount());
+    } else if (m.kind === "beam-ack" && m.to === _BEAM_PEER_ID
+               && m.from && m.name) {
+      // Iter 231: ack from a receiver. Aggregate per in-flight beam
+      // keyed by name; whichever matching entry is youngest gets the
+      // ack since we may have re-beamed the same filename.
+      let target = null;
+      let bestDeadline = -Infinity;
+      for (const [key, e] of _BEAM_INFLIGHT) {
+        if (e.name === m.name && e.deadline > bestDeadline) {
+          target = e; bestDeadline = e.deadline;
+        }
+      }
+      if (target) target.acked.add(m.from);
     }
   });
   // Initial discover + repeating ping. Each tick also prunes stale
@@ -2604,6 +2653,18 @@ if (_BEAM_CH) {
       try {
         ActivityLog.push("(beam)", "source", [finalName], "move");
       } catch (e) { /* logging is best-effort */ }
+      // Iter 231: ack the sender so they can show 'delivered to N/M'.
+      // We ack with the ORIGINAL name (m.name), not the renamed
+      // finalName, since the sender keys its in-flight tracker on the
+      // name it sent.
+      if (m.from && m.from !== _BEAM_PEER_ID) {
+        try {
+          _BEAM_CH.postMessage({
+            kind: "beam-ack", to: m.from,
+            from: _BEAM_PEER_ID, name: m.name,
+          });
+        } catch (e) {}
+      }
       // FX: arc from top-right (where outbound beams went out) to the
       // source-panel center, so the user sees the file physically arrive.
       const r = Files.sourceRect();
@@ -6921,8 +6982,15 @@ addEventListener("keydown", async (e) => {
           type = "text/plain";
         }
         const buf = await blob.arrayBuffer();
+        // Iter 231: include sender id so receivers can route a
+        // beam-ack reply back; register the in-flight beam for the
+        // aggregating delivery toast.
+        const peersExpected = _beamPeerCount();
+        if (peersExpected > 0) {
+          _registerBeamInflight(name, peersExpected);
+        }
         _BEAM_CH.postMessage({
-          kind: "beam", name, type, data: buf,
+          kind: "beam", name, type, data: buf, from: _BEAM_PEER_ID,
         });
         // Iter 222: if Shift+B has paired this tab with a cv2 LAN
         // endpoint, POST the file to that endpoint's /upload as well
