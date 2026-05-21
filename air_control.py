@@ -2544,6 +2544,36 @@ def _format_age(t):
     return f"{int(sec / 86400)}d"
 
 
+# Iter 277: cluster file-count subtitle bounce (parity w/ web Iter 276).
+# Each render site calls _cluster_bounce_scale(key, current_n); the
+# helper detects deltas vs the previously-seen count keyed by `key`
+# (cluster name) and returns a scale factor that decays back to 1.0
+# over BOUNCE_LIFE_SEC. Callers multiply their text font_scale by the
+# returned factor so subtitles spring visibly when files land or
+# leave. Global state lives in this dict so both FilesMode + OrbitMode
+# share the same bounce timeline per cluster.
+_CLUSTER_BOUNCE = {}    # key -> {"last_n", "at"}
+_CLUSTER_BOUNCE_LIFE_SEC = 0.38
+
+def _cluster_bounce_scale(key, n):
+    e = _CLUSTER_BOUNCE.get(key)
+    if e is None:
+        _CLUSTER_BOUNCE[key] = {"last_n": n, "at": 0.0}
+        return 1.0
+    if n != e["last_n"]:
+        e["last_n"] = n
+        e["at"] = time.time()
+    if e["at"] == 0.0:
+        return 1.0
+    age = time.time() - e["at"]
+    if age >= _CLUSTER_BOUNCE_LIFE_SEC:
+        e["at"] = 0.0
+        return 1.0
+    t = age / _CLUSTER_BOUNCE_LIFE_SEC
+    # Half-sine envelope: 1.0 -> 1.35 -> 1.0 over the window.
+    return 1.0 + 0.35 * math.sin(math.pi * t)
+
+
 def cluster_count_subtitle(files):
     """Subtitle string for a cluster: "12.3 MB · 8 files · 3m" when bytes
     and mtime are available, falling back gracefully."""
@@ -4122,7 +4152,13 @@ class FilesMode:
             sub = f"{n_match} / {n_total} match '{self.filter}'"
         else:
             sub = cluster_count_subtitle(self.source_files)
-        text(img, sub, (32, 128), 0.40, C["muted"], 1)
+        # Iter 277: scale font by the bounce factor so the subtitle
+        # springs when files arrive / leave source. Bounce uses the
+        # underlying source count even when the filter caption is
+        # being rendered, so a fresh arrival still feels visceral
+        # while filtered.
+        _bs = _cluster_bounce_scale("source", len(self.source_files))
+        text(img, sub, (32, 128), 0.40 * _bs, C["muted"], 1)
         # Sort mode badge on the right of the source header.
         sort_label = f"sort {self.sort_mode}"
         (sw, _), _ = cv2.getTextSize(sort_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
@@ -4364,9 +4400,12 @@ class FilesMode:
             n_files = self.target_files.get(name, [])
             if kind == "trash":
                 sub = "recycle bin"
+                _zbs = 1.0
             else:
                 sub = cluster_count_subtitle(n_files) + "  (move)"
-            text(img, sub, (x1 + 18, y1 + 60), 0.5, C["muted"])
+                # Iter 277: bounce target-zone subtitle on count change.
+                _zbs = _cluster_bounce_scale(name, len(n_files))
+            text(img, sub, (x1 + 18, y1 + 60), 0.5 * _zbs, C["muted"])
 
             # Chips inside the zone (for move targets)
             if kind != "trash":
@@ -6533,9 +6572,15 @@ class OrbitMode:
         text_center(img, n["name"].upper(), (sx, sy - int(body_h * 0.18)),
                     max(0.55, scale * 0.95), C["fg"], 2)
         sub = "drop to delete" if is_trash else cluster_count_subtitle(n['files'])
+        # Iter 277: bounce the Orbit cluster subtitle on count change
+        # (skip trash — its sub is the static "drop to delete" hint).
+        if is_trash:
+            _obs = 1.0
+        else:
+            _obs = _cluster_bounce_scale(n["name"], len(n["files"]))
         text_center(img, sub,
                     (sx, sy + int(body_h * 0.30)),
-                    max(0.40, scale * 0.55), C["muted"])
+                    max(0.40, scale * 0.55) * _obs, C["muted"])
 
     def draw(self, img, hands, pinch_pos):
         self._tick_reset_anim()
