@@ -3058,6 +3058,14 @@ class FilesMode:
         # holds the extra paths consumed by _execute_move on drop.
         self.tagged = set()
         self.grabbed_bonus = []
+        # Iter 273: PINNED source filenames. Floats to the top of the
+        # source list regardless of sort mode. Persisted across runs
+        # via _PREFS so the "currently working on these" set survives
+        # a restart. Stored as filename strings (not Paths) so the
+        # JSON sidecar serialisation works trivially. Parity w/ web
+        # Iter 272.
+        raw_pinned = _PREFS.get("pinned", []) or []
+        self.pinned = set(str(n) for n in raw_pinned if n)
         # Iter 188: hand-driven LASSO multi-tag (parity w/ web Iter 187,
         # but using the index fingertip instead of a mouse). Q arms;
         # pinch-down starts the polygon, the fingertip writes points
@@ -3253,12 +3261,17 @@ class FilesMode:
     LOST_TOLERANCE = 12   # frames the grabbing hand can briefly disappear
 
     def _sort_files(self, files):
+        # Iter 273: pinned source files float to the top regardless of
+        # active sort mode. Primary sort key is the pin flag (1 for
+        # pinned -> sorts first since we negate), then the existing
+        # size / mtime / name comparator. Parity w/ web Iter 272.
+        pin_key = lambda p: 0 if p.name in self.pinned else 1
         if self.sort_mode == "size":
-            files.sort(key=lambda p: (-self._safe_size(p), p.name))
+            files.sort(key=lambda p: (pin_key(p), -self._safe_size(p), p.name))
         elif self.sort_mode == "mtime":
-            files.sort(key=lambda p: (-self._safe_mtime(p), p.name))
+            files.sort(key=lambda p: (pin_key(p), -self._safe_mtime(p), p.name))
         else:
-            files.sort(key=lambda p: p.name)
+            files.sort(key=lambda p: (pin_key(p), p.name))
 
     @staticmethod
     def _safe_size(p):
@@ -4244,6 +4257,19 @@ class FilesMode:
             name_col = tuple(int(c * ab * scrub_dim) for c in C["fg"])
             text(img, p.name, (x1 + 62, y1 + 26), 0.52, name_col)
             text(img, file_size_str(p), (x1 + 62, y1 + 46), 0.42, C["muted"])
+            # Iter 273: pin badge — small amber star at the row's far
+            # right edge so pinned rows read at a glance. Above the
+            # padlock to avoid overlap (pin = vertical center, lock
+            # = top-right). Parity w/ web Iter 272.
+            if p.name in self.pinned:
+                star_col = (124, 208, 255)  # accent
+                # Use a filled circle + ring as a stylized star marker
+                # (cv2 has no native star primitive and a text glyph
+                # would inherit the body font weirdly).
+                cv2.circle(img, (x2 - 18, y2 - 18), 5, star_col, -1,
+                           cv2.LINE_AA)
+                cv2.circle(img, (x2 - 18, y2 - 18), 8, star_col, 1,
+                           cv2.LINE_AA)
         # Iter 185: tag-count badge in the source header (right side, beside
         # the sort/filter chips) so the active tagged-batch size is always
         # visible even when the user has scrolled past the tagged rows.
@@ -8039,6 +8065,33 @@ class App:
                         SFX.click()
                 except OSError as e:
                     _set_undo_toast(f"{kind_label} failed: {e}")
+                    SFX.click()
+            elif k == ord('*'):
+                # Iter 273: PIN / UNPIN hovered source file. Pinned
+                # files float to the top regardless of sort mode.
+                # Persisted via _PREFS so the set survives restarts.
+                # Parity w/ web Iter 272.
+                if isinstance(mode, FilesMode):
+                    hit_path, hit_origin = mode._pointer_or_fallback(
+                        hands, source_only=True)
+                    if hit_path is None:
+                        _set_undo_toast("pin: source is empty")
+                        SFX.click()
+                    else:
+                        n = hit_path.name
+                        if n in mode.pinned:
+                            mode.pinned.discard(n)
+                            _set_undo_toast(f"unpinned '{n}'")
+                        else:
+                            mode.pinned.add(n)
+                            _set_undo_toast(f"pinned '{n}' to top")
+                        _PREFS["pinned"] = sorted(mode.pinned)
+                        prefs_save(_PREFS)
+                        # Re-sort so the pin takes visible effect now.
+                        mode._sort_files(mode.source_files)
+                        SFX.click()
+                else:
+                    _set_undo_toast("pin: switch to FILES mode first")
                     SFX.click()
             elif k in (ord('y'), ord('Y')):
                 # Iter 200: FILE LOCK — toggle lock on the source file
