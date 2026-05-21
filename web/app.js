@@ -2498,6 +2498,40 @@ function _flashSourceRow(fileName) {
   _DUP_FLASHES.set(fileName, performance.now());
 }
 
+// Iter 248: green halo + outer pulse on a freshly-arrived BEAM file.
+// Distinct from _DUP_FLASHES so the user can tell "this just arrived
+// from a peer" apart from "this is a local duplicate." Longer fade
+// (2200ms) and a bigger expanding ring since the user often wasn't
+// looking when the file landed.
+const _RECV_FLASHES = new Map();  // fileName -> startMs
+function _flashRecvRow(fileName) {
+  _RECV_FLASHES.set(fileName, performance.now());
+}
+// Autoscroll the source panel so a just-arrived file is on screen. If
+// the active filter hides the row we no-op rather than fight the
+// filter — the flash will still play when the filter is later cleared.
+function _autoScrollSourceTo(fileName) {
+  const src = CLUSTER_DEFS.find(c => c.name === "source");
+  if (!src) return;
+  const visible = Files.visibleSourceFiles(src);
+  const idx = visible.indexOf(fileName);
+  if (idx < 0) return;
+  const r = Files.sourceRect();
+  if (!r) return;
+  const padTop = 56, footerPad = 22, rowH = 28, gap = 6;
+  const usable = r.y2 - r.y1 - padTop - footerPad;
+  const maxRows = Math.max(1, Math.floor((usable + gap) / (rowH + gap)));
+  const total = visible.length;
+  const maxTop = Math.max(0, total - maxRows);
+  const top = Files.scroll.get(src) || 0;
+  if (idx >= top && idx < top + maxRows) return;
+  const newTop = (idx < top)
+    ? idx
+    : Math.min(maxTop, idx - maxRows + 1);
+  Files.scroll.set(src, newTop);
+  Files.scrollF.set(src, newTop);
+}
+
 // Iter 207: BROADCAST BEAM — send a source file across same-origin tabs
 // of air-control via BroadcastChannel. No backend, no server, no LAN
 // configuration. Open two tabs of the page, press B over a source file
@@ -2717,6 +2751,12 @@ if (_BEAM_CH) {
       if (Topo.initialized)  Topo.rebuildNodes();
       Toasts.push("beam in: " + finalName, "#a0ff7c", 1800);
       SFX.drop(1);
+      // Iter 248: highlight the arrival in the source list so the
+      // recipient can spot WHICH row just appeared in a long list
+      // (the beam-in arc shows the panel but not the row). Pair with
+      // an autoscroll so the row is on-screen during the flash.
+      _flashRecvRow(finalName);
+      _autoScrollSourceTo(finalName);
       // Iter 213: log the inbound transfer to ActivityLog so the L-key
       // history overlay shows the provenance (file arrived from another
       // tab via beam, not from a local pinch).
@@ -4039,6 +4079,39 @@ const Files = {
           ctx.restore();
         } else {
           _DUP_FLASHES.delete(file);
+        }
+      }
+      // Iter 248: green halo + expanding pulse for a row that just
+      // landed via BEAM. Outer ring grows past the row bounds during
+      // the first 0.6s so the arrival reads even out of the corner of
+      // the eye. Longer overall fade than DUP since the user may have
+      // been looking elsewhere when the file arrived.
+      const tr = _RECV_FLASHES.get(file);
+      if (tr != null) {
+        const ageS = (performance.now() - tr) / 1000;
+        if (ageS < 2.2) {
+          const a = 1 - ageS / 2.2;
+          ctx.save();
+          ctx.globalAlpha = 0.30 * a;
+          ctx.fillStyle = "#a0ff7c";
+          fillRound(x1, y, w, rowH, 6);
+          ctx.globalAlpha = Math.min(1, 0.9 * a + 0.15);
+          ctx.strokeStyle = "#a0ff7c";
+          ctx.lineWidth = 2;
+          strokeRound(x1 + 0.5, y + 0.5, w - 1, rowH - 1, 6);
+          // Expanding pulse ring during the first 0.6s.
+          if (ageS < 0.6) {
+            const p = ageS / 0.6;
+            const grow = 6 + 14 * p;
+            ctx.globalAlpha = (1 - p) * 0.75;
+            ctx.lineWidth = 1.5;
+            strokeRound(x1 - grow + 0.5, y - grow + 0.5,
+                        w + grow * 2 - 1, rowH + grow * 2 - 1,
+                        8 + grow * 0.6);
+          }
+          ctx.restore();
+        } else {
+          _RECV_FLASHES.delete(file);
         }
       }
     }
