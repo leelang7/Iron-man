@@ -289,6 +289,10 @@ class _LanShare:
         # needing an R press. GIL guarantees the int read/write is
         # atomic across the server thread + main thread.
         self.upload_seq = 0
+        # Iter 210: cached QR code (BGR ndarray) for the current URL,
+        # computed once per start() via cv2.QRCodeEncoder. Phone scans
+        # this instead of typing the IP into a browser.
+        self.qr_image = None
 
     @staticmethod
     def _lan_ip():
@@ -329,6 +333,25 @@ class _LanShare:
         if self.server is None:
             return False
         self.url = f"http://{self._lan_ip()}:{self.port}/"
+        # Iter 210: precompute the QR code image so the render loop just
+        # blits a cached ndarray. cv2.QRCodeEncoder returns a tiny tightly-
+        # packed binary matrix; upscale it nearest-neighbour to a usable
+        # phone-camera size (~180x180) before caching.
+        try:
+            enc = cv2.QRCodeEncoder_create()
+            qr_small = enc.encode(self.url)
+            if qr_small is not None and qr_small.size > 0:
+                qr_big = cv2.resize(qr_small, (180, 180),
+                                    interpolation=cv2.INTER_NEAREST)
+                # cv2 returns single-channel (or BGR); coerce to BGR so
+                # we can blit into the main img without channel mismatch.
+                if qr_big.ndim == 2:
+                    qr_big = cv2.cvtColor(qr_big, cv2.COLOR_GRAY2BGR)
+                self.qr_image = qr_big
+            else:
+                self.qr_image = None
+        except Exception:
+            self.qr_image = None
         self.thread = threading.Thread(target=self.server.serve_forever,
                                         daemon=True)
         self.thread.start()
@@ -347,6 +370,7 @@ class _LanShare:
             pass
         self.server = None
         self.thread = None
+        self.qr_image = None
         return True
 
 
@@ -5929,8 +5953,9 @@ class App:
         rx -= ws_bw + 10
         # Iter 208: LAN SHARE chip — present only while the HTTP server
         # is up. Shows the LAN URL so the user can read it off and type
-        # it into a phone on the same wifi (or scan it from a future QR
-        # code overlay).
+        # it into a phone on the same wifi.
+        # Iter 210: also paints a QR code panel below the chip so the
+        # phone can scan instead of typing.
         if _LAN_SHARE.is_on():
             ls_label = "LAN " + _LAN_SHARE.url
             (lw, _), _ = cv2.getTextSize(ls_label, cv2.FONT_HERSHEY_DUPLEX,
@@ -5946,6 +5971,42 @@ class App:
                          border_col, radius=10, thickness=2)
             text_center(img, ls_label, (rx - ls_bw // 2, 46),
                         0.42, C["good"], 1)
+            # Iter 210: QR panel anchored under the chip. White card with
+            # an accent border + 'SCAN ME' caption so the phone camera
+            # locks onto it quickly. Quiet zone (white margin around the
+            # code) is baked in by the panel padding.
+            qr = _LAN_SHARE.qr_image
+            if qr is not None and qr.size > 0:
+                qh, qw = qr.shape[:2]
+                pad = 10
+                panel_w = qw + pad * 2
+                panel_h = qh + pad * 2 + 22   # extra row for caption
+                panel_x1 = rx - panel_w
+                panel_y1 = 72
+                panel_x2 = panel_x1 + panel_w
+                panel_y2 = panel_y1 + panel_h
+                # White card
+                rounded_rect(img, (panel_x1, panel_y1),
+                             (panel_x2, panel_y2),
+                             (240, 240, 240), radius=10, thickness=-1)
+                rounded_rect(img, (panel_x1, panel_y1),
+                             (panel_x2, panel_y2),
+                             C["good"], radius=10, thickness=2)
+                # Blit QR — guard against out-of-bounds for tiny window sizes.
+                qx, qy = panel_x1 + pad, panel_y1 + pad
+                if (qx >= 0 and qy >= 0
+                        and qx + qw <= img.shape[1]
+                        and qy + qh <= img.shape[0]):
+                    img[qy:qy + qh, qx:qx + qw] = qr
+                # Caption — dark text on the white card.
+                cap = "SCAN ME"
+                (cap_w, _), _ = cv2.getTextSize(
+                    cap, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
+                cv2.putText(img, cap,
+                            (panel_x1 + (panel_w - cap_w) // 2,
+                             panel_y2 - 7),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.45,
+                            (20, 20, 20), 1, cv2.LINE_AA)
             rx -= ls_bw + 10
         if self.style:
             bw = 110
