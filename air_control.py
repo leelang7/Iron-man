@@ -621,6 +621,77 @@ class _LanShare:
 
 _LAN_SHARE = _LanShare()
 
+
+# Iter 291: idle SHA backfill daemon. Walks FILES_SOURCE every 1.5s
+# and hashes one file lacking a cached sha into _LAN_SHARE.file_shas.
+# Lets the dup-detection system (Iter 288) cover files that were
+# already present before the verification work landed — not just
+# files that arrived via /upload. Daemon thread so the main render
+# loop never blocks on the hash (cv2 is single-threaded otherwise).
+# Parity with web Iter 290. Files > IDLE_HASH_MAX_BYTES get an
+# empty-string sentinel so the loop doesn't thrash on them.
+_IDLE_HASH_INTERVAL_SEC = 1.5
+_IDLE_HASH_MAX_BYTES = 16 * 1024 * 1024
+_idle_hash_thread = None
+
+
+def _idle_hash_loop():
+    while True:
+        try:
+            time.sleep(_IDLE_HASH_INTERVAL_SEC)
+            if not FILES_SOURCE.exists():
+                continue
+            target = None
+            try:
+                for p in sorted(FILES_SOURCE.iterdir()):
+                    if not p.is_file():
+                        continue
+                    if p.name not in _LAN_SHARE.file_shas:
+                        target = p
+                        break
+            except OSError:
+                continue
+            if target is None:
+                continue
+            try:
+                if target.stat().st_size > _IDLE_HASH_MAX_BYTES:
+                    _LAN_SHARE.file_shas[target.name] = ""
+                    continue
+                h = hashlib.sha256()
+                with open(target, "rb") as f:
+                    for chunk in iter(lambda: f.read(64 * 1024), b""):
+                        h.update(chunk)
+                hex_ = h.hexdigest()
+                # Dup-against-existing check (parity w/ Iter 288's
+                # do_POST path).
+                for nm, sh in list(_LAN_SHARE.file_shas.items()):
+                    if sh == hex_ and nm != target.name:
+                        try:
+                            _LAN_SHARE.pending_dup_notices.append(
+                                (target.name, nm, hex_[:8])
+                            )
+                        except Exception:
+                            pass
+                        break
+                _LAN_SHARE.file_shas[target.name] = hex_
+            except OSError:
+                # File moved/deleted between iterdir + open; skip
+                # (will retry on next pass if it reappeared).
+                pass
+        except Exception:
+            # Never let the daemon thread die from a transient error.
+            pass
+
+
+def _ensure_idle_hash_thread():
+    global _idle_hash_thread
+    if _idle_hash_thread is not None and _idle_hash_thread.is_alive():
+        return
+    t = threading.Thread(target=_idle_hash_loop, daemon=True,
+                         name="idle-hash-backfill")
+    _idle_hash_thread = t
+    t.start()
+
 C = {
     "bg":       (24, 22, 30),
     "panel":    (40, 36, 50),
@@ -7033,6 +7104,16 @@ class App:
     def __init__(self, cam_index=CAM_INDEX, fast=False):
         ensure_workspace()
         ensure_files_workspace()
+        # Iter 291: start the idle SHA backfill daemon so existing
+        # source files get hashed into _LAN_SHARE.file_shas over time
+        # (one file / 1.5s on a background thread). Files that
+        # arrived before the verification system was added now flow
+        # into the dup-detection set without the user having to
+        # re-upload them.
+        try:
+            _ensure_idle_hash_thread()
+        except Exception:
+            pass
         self.cam_index = cam_index
         self.cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, W)
