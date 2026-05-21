@@ -5219,6 +5219,20 @@ class PaintMode:
         # the green recv flash on the just-saved row (parity w/ web
         # Iter 253).
         self._pending_autosave = None    # Path or None
+        # Iter 256: fade-out ghosts of recently-undone strokes (parity
+        # w/ web Iter 255). Each entry is {"stroke", "start"}; draw()
+        # paints them on top of the live canvas with decaying alpha
+        # so the user sees WHICH stroke just disappeared. Cleared as
+        # entries age past GHOST_LIFE_S.
+        self._ghost_strokes = []
+        self.GHOST_LIFE_S = 0.42
+
+    def _push_ghost(self, stroke):
+        if not stroke or len(stroke) < 2:
+            return
+        self._ghost_strokes.append({
+            "stroke": stroke, "start": time.time(),
+        })
 
     def _stamp_segment(self, p1, p2, color, width, alpha=1.0):
         """Bake one stroke segment onto self.canvas with a glow halo
@@ -5339,7 +5353,11 @@ class PaintMode:
         self._last_palm = False
         if rh.is_fist:
             if not self._last_fist and self.strokes:
-                self.strokes.pop()
+                # Iter 256: capture the popped stroke as a fade-out
+                # ghost so the user sees what got undone instead of a
+                # silent canvas snap.
+                popped = self.strokes.pop()
+                self._push_ghost(popped)
                 self._rebuild()
                 SFX.click()
             self._last_fist = True
@@ -5430,9 +5448,62 @@ class PaintMode:
                                 stroke[i][0], stroke[i][1], stroke[i][2],
                                 stroke_a)
 
+    def _render_ghosts(self, img):
+        """Iter 256: paint the recently-undone strokes onto `img` with a
+        fading alpha overlay (parity w/ web Iter 255). Each ghost gets a
+        per-stroke bounding-box stamp so the cost stays proportional to
+        what's visible, not full-frame. Aged entries cull in-place."""
+        if not self._ghost_strokes:
+            return
+        now = time.time()
+        surviving = []
+        for g in self._ghost_strokes:
+            age = now - g["start"]
+            if age >= self.GHOST_LIFE_S:
+                continue
+            stroke = g["stroke"]
+            if not stroke or len(stroke) < 2:
+                continue
+            t = age / self.GHOST_LIFE_S
+            fade = 1.0 - t
+            # Stroke color/width live on its second sample (matches the
+            # _rebuild convention); alpha lives on the first sample.
+            color = stroke[1][1]
+            width = stroke[1][2]
+            stroke_a = stroke[0][3] if len(stroke[0]) > 3 else 1.0
+            a_eff = max(0.0, min(1.0, stroke_a * fade * 0.85))
+            if a_eff < 0.02:
+                surviving.append(g)
+                continue
+            pts = [s[0] for s in stroke]
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            wt = max(1, int(width + 6 * t))  # slightly fattens as it dissolves
+            pad = wt + 8
+            bx1 = max(0, min(xs) - pad)
+            by1 = max(0, min(ys) - pad)
+            bx2 = min(W, max(xs) + pad)
+            by2 = min(H, max(ys) + pad)
+            if bx2 <= bx1 or by2 <= by1:
+                surviving.append(g)
+                continue
+            sub = img[by1:by2, bx1:bx2]
+            ov = sub.copy()
+            for i in range(1, len(pts)):
+                p1 = (pts[i - 1][0] - bx1, pts[i - 1][1] - by1)
+                p2 = (pts[i][0] - bx1,     pts[i][1] - by1)
+                cv2.line(ov, p1, p2, color, wt, cv2.LINE_AA)
+            cv2.addWeighted(ov, a_eff, sub, 1.0 - a_eff, 0, sub)
+            img[by1:by2, bx1:bx2] = sub
+            surviving.append(g)
+        self._ghost_strokes = surviving
+
     def draw(self, img, hands, pinch_pos):
         mask = self.canvas.any(axis=2)
         img[mask] = self.canvas[mask]
+        # Iter 256: overlay any fade-out ghosts AFTER the live canvas
+        # so they read on top while dissolving.
+        self._render_ghosts(img)
         # Palette: selected swatch gets a glow halo for instant readability.
         for i, col in enumerate(self.palette):
             cx = 360 + i * 60; cy = 110; r = 22
@@ -7527,7 +7598,11 @@ class App:
                 # everywhere else it undoes the last file op.
                 if isinstance(mode, PaintMode):
                     if mode.strokes:
-                        mode.strokes.pop()
+                        # Iter 256: ghost the popped stroke (parity w/
+                        # the fist-undo path) so Z and fist behave
+                        # identically — both fade the stroke out.
+                        popped = mode.strokes.pop()
+                        mode._push_ghost(popped)
                         mode._rebuild()
                     else:
                         _set_undo_toast("nothing to undo")
@@ -7551,6 +7626,11 @@ class App:
                 # Shift+Z: paint mode clears canvas, else drain undo stack.
                 if isinstance(mode, PaintMode):
                     n = len(mode.strokes)
+                    # Iter 256: ghost every cleared stroke so a Shift+Z
+                    # bulk wipe also dissolves gracefully instead of
+                    # snapping black (parity w/ web).
+                    for s in mode.strokes:
+                        mode._push_ghost(s)
                     mode.canvas[:] = 0
                     mode.strokes.clear()
                     mode.current = None
