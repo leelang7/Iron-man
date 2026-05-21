@@ -3766,6 +3766,17 @@ const Files = {
       ctx.font = "600 10px 'JetBrains Mono', monospace";
       ctx.fillText("◆ " + this.tagged.size + " tagged", r.x2 - 14, r.y1 + 42);
     }
+    // Iter 219: LOCK count chip on the right header row. Same amber as
+    // the DUPLICATE warning halo so the protection palette stays
+    // consistent. Right-aligned; offset further left when a tag count
+    // is also showing so they don't overlap.
+    if (this.locked.size > 0) {
+      ctx.fillStyle = "#ffd07c";
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      const lkLabel = "🔒 " + this.locked.size + " locked";
+      const yLine = r.y1 + (this.tagged.size > 0 ? 56 : 42);
+      ctx.fillText(lkLabel, r.x2 - 14, yLine);
+    }
     ctx.textAlign = "left";
     ctx.fillStyle = "#888";
     ctx.fillText(clusterCountSubtitle(src), r.x1 + 18, r.y1 + 42);

@@ -3650,11 +3650,16 @@ class FilesMode:
         # Iter 185: tag-count badge in the source header (right side, beside
         # the sort/filter chips) so the active tagged-batch size is always
         # visible even when the user has scrolled past the tagged rows.
+        # Iter 219: also a LOCK count chip on the right of the tagged chip
+        # so the user can confirm how many locked files are in source at
+        # a glance — particularly useful when AUTO-LOCK has just kicked
+        # in for a freshly-arrived .env / .key.
+        chip_x = self.SOURCE_RECT[0] + 24
         if self.tagged:
             tag_label = f"+{len(self.tagged)} tagged"
             (tw, _), _ = cv2.getTextSize(tag_label, cv2.FONT_HERSHEY_DUPLEX,
                                          0.40, 1)
-            tag_x1 = self.SOURCE_RECT[0] + 24
+            tag_x1 = chip_x
             tag_y1 = 132
             tag_x2 = tag_x1 + tw + 18
             tag_y2 = tag_y1 + 22
@@ -3664,6 +3669,31 @@ class FilesMode:
                          C["accent"], radius=6, thickness=1)
             text(img, tag_label, (tag_x1 + 9, tag_y1 + 16),
                  0.40, C["accent"], 1)
+            chip_x = tag_x2 + 8
+        if self.locked:
+            lk_label = f"{len(self.locked)} locked"
+            (lw, _), _ = cv2.getTextSize(lk_label, cv2.FONT_HERSHEY_DUPLEX,
+                                         0.40, 1)
+            lk_x1 = chip_x
+            lk_y1 = 132
+            lk_x2 = lk_x1 + lw + 26   # extra room for a tiny padlock glyph
+            lk_y2 = lk_y1 + 22
+            warn_col = (60, 200, 240)  # amber, same as DUPLICATE warning
+            rounded_rect(img, (lk_x1, lk_y1), (lk_x2, lk_y2),
+                         (28, 40, 50), radius=6, thickness=-1)
+            rounded_rect(img, (lk_x1, lk_y1), (lk_x2, lk_y2),
+                         warn_col, radius=6, thickness=1)
+            # Tiny padlock to the left of the count.
+            lg_x = lk_x1 + 8
+            lg_y = lk_y1 + 8
+            rounded_rect(img, (lg_x, lg_y + 3),
+                         (lg_x + 8, lg_y + 12),
+                         warn_col, radius=1, thickness=-1)
+            cv2.ellipse(img, (lg_x + 4, lg_y + 3),
+                        (3, 3), 0, 180, 360,
+                        warn_col, 1, cv2.LINE_AA)
+            text(img, lk_label, (lk_x1 + 20, lk_y1 + 16),
+                 0.40, warn_col, 1)
         # Iter 119: empty-state placeholder so an emptied source doesn't
         # look broken. Z restores any trashed files; R refreshes from disk.
         if not self.source_files:
