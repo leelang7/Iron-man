@@ -7359,6 +7359,11 @@ function applyMouseFallback(hands) {
 // rarely hit that.
 const History = {
   visible: false,
+  // Iter 282: live filter input. '/' arms (filterActive=true), typed
+  // chars narrow visible rows by file/from/to substring match, ESC
+  // clears + closes the input, Enter commits and stops swallowing keys.
+  filter: "",
+  filterActive: false,
   render() {
     if (!this.visible) return;
     ctx.fillStyle = "rgba(0,0,0,0.78)";
@@ -7382,22 +7387,53 @@ const History = {
     ctx.fillText("activity history", x + 28, y + 38);
     ctx.fillStyle = "#666";
     ctx.font = "11px 'JetBrains Mono', monospace";
-    ctx.fillText("press L or ? to close", x + cardW - 200, y + 38);
+    ctx.fillText("press L or ? to close   ·   '/' to filter",
+                 x + cardW - 300, y + 38);
+    // Iter 282: filter chip — visible whenever a filter is active OR
+    // armed (so the caret has somewhere to live during typing).
+    if (this.filter || this.filterActive) {
+      const caret = (this.filterActive
+                     && (Math.floor(performance.now() / 500) % 2 === 0))
+                  ? "_" : "";
+      const chip = "filter: " + this.filter + caret;
+      ctx.font = "11px 'JetBrains Mono', monospace";
+      const cw = ctx.measureText(chip).width;
+      ctx.fillStyle = "rgba(124, 214, 255, 0.12)";
+      fillRound(x + 28, y + 50, cw + 16, 20, 5);
+      ctx.strokeStyle = "rgba(124, 214, 255, 0.55)";
+      ctx.lineWidth = 1;
+      strokeRound(x + 28.5, y + 50.5, cw + 15, 19, 5);
+      ctx.fillStyle = "#7cd6ff";
+      ctx.fillText(chip, x + 36, y + 64);
+    }
 
-    const items = ActivityLog.items;
+    // Iter 282: apply filter — substring match (case-insensitive) on
+    // any filename in the row, or on from/to cluster names. Empty
+    // filter shows everything.
+    const f = this.filter;
+    const allItems = ActivityLog.items;
+    const items = f
+      ? allItems.filter(it =>
+          (it.fromName || "").toLowerCase().includes(f) ||
+          (it.toName || "").toLowerCase().includes(f) ||
+          (it.files || []).some(fn => (fn || "").toLowerCase().includes(f)))
+      : allItems;
     if (!items.length) {
       ctx.fillStyle = "#888";
       ctx.font = "12px 'JetBrains Mono', monospace";
-      ctx.fillText("no recorded activity yet", x + 28, y + 80);
+      ctx.fillText(
+        f ? "no rows match '" + f + "'" : "no recorded activity yet",
+        x + 28, y + 100);
       return;
     }
+    const headOff = (this.filter || this.filterActive) ? 28 : 0;
     const rowH = 26;
-    const maxRows = Math.floor((cardH - 78) / rowH);
+    const maxRows = Math.floor((cardH - 78 - headOff) / rowH);
     const now = Date.now();
     ctx.font = "11px 'JetBrains Mono', monospace";
     for (let i = 0; i < Math.min(items.length, maxRows); i++) {
       const it = items[i];
-      const ry = y + 72 + i * rowH;
+      const ry = y + 72 + headOff + i * rowH;
       // Zebra rows for readability
       if (i % 2 === 0) {
         ctx.fillStyle = "rgba(255,255,255,0.025)";
@@ -7680,13 +7716,63 @@ addEventListener("keydown", async (e) => {
       return;
     }
   }
+  // Iter 282: History filter intercept. Mirrors the Files filter chain
+  // — '/' while the L overlay is open arms the buffer, typed chars
+  // narrow the visible rows, Enter commits + closes the input,
+  // Backspace deletes, Esc clears + closes. While armed, all printable
+  // keys feed the filter (so '/' inside the buffer doesn't toggle
+  // sound mute, etc.).
+  if (History.visible && History.filterActive) {
+    if (e.key === "Escape") {
+      History.filterActive = false;
+      History.filter = "";
+      SFX.click();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      History.filterActive = false;
+      SFX.click();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Backspace") {
+      History.filter = History.filter.slice(0, -1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      History.filter += e.key.toLowerCase();
+      e.preventDefault();
+      return;
+    }
+  }
+  if (History.visible && e.key === "/" && !e.ctrlKey && !e.metaKey
+      && !e.altKey) {
+    // Arm filter input. Don't fall through to the global "/" handler
+    // (which would toggle sound mute).
+    History.filterActive = true;
+    SFX.click();
+    e.preventDefault();
+    return;
+  }
   // ESC: universal "close whatever modal is open". Falls through to no-op
   // when nothing is open so the browser's default Esc behavior still works
   // for the user (e.g. exiting fullscreen).
   if (e.key === "Escape") {
     let consumed = false;
     if (Help.visible)    { Help.visible = false; consumed = true; }
-    if (History.visible) { History.visible = false; consumed = true; }
+    if (History.visible) {
+      // Iter 282: ESC inside the History overlay should close the
+      // filter input first (handled by the filter intercept above
+      // when filterActive); the layered fall-through here closes the
+      // overlay itself. Reset filter state on close so a re-opened
+      // overlay starts fresh.
+      History.visible = false;
+      History.filterActive = false;
+      History.filter = "";
+      consumed = true;
+    }
     if (Preview.visible) { Preview.close(); consumed = true; }
     // Iter 187: cancel an in-progress lasso BEFORE the filter/tag layers
     // so a mid-draw user pressing Esc abandons the polygon without
@@ -7778,6 +7864,12 @@ addEventListener("keydown", async (e) => {
     } else {
       History.visible = !History.visible;
       if (History.visible) Help.visible = false;
+      // Iter 282: reset filter state on close so a re-opened overlay
+      // starts fresh.
+      if (!History.visible) {
+        History.filterActive = false;
+        History.filter = "";
+      }
       SFX.click();
     }
     return;
