@@ -7171,9 +7171,59 @@ addEventListener("keydown", async (e) => {
     // other file. In demo mode (no FSA workspace) the filename is added
     // to the in-memory cluster only; with a workspace, the PNG hits disk
     // via the existing importBlobToSource pipeline.
+    //
+    // Iter 244: in PAINT mode, save just the brush strokes onto a
+    // transparent layer named paint_<ts>.png. Parity with cv2 Iter 234,
+    // which writes the bare paint backing layer. The camera feed,
+    // palette swatches, cursor preview, mode legend, and HUD chrome
+    // are all omitted so the result is a clean, reusable stroke
+    // artifact instead of a full-viewport screenshot.
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const name = "screenshot_" + stamp + ".png";
-    canvas.toBlob(async (blob) => {
+    const isPaintMode = MODES[modeIdx] === "PAINT";
+    const hasStrokes = isPaintMode && Paint.strokes.some(s => s.length >= 2);
+    const name = (isPaintMode && hasStrokes)
+      ? "paint_" + stamp + ".png"
+      : "screenshot_" + stamp + ".png";
+
+    // Build the source canvas: bare strokes for PAINT (when there's
+    // something to save), full viewport otherwise.
+    let srcCanvas = canvas;
+    if (isPaintMode && hasStrokes) {
+      const off = document.createElement("canvas");
+      off.width = canvas.width;
+      off.height = canvas.height;
+      const octx = off.getContext("2d");
+      octx.lineCap = "round";
+      octx.lineJoin = "round";
+      // Glow halo pass (mirrors Paint.render so the saved PNG matches
+      // what the user sees on canvas, minus the camera/HUD backdrop).
+      octx.save();
+      octx.globalCompositeOperation = "lighter";
+      for (const s of Paint.strokes) {
+        if (s.length < 2) continue;
+        octx.strokeStyle = s[0].c;
+        octx.globalAlpha = 0.35;
+        octx.lineWidth = (s[0].w || 4) + 6;
+        octx.beginPath();
+        octx.moveTo(s[0].x, s[0].y);
+        for (let i = 1; i < s.length; i++) octx.lineTo(s[i].x, s[i].y);
+        octx.stroke();
+      }
+      octx.restore();
+      // Foreground pass.
+      for (const s of Paint.strokes) {
+        if (s.length < 2) continue;
+        octx.strokeStyle = s[0].c;
+        octx.lineWidth = s[0].w || 4;
+        octx.beginPath();
+        octx.moveTo(s[0].x, s[0].y);
+        for (let i = 1; i < s.length; i++) octx.lineTo(s[i].x, s[i].y);
+        octx.stroke();
+      }
+      srcCanvas = off;
+    }
+
+    srcCanvas.toBlob(async (blob) => {
       if (!blob) {
         Toasts.push("screenshot failed (toBlob null)", "#ff7c8a", 1500);
         SFX.click(); return;
