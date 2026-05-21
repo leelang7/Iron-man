@@ -2782,6 +2782,16 @@ class FilesMode:
         self.lasso_drawing = False
         self.lasso_points = []
         self.lasso_hand = None        # "Left" / "Right" — the hand writing
+        # Iter 220: TWO-PINCH DUPLICATE gesture. When hand A fresh-pinches
+        # a source file AND hand B also fresh-pinches on the same file
+        # within DUP_WINDOW_SEC, cancel the grab and copy the file
+        # (with a '(copy)' suffix) instead. Two hands saying YES for a
+        # protected, intentional duplicate. self._grab_start_t timestamps
+        # the grab so the active-grab block can detect the second pinch
+        # in the same window.
+        self._grab_start_t = 0.0
+        self._dup_flash = None    # (path, ts) — yellow halo on the duped row
+        self.DUP_WINDOW_SEC = 0.25
         # Iter 199: TIMELINE SCRUBBER (parity w/ web Iter 198). 0.0 = off,
         # all rows full brightness. >0 dims source rows older than the
         # corresponding mtime threshold to 35% alpha. Nudge via ',' and
@@ -3180,6 +3190,40 @@ class FilesMode:
         finally:
             self.grabbed_bonus = []
 
+    def _execute_duplicate(self, src):
+        """Iter 220: copy `src` into source/ with a '(copy)' suffix. No
+        undo entry (Z is for moves, not creates); user can manually
+        trash the copy if mistaken. Skips locked files since LOCK
+        protection includes 'don't help me make accidental copies'."""
+        if not src or not src.exists():
+            return
+        if src in self.locked:
+            _set_undo_toast(f"duplicate refused: '{src.name}' is locked")
+            SFX.click()
+            return
+        stem = src.stem
+        suf = src.suffix
+        candidate = FILES_SOURCE / f"{stem} (copy){suf}"
+        i = 2
+        while candidate.exists():
+            candidate = FILES_SOURCE / f"{stem} (copy {i}){suf}"
+            i += 1
+            if i > 100:
+                _set_undo_toast("duplicate: ran out of unique names")
+                SFX.click()
+                return
+        try:
+            shutil.copy2(str(src), str(candidate))
+            self.refresh()
+            self._dup_flash = (candidate, time.time())
+            push_activity("source", "source-copy",
+                          [candidate.name], "move")
+            _set_undo_toast(f"duplicated -> {candidate.name}")
+            SFX.drop()
+        except OSError as e:
+            _set_undo_toast(f"duplicate failed: {e}")
+            SFX.click()
+
     def _execute_trash(self, src, name, col, rect):
         x1, y1, x2, y2 = rect
         # Iter 185: bonus files trashed alongside the main one.
@@ -3418,6 +3462,10 @@ class FilesMode:
                         self.grabbed_by = h
                         self.drag_pos = pos[h]
                         self.drag_vel = None
+                        # Iter 220: stamp grab start so the active-grab
+                        # block can detect a TWO-PINCH DUPLICATE within
+                        # DUP_WINDOW_SEC of this moment.
+                        self._grab_start_t = time.time()
                         # Iter 185: tag-batch resolution at grab time.
                         # If the grabbed file is part of the tagged set AND
                         # we're grabbing from source, carry every other
@@ -3442,6 +3490,33 @@ class FilesMode:
 
         # --- still grabbing: identity-track the grab hand by proximity ---
         elif self.grabbed_path is not None:
+            # Iter 220: TWO-PINCH DUPLICATE detection. If the OTHER hand
+            # fresh-pinches on the same source file within DUP_WINDOW_SEC
+            # of this grab starting, cancel the grab and copy the file
+            # instead. 'Two hands say YES' confirmation gesture.
+            grab_age = time.time() - self._grab_start_t
+            if (grab_age < self.DUP_WINDOW_SEC
+                    and self.grabbed_from == "source"
+                    and self.grabbed_by in ("Left", "Right")):
+                other = "Right" if self.grabbed_by == "Left" else "Left"
+                if (pinch[other] and not self.last_pinch[other]
+                        and pos[other] is not None):
+                    p2, o2 = self._hit_test_grab(pos[other])
+                    if p2 == self.grabbed_path and o2 == "source":
+                        # Cancel the grab; duplicate the file.
+                        duped = self.grabbed_path
+                        self.grabbed_path = None
+                        self.grabbed_from = None
+                        self.grabbed_by = None
+                        self.drag_pos = None
+                        self.drag_vel = None
+                        self.grabbed_bonus = []
+                        self._execute_duplicate(duped)
+                        # Update last_pinch so the duplicate gesture
+                        # doesn't immediately re-trigger a new grab.
+                        for h in ("Left", "Right"):
+                            self.last_pinch[h] = pinch[h]
+                        return pos["Right"] or pos["Left"]
             cands = [hands[h] for h in ("Left", "Right") if hands[h] is not None]
             if not cands:
                 # No hand visible at all -> grace; keep grab alive briefly
@@ -3602,6 +3677,23 @@ class FilesMode:
             is_locked = p in self.locked
             col = C["panelHi"] if is_drag else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=10, thickness=-1)
+            # Iter 220: brief yellow halo on a freshly-duplicated row so
+            # the user sees which copy just appeared. Fades over 0.9s.
+            if (self._dup_flash is not None
+                    and self._dup_flash[0] == p):
+                age = time.time() - self._dup_flash[1]
+                if age < 0.9:
+                    a = 1.0 - (age / 0.9)
+                    overlay = img.copy()
+                    rounded_rect(overlay, (x1, y1), (x2, y2),
+                                 (60, 200, 240), radius=10, thickness=-1)
+                    cv2.addWeighted(overlay, 0.35 * a, img,
+                                    1 - 0.35 * a, 0, img)
+                    rounded_rect(img, (x1 + 1, y1 + 1),
+                                 (x2 - 1, y2 - 1),
+                                 (60, 200, 240), radius=10, thickness=2)
+                else:
+                    self._dup_flash = None
             # Iter 200: lock badge — small padlock glyph on the right edge.
             # Renders BEFORE the tag ring so the tag ring overdraws the
             # corner cleanly when both are set.
@@ -6239,6 +6331,7 @@ class App:
             ("Q", "lasso: pinch-draw a freeform polygon over source rows"),
             (",  .  ;", "timeline scrubber nudge / reset (dim older rows)"),
             ("Y", "lock / unlock source file (blocks accidental grab)"),
+            ("two-pinch", "both hands pinch same source row -> duplicate"),
             ("K", "screenshot the viewport into source as a PNG"),
             ("B", "toggle LAN HTTP share (browse workspace from phone)"),
             ("[ / ]", "darken / brighten camera feed"),
