@@ -2773,8 +2773,7 @@ class FilesMode:
         # protected. A locked file refuses the pinch grab entirely (with a
         # "locked - press Y to unlock" toast) so an accidental pinch over
         # a sensitive row can't kick off a dispatch at all. Lock icon
-        # renders on the right edge of the row. Session-local — locks
-        # reset on reload.
+        # renders on the right edge of the row.
         self.locked = set()
         # Iter 214: periodic external-change poll. The LAN upload path
         # already bumps a counter to force a refresh; this catches the
@@ -2784,12 +2783,18 @@ class FilesMode:
         # Cheap: a single iterdir() every 2 seconds.
         self._disk_poll_t = 0.0
         self._disk_poll_interval = 2.0
-        # Iter 201: AUTO-LOCK heuristic — files with extensions like
-        # .env / .key / .pem are protected by default on every refresh.
-        # _user_touched_locks tracks files the user has explicitly toggled
-        # so subsequent refreshes don't undo their choice (unlock an .env
-        # once and it stays unlocked even if FilesMode.refresh re-scans).
-        self._user_touched_locks = set()
+        # Iter 201 / 217: AUTO-LOCK heuristic + persistent user overrides.
+        # The base disposition comes from the file's extension
+        # (SENSITIVE_EXTENSIONS auto-locks). Two override sets stored in
+        # _PREFS as basename lists capture explicit user intent on top:
+        #   manually_locked   - user LOCKED a file the heuristic wouldn't
+        #   manually_unlocked - user UNLOCKED a file the heuristic would
+        # Y toggles update these sets and persist them so reloads keep
+        # the user's lock decisions.
+        self.manually_locked = set(
+            _PREFS.get("manually_locked", []) or [])
+        self.manually_unlocked = set(
+            _PREFS.get("manually_unlocked", []) or [])
 
     def visible_source_files(self):
         if not self.filter:
@@ -2998,19 +3003,23 @@ class FilesMode:
         # it here keeps the scrollbar accurate on the very next render.
         if hasattr(self, "_source_visible_window"):
             self._source_visible_window()
-        # Iter 201: re-apply AUTO-LOCK heuristic on every refresh. Files
-        # in SENSITIVE_EXTENSIONS that the user hasn't explicitly toggled
-        # get added to self.locked. Once the user presses Y on a file,
-        # its path joins _user_touched_locks so subsequent refreshes
-        # respect their choice in either direction.
+        # Iter 201 / 217: recompute self.locked from scratch on every
+        # refresh using the override sets persisted in _PREFS:
+        #   ext in SENSITIVE AND name NOT in manually_unlocked -> locked
+        #   name in manually_locked                            -> locked
+        #   else                                               -> unlocked
+        # Replacing self.locked entirely (instead of mutating) means
+        # files that have left source automatically drop out, no
+        # separate cleanup pass needed.
+        new_locked = set()
         for p in self.source_files:
-            if p in self._user_touched_locks:
-                continue
-            if p.suffix.lower() in SENSITIVE_EXTENSIONS:
-                self.locked.add(p)
-        # Drop any stale lock entries for files that have left source.
-        existing = set(self.source_files)
-        self.locked = {p for p in self.locked if p in existing}
+            n = p.name
+            ext = p.suffix.lower()
+            if ext in SENSITIVE_EXTENSIONS and n not in self.manually_unlocked:
+                new_locked.add(p)
+            elif n in self.manually_locked:
+                new_locked.add(p)
+        self.locked = new_locked
 
     def _source_visible_window(self):
         """Returns (visible_files, max_rows, top_index) for the source panel.
@@ -6845,16 +6854,39 @@ class App:
                         _set_undo_toast("lock: hover a source row first")
                         SFX.click()
                     else:
-                        if hit_path in mode.locked:
+                        # Iter 217: update the persistent override sets
+                        # instead of just mutating self.locked. The Y
+                        # toggle flips effective state and remembers the
+                        # user's choice across sessions.
+                        name = hit_path.name
+                        ext = hit_path.suffix.lower()
+                        is_sensitive = ext in SENSITIVE_EXTENSIONS
+                        was_locked = hit_path in mode.locked
+                        if was_locked:
+                            # Goal: unlock. Drop from manually_locked; if
+                            # the heuristic would re-lock, add to
+                            # manually_unlocked to override.
+                            mode.manually_locked.discard(name)
+                            if is_sensitive:
+                                mode.manually_unlocked.add(name)
                             mode.locked.discard(hit_path)
-                            _set_undo_toast(f"unlocked '{hit_path.name}'")
+                            _set_undo_toast(f"unlocked '{name}'")
                         else:
+                            # Goal: lock. Drop from manually_unlocked; if
+                            # the heuristic wouldn't auto-lock, add to
+                            # manually_locked to remember.
+                            mode.manually_unlocked.discard(name)
+                            if not is_sensitive:
+                                mode.manually_locked.add(name)
                             mode.locked.add(hit_path)
-                            _set_undo_toast(f"locked '{hit_path.name}'")
-                        # Iter 201: remember the user touched this lock so
-                        # the AUTO-LOCK heuristic on refresh respects the
-                        # choice (won't re-lock an explicitly unlocked .env).
-                        mode._user_touched_locks.add(hit_path)
+                            _set_undo_toast(f"locked '{name}'")
+                        # Persist the override sets so the next launch
+                        # honours this Y press.
+                        _PREFS["manually_locked"] = sorted(
+                            mode.manually_locked)
+                        _PREFS["manually_unlocked"] = sorted(
+                            mode.manually_unlocked)
+                        prefs_save(_PREFS)
                         SFX.click()
             elif k in (ord('q'), ord('Q')):
                 # Iter 188: arm LASSO multi-tag. Pinch-down starts the

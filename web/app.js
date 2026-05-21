@@ -2069,23 +2069,27 @@ const SENSITIVE_EXTENSIONS = new Set([
   ".secret", ".asc", ".keystore", ".jks",
 ]);
 
-// Apply the auto-lock heuristic to the current source-cluster files,
-// honouring user toggles via Files._userTouchedLocks. Called whenever the
-// source list changes (workspace attach, demo init, real-FS refresh,
-// drag-drop import). Drops stale locks for files that have left source.
+// Iter 217: rebuild Files.locked from scratch each call using the
+// persisted override sets:
+//   ext in SENSITIVE AND name NOT in manuallyUnlocked -> locked
+//   name in manuallyLocked                            -> locked
+//   else                                              -> unlocked
+// Replacing locked entirely (instead of mutating) means files that
+// have left source automatically drop out — no separate cleanup pass.
 function applyAutoLock() {
   const src = CLUSTER_DEFS.find(c => c.name === "source");
   if (!src) return;
+  const next = new Set();
   for (const f of src.files) {
-    if (Files._userTouchedLocks.has(f)) continue;
     const dot = f.lastIndexOf(".");
     const ext = dot >= 0 ? f.slice(dot).toLowerCase() : "";
-    if (SENSITIVE_EXTENSIONS.has(ext)) Files.locked.add(f);
+    const sens = SENSITIVE_EXTENSIONS.has(ext);
+    if ((sens && !Files.manuallyUnlocked.has(f))
+        || Files.manuallyLocked.has(f)) {
+      next.add(f);
+    }
   }
-  const existing = new Set(src.files);
-  for (const f of [...Files.locked]) {
-    if (!existing.has(f)) Files.locked.delete(f);
-  }
+  Files.locked = next;
 }
 
 function _ageBrightness(mtime) {
@@ -3118,12 +3122,16 @@ const Files = {
   tagged: new Set(),
   // Iter 200: FILE LOCK — pinching a locked source file refuses to start
   // a grab, so an accidental pinch over a sensitive row can't dispatch.
-  // Y toggles the lock on the file under any pointer. Session-local.
+  // Y toggles the lock on the file under any pointer.
   locked: new Set(),
-  // Iter 201: AUTO-LOCK heuristic — sensitive extensions get locked by
-  // default on every refresh. _userTouchedLocks remembers files the user
-  // has explicitly toggled so refresh doesn't undo their choice.
-  _userTouchedLocks: new Set(),
+  // Iter 201 / 217: AUTO-LOCK heuristic + persistent overrides. The base
+  // disposition is decided by extension (SENSITIVE_EXTENSIONS auto-
+  // locks). Two override sets persisted via Prefs capture user intent
+  // on top of that — Y toggle flips between (re-)locking and unlocking
+  // and updates whichever set is appropriate so reloads keep the
+  // user's choices.
+  manuallyLocked:   new Set(Prefs.get("manually_locked", []) || []),
+  manuallyUnlocked: new Set(Prefs.get("manually_unlocked", []) || []),
   visibleSourceFiles(src) {
     if (!this.filter) return src.files;
     const q = this.filter;
@@ -6686,16 +6694,31 @@ addEventListener("keydown", async (e) => {
       Toasts.push("lock: hover a source row first", "#888", 1100);
       SFX.click(); return;
     }
-    if (Files.locked.has(hit.file)) {
-      Files.locked.delete(hit.file);
-      Toasts.push("unlocked '" + hit.file + "'", "#7cd6ff", 1200);
+    // Iter 217: update the persistent override sets so the Y press
+    // survives a reload. State machine:
+    //   was locked   -> goal unlock. Drop from manuallyLocked; if the
+    //                    heuristic would re-lock, add to manuallyUnlocked.
+    //   was unlocked -> goal lock. Drop from manuallyUnlocked; if the
+    //                    heuristic wouldn't auto-lock, add to manuallyLocked.
+    const name = hit.file;
+    const dot = name.lastIndexOf(".");
+    const ext = dot >= 0 ? name.slice(dot).toLowerCase() : "";
+    const sens = SENSITIVE_EXTENSIONS.has(ext);
+    const wasLocked = Files.locked.has(name);
+    if (wasLocked) {
+      Files.manuallyLocked.delete(name);
+      if (sens) Files.manuallyUnlocked.add(name);
+      Files.locked.delete(name);
+      Toasts.push("unlocked '" + name + "'", "#7cd6ff", 1200);
     } else {
-      Files.locked.add(hit.file);
-      Toasts.push("locked '" + hit.file + "'", "#ffd07c", 1200);
+      Files.manuallyUnlocked.delete(name);
+      if (!sens) Files.manuallyLocked.add(name);
+      Files.locked.add(name);
+      Toasts.push("locked '" + name + "'", "#ffd07c", 1200);
     }
-    // Iter 201: remember the user explicitly touched this lock so the
-    // AUTO-LOCK heuristic on next applySort doesn't undo it.
-    Files._userTouchedLocks.add(hit.file);
+    // Persist so the next page load honours this Y press.
+    Prefs.set("manually_locked",   [...Files.manuallyLocked].sort());
+    Prefs.set("manually_unlocked", [...Files.manuallyUnlocked].sort());
     SFX.click();
   }
   else if (k === "a") {
