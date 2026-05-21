@@ -153,44 +153,76 @@ def _parse_multipart_upload(rfile, content_type, content_length):
 # at phone visitors. Has both a 'browse source/archive/keep' nav and an
 # upload form that posts back to /upload — the upload lands as a new
 # file in source/.
-_LAN_LANDING_HTML = b"""<!doctype html>
-<html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>air-control / LAN share</title>
-<style>
-  body{font-family:-apple-system,system-ui,'JetBrains Mono',monospace;
-       background:#000;color:#eee;margin:0;padding:24px;
-       letter-spacing:.04em}
-  h1{font-size:14px;color:#7cd6ff;text-transform:lowercase;letter-spacing:.18em;
-     margin:0 0 18px}
-  ul{list-style:none;padding:0;margin:0 0 28px}
-  li{margin:6px 0}
-  a{color:#a0ff7c;text-decoration:none;border-bottom:1px solid rgba(160,255,124,.3)}
-  a:hover{color:#fff}
-  form{padding:16px;border:1px solid rgba(124,214,255,.4);border-radius:6px;
-       background:rgba(124,214,255,.04)}
-  input[type=file]{color:#bbb}
-  button{background:#7cd6ff;color:#000;border:0;padding:8px 16px;
-         font:600 12px/1 'JetBrains Mono',monospace;cursor:pointer;
-         letter-spacing:.12em;text-transform:uppercase;border-radius:3px;
-         margin-top:10px}
-  .ok{color:#a0ff7c}
-  .err{color:#ff7c8a}
-  .muted{color:#666;font-size:11px}
-</style></head><body>
-<h1>air-control / LAN share</h1>
-<ul>
-  <li><a href="source/">source/</a></li>
-  <li><a href="archive/">archive/</a></li>
-  <li><a href="keep/">keep/</a></li>
-</ul>
-<form method="POST" action="/upload" enctype="multipart/form-data">
-  <div>upload a file (lands in source/)</div>
-  <p><input type="file" name="file" required></p>
-  <button type="submit">UPLOAD</button>
-</form>
-<p class="muted">read-only access to archive/keep. write access via /upload only.</p>
-</body></html>"""
+# Iter 224: built dynamically so we can append a 'Recent uploads' list
+# from _LAN_SHARE.recent_uploads. Phone visitors see what's already
+# arrived in source, useful confirmation feedback.
+def _lan_landing_html():
+    import html as _html
+    rows = []
+    now = time.time()
+    for entry in reversed(list(_LAN_SHARE.recent_uploads)):
+        age = now - entry.get("ts", now)
+        if age < 60:
+            age_str = f"{int(age)}s ago"
+        elif age < 3600:
+            age_str = f"{int(age / 60)}m ago"
+        else:
+            age_str = f"{int(age / 3600)}h ago"
+        size_kb = max(1, int(entry.get("size", 0) / 1024))
+        rows.append(
+            f"<li><span class='nm'>{_html.escape(entry.get('name', '?'))}</span>"
+            f" <span class='muted'>· {size_kb} KB · "
+            f"{_html.escape(entry.get('ip', '?'))} · {age_str}</span></li>"
+        )
+    recent_block = (
+        f"<h2>recent uploads</h2><ul class='recent'>{''.join(rows)}</ul>"
+        if rows else ""
+    )
+    body = (
+        "<!doctype html>"
+        "<html><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<title>air-control / LAN share</title>"
+        "<style>"
+        "body{font-family:-apple-system,system-ui,'JetBrains Mono',monospace;"
+        "background:#000;color:#eee;margin:0;padding:24px;"
+        "letter-spacing:.04em}"
+        "h1{font-size:14px;color:#7cd6ff;text-transform:lowercase;"
+        "letter-spacing:.18em;margin:0 0 18px}"
+        "h2{font-size:11px;color:#a0ff7c;text-transform:lowercase;"
+        "letter-spacing:.18em;margin:28px 0 10px}"
+        "ul{list-style:none;padding:0;margin:0 0 28px}"
+        "li{margin:6px 0}"
+        "a{color:#a0ff7c;text-decoration:none;"
+        "border-bottom:1px solid rgba(160,255,124,.3)}"
+        "a:hover{color:#fff}"
+        "form{padding:16px;border:1px solid rgba(124,214,255,.4);"
+        "border-radius:6px;background:rgba(124,214,255,.04)}"
+        "input[type=file]{color:#bbb}"
+        "button{background:#7cd6ff;color:#000;border:0;padding:8px 16px;"
+        "font:600 12px/1 'JetBrains Mono',monospace;cursor:pointer;"
+        "letter-spacing:.12em;text-transform:uppercase;border-radius:3px;"
+        "margin-top:10px}"
+        ".muted{color:#666;font-size:11px}"
+        ".recent .nm{color:#dcdcdc}"
+        "</style></head><body>"
+        "<h1>air-control / LAN share</h1>"
+        "<ul>"
+        "<li><a href=\"source/\">source/</a></li>"
+        "<li><a href=\"archive/\">archive/</a></li>"
+        "<li><a href=\"keep/\">keep/</a></li>"
+        "</ul>"
+        "<form method=\"POST\" action=\"/upload\" enctype=\"multipart/form-data\">"
+        "<div>upload a file (lands in source/)</div>"
+        "<p><input type=\"file\" name=\"file\" required></p>"
+        "<button type=\"submit\">UPLOAD</button>"
+        "</form>"
+        + recent_block +
+        "<p class=\"muted\">read-only access to archive/keep. "
+        "write access via /upload only.</p>"
+        "</body></html>"
+    )
+    return body.encode("utf-8")
 
 
 class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
@@ -202,10 +234,13 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
         # Iter 209: serve a small landing HTML at "/" instead of the raw
         # directory listing. Browsing into source/ etc. still falls through
         # to SimpleHTTPRequestHandler for real listings + downloads.
+        # Iter 224: regenerated each visit so the embedded 'Recent uploads'
+        # list reflects the live deque.
         if self.path in ("/", "/index.html"):
-            body = _LAN_LANDING_HTML
+            body = _lan_landing_html()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -283,6 +318,18 @@ class _QuietHttpHandler(http.server.SimpleHTTPRequestHandler):
                 _LAN_SHARE.clients.popitem(last=False)
         except Exception:
             pass
+        # Iter 224: append to rolling uploads log so the landing page
+        # can render a 'Recent uploads' list. Phone visitor sees their
+        # own pushes confirmed + any other uploaders' arrivals.
+        try:
+            _LAN_SHARE.recent_uploads.append({
+                "ts": time.time(),
+                "ip": client,
+                "name": target.name,
+                "size": len(data),
+            })
+        except Exception:
+            pass
         body = (
             f"<!doctype html><html><body style='font-family:monospace;"
             f"background:#000;color:#a0ff7c;padding:24px'>"
@@ -320,6 +367,10 @@ class _LanShare:
         # files. Capped at 6 entries; oldest drops. OrderedDict so the
         # render order is insertion order (newest at the bottom).
         self.clients = OrderedDict()
+        # Iter 224: rolling recent-uploads log. Each entry is
+        # {ts, ip, name, size}. Capped at 10. Rendered into the landing
+        # page so phone visitors see what's already arrived in source.
+        self.recent_uploads = deque(maxlen=10)
 
     @staticmethod
     def _lan_ip():
@@ -399,6 +450,7 @@ class _LanShare:
         self.thread = None
         self.qr_image = None
         self.clients = OrderedDict()
+        self.recent_uploads.clear()
         return True
 
 
