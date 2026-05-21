@@ -7303,6 +7303,30 @@ class App:
                             fm.flash_recv(entry.get("name"))
                 except Exception:
                     pass
+                # Iter 258: 3D arrival pulse (parity w/ web Iter 257).
+                # Without this the recipient gets zero visible feedback
+                # for inbound files when they're in ORBIT — the toast
+                # mentions "LAN upload received" but you can't tell
+                # which folder grew. Push a shockwave at the projected
+                # source-cluster screen pos so the eye is drawn to it.
+                try:
+                    cur = self.modes[self.mode_i]
+                    if isinstance(cur, OrbitMode):
+                        src_node = next(
+                            (n for n in cur.nodes
+                             if n.get("name") == "source"), None)
+                        if src_node is not None:
+                            sx, sy, _sz, _ss = cur._project(src_node["pos"])
+                            push_shockwave((sx, sy),
+                                           C["good"], r1=90, life=0.72,
+                                           width=2)
+                            try:
+                                cur.parts.burst((sx, sy),
+                                                C["good"], n=18)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
             # Iter 254: consume PaintMode's auto-save-before-clear flag.
