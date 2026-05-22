@@ -4451,12 +4451,62 @@ class FilesMode:
         # Iter 199: resolve the timeline-scrubber threshold once per
         # frame so each source row can dim itself if older than the cutoff.
         scrub_threshold = self._timeline_threshold()
+        # Iter 297: pre-compute "hovered card's sha + path" so the
+        # per-card loop can draw a dashed amber outline on byte-equal
+        # siblings. Parity with web Iter 296. Cheap: one hit-test +
+        # one dict lookup. Skipped when carrying or no hand tips,
+        # and when the dup set is empty.
+        hover_dup_sha = None
+        hover_dup_path = None
+        if (self.grabbed_path is None
+                and _dup_sha_set_lazy()):
+            tips = []
+            for lab in ("Left", "Right"):
+                h = hands.get(lab) if hands else None
+                if h is not None and getattr(h, "tip", None) is not None:
+                    tips.append(h.tip)
+            for tip in tips:
+                for hp, rect in self._card_rects():
+                    if self._hit(rect, tip):
+                        sh = _LAN_SHARE.file_shas.get(hp.name)
+                        if sh and sh in _dup_sha_set_lazy():
+                            hover_dup_sha = sh
+                            hover_dup_path = hp
+                        break
+                if hover_dup_path is not None:
+                    break
         for p, (x1, y1, x2, y2) in self._card_rects():
             is_drag = (self.grabbed_path == p and self.grabbed_from == "source")
             is_tagged = p in self.tagged
             is_locked = p in self.locked
             col = C["panelHi"] if is_drag else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=10, thickness=-1)
+            # Iter 297: outline byte-equal siblings of the hovered
+            # dup-marked card with a dashed amber ring so the user
+            # sees the whole content-equivalence cluster at once.
+            # OpenCV has no native dashed-rect primitive; we
+            # approximate with cv2.line segments on the four sides.
+            if (hover_dup_sha is not None and p is not hover_dup_path
+                    and _LAN_SHARE.file_shas.get(p.name) == hover_dup_sha):
+                col_dash = (124, 214, 255)   # accent-blue
+                seg_len, gap_len = 6, 4
+                period = seg_len + gap_len
+                # Top + bottom (horizontal dashes).
+                for xx in range(x1 + 2, x2 - 2, period):
+                    cv2.line(img, (xx, y1 + 1),
+                             (min(xx + seg_len, x2 - 2), y1 + 1),
+                             col_dash, 1, cv2.LINE_AA)
+                    cv2.line(img, (xx, y2 - 1),
+                             (min(xx + seg_len, x2 - 2), y2 - 1),
+                             col_dash, 1, cv2.LINE_AA)
+                # Left + right (vertical dashes).
+                for yy in range(y1 + 2, y2 - 2, period):
+                    cv2.line(img, (x1 + 1, yy),
+                             (x1 + 1, min(yy + seg_len, y2 - 2)),
+                             col_dash, 1, cv2.LINE_AA)
+                    cv2.line(img, (x2 - 1, yy),
+                             (x2 - 1, min(yy + seg_len, y2 - 2)),
+                             col_dash, 1, cv2.LINE_AA)
             # Iter 220: brief yellow halo on a freshly-duplicated row so
             # the user sees which copy just appeared. Fades over 0.9s.
             if (self._dup_flash is not None
