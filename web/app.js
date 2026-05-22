@@ -4550,6 +4550,26 @@ const Files = {
         }
       }
     }
+    // Iter 296: dup-sibling cross-row link. When the user hovers a
+    // source row that has byte-equal siblings, every OTHER row with
+    // the same sha gets a faint amber outline so the user sees the
+    // content-equivalence cluster at a glance. Skips the hovered row
+    // itself (no point outlining what you're already pointing at).
+    if (c.name === "source"
+        && this._hoverDupSha
+        && this._hoverDupFile !== file) {
+      const _meta2 = _META.get("source/" + file);
+      if (_meta2 && _meta2.sha === this._hoverDupSha) {
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        ctx.strokeStyle = "#ffd07c";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        strokeRound(x1 + 0.5, y + 0.5, w - 1, rowH - 1, 6);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
     // Iter 175: tagged-row outer ring so multi-selection is visible at a glance.
     // Tag set is only meaningful for source files.
     const tagged = c.name === "source" && this.tagged.has(file);
@@ -4810,6 +4830,26 @@ const Files = {
     // Source file rows (scrollable window).  Iter 170: render the
     // FILTERED list so typing in the filter narrows the visible rows.
     const { visible: visibleSrc, padTop, sw: sw_ } = this._sourceLayout();
+    // Iter 296: pre-compute "hovered row's sha + name" so _drawRow can
+    // outline sibling rows (same sha, different name) with a faint
+    // amber ring. Cheap: a single hitTest + one _META lookup. Skipped
+    // when carrying (the carry chip is the focus then) or no pointer.
+    this._hoverDupSha = null;
+    this._hoverDupFile = null;
+    if (!this.grab && this._lastPointers && this._lastPointers.length
+        && _dupShaSetLazy().size > 0) {
+      for (const p of this._lastPointers) {
+        const h = this.hitTest(p);
+        if (h && h.from === src) {
+          const _m = _META.get("source/" + h.file);
+          if (_m && _m.sha && _dupShaSetLazy().has(_m.sha)) {
+            this._hoverDupSha = _m.sha;
+            this._hoverDupFile = h.file;
+          }
+          break;
+        }
+      }
+    }
     for (let i = 0; i < sw_.maxRows; i++) {
       const idx = sw_.top + i;
       if (idx >= visibleSrc.length) break;
