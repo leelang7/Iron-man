@@ -750,6 +750,12 @@ const Preview = {
   sha: null,
   shaPending: false,
   SHA_MAX_BYTES: 8 * 1024 * 1024,
+  // Iter 294: name of a source row whose sha matches this peek's sha
+  // (and isn't the same file). Resolved synchronously from the full
+  // _META cache once the peek's sha lands. Renders into the header
+  // sub line so a user who sees the ≡ marker on a row (Iter 292) can
+  // peek and find out WHICH file the duplicate is.
+  dupOf: null,
   close() {
     if (this._objectUrl) { try { URL.revokeObjectURL(this._objectUrl); } catch {} }
     this._objectUrl = null;
@@ -763,6 +769,7 @@ const Preview = {
     this.loading = false;
     this.sha = null;
     this.shaPending = false;
+    this.dupOf = null;
   },
   async open(cluster, file) {
     if (!cluster || !file) return;
@@ -807,6 +814,20 @@ const Preview = {
             .map(b => b.toString(16).padStart(2, "0")).join("");
           _self.sha = hex.slice(0, 12);
           _self.shaPending = false;
+          // Iter 294: resolve dup-of sibling. Walk _META looking for
+          // another source row with the same full sha (NOT just the
+          // 12-char preview prefix). Skip the file being peeked.
+          try {
+            const ownKey = "source/" + _expectFile;
+            for (const [key, val] of _META) {
+              if (!key.startsWith("source/")) continue;
+              if (key === ownKey) continue;
+              if (val && val.sha === hex) {
+                _self.dupOf = key.slice("source/".length);
+                break;
+              }
+            }
+          } catch (_) { /* dup lookup best-effort */ }
         }).catch(() => {
           if (_self.file === _expectFile
               && _self.cluster === _expectCluster) {
@@ -897,10 +918,15 @@ const Preview = {
     const shaSeg = this.sha
       ? "  ·  sha " + this.sha
       : (this.shaPending ? "  ·  sha …" : "");
+    // Iter 294: surface the dup-sibling name in the header so the
+    // user can identify which row a ≡ marker on this file refers to.
+    const dupSeg = this.dupOf
+      ? "  ·  dup of " + this.dupOf.slice(0, 28)
+      : "";
     const sub = (this.cluster ? this.cluster.name : "?")
               + (this.size ? "  ·  " + formatSize(this.size) : "")
               + (this.mtime ? "  ·  " + formatTimeAgo(this.mtime) : "")
-              + shaSeg;
+              + shaSeg + dupSeg;
     ctx.fillText(sub, x + 22, y + 46);
     ctx.fillStyle = "#666";
     ctx.textAlign = "right";
