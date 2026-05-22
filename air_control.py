@@ -2838,6 +2838,12 @@ class _Preview:
         # peek modal; files past SHA_MAX_BYTES skip the hash to keep
         # the render thread snappy. Renders into the header sub line.
         self.sha = None
+        # Iter 295: name of a source file whose sha matches this peek
+        # — pulled from _LAN_SHARE.file_shas once self.sha is known.
+        # Renders into the header sub so a user who sees the "=" dup
+        # glyph on a card (Iter 293) can peek and identify the
+        # sibling. Parity w/ web Iter 294.
+        self.dup_of = None
 
     def close(self):
         self.visible = False
@@ -2849,6 +2855,7 @@ class _Preview:
         self.mtime = 0.0
         self.error = None
         self.sha = None
+        self.dup_of = None
 
     def open(self, path, cluster_name):
         # Same file already showing -> toggle off (parity w/ web Preview.open).
@@ -2870,15 +2877,29 @@ class _Preview:
         # Iter 279: compute SHA-256 first-12-hex synchronously. For
         # files past SHA_MAX_BYTES skip — multi-MB hashing on the
         # render thread would visibly hitch the camera feed.
+        full_sha = None
         if self.size and self.size <= self.SHA_MAX_BYTES:
             try:
                 h = hashlib.sha256()
                 with open(path, "rb") as f_h:
                     for chunk in iter(lambda: f_h.read(64 * 1024), b""):
                         h.update(chunk)
-                self.sha = h.hexdigest()[:12]
+                full_sha = h.hexdigest()
+                self.sha = full_sha[:12]
             except OSError:
                 self.sha = None
+        # Iter 295: resolve a dup-of sibling. Walk the LAN-share sha
+        # cache for any other filename with matching full hex; the
+        # cache covers both /upload arrivals and the idle backfill
+        # daemon's scan of FILES_SOURCE.
+        if full_sha:
+            try:
+                for nm, sh in _LAN_SHARE.file_shas.items():
+                    if sh == full_sha and nm != path.name:
+                        self.dup_of = nm
+                        break
+            except Exception:
+                pass
         ext = path.suffix.lower()
         try:
             if ext in _PREVIEW_IMG_EXT and self.size <= 8 * 1024 * 1024:
@@ -2933,6 +2954,10 @@ class _Preview:
         # Iter 279: append sha fingerprint when available.
         if self.sha:
             sub_bits.append(f"sha {self.sha}")
+        # Iter 295: also surface the dup-sibling name when this file's
+        # sha matches another source file's cached sha.
+        if self.dup_of:
+            sub_bits.append(f"dup of {self.dup_of[:28]}")
         text(img, "  *  ".join(sub_bits), (x0 + 22, y0 + 50), 0.42, C["muted"])
         hint = "press Esc / V to close"
         (hw, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
