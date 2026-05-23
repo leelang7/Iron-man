@@ -3032,8 +3032,20 @@ function setBeamPeersBadge(n) {
     return;
   }
   el.textContent = "⇄ " + n;
-  el.title = "BEAM peers (other air-control tabs heard from in the last "
-           + Math.round(_BEAM_PEER_TTL_MS / 1000) + "s)";
+  // Iter 321: tooltip lists short ids + last-seen ages so the user
+  // can hover the chip and see who's actually in the mesh, not just
+  // a count. Sorted by most-recent-heard first.
+  const now = performance.now();
+  const entries = [...(_BEAM_PEERS || [])].sort((a, b) => b[1] - a[1]);
+  const lines = ["BEAM peers (TTL "
+                 + Math.round(_BEAM_PEER_TTL_MS / 1000) + "s):"];
+  for (const [id, t] of entries) {
+    const ageMs = Math.max(0, now - t);
+    const ageS = (ageMs / 1000);
+    const tag = ageS < 1 ? "just now" : Math.round(ageS) + "s ago";
+    lines.push("  " + _peerShort(id) + "  " + tag);
+  }
+  el.title = lines.join("\n");
   el.hidden = false;
 }
 // Iter 318: pulse the peer-count chip green for 1.2s when a peer
