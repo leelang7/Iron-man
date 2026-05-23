@@ -2625,8 +2625,20 @@ def push_undo(pairs):
 
 
 def _set_undo_toast(msg):
+    # Iter 320: dedup. If the same message arrives while the previous
+    # one is still in its TTL window, bump a count and reset the
+    # timestamp so the user sees a rolling 'sound: off (x5)' instead
+    # of identical text silently re-appearing five times. Parity w/
+    # web Iter 319.
+    now = time.time()
+    cur_msg = _UNDO_TOAST.get("msg")
+    cur_ts = _UNDO_TOAST.get("ts", 0.0)
+    if cur_msg == msg and (now - cur_ts) < _UNDO_TOAST_TTL:
+        _UNDO_TOAST["count"] = _UNDO_TOAST.get("count", 1) + 1
+    else:
+        _UNDO_TOAST["count"] = 1
     _UNDO_TOAST["msg"] = msg
-    _UNDO_TOAST["ts"] = time.time()
+    _UNDO_TOAST["ts"] = now
 
 
 def render_undo_toast(img):
@@ -2637,6 +2649,12 @@ def render_undo_toast(img):
     if age > _UNDO_TOAST_TTL:
         return
     alpha = max(0.0, 1.0 - age / _UNDO_TOAST_TTL)
+    # Iter 320: append (xN) suffix when the same toast collapsed N+1
+    # times (matches web's '(×N)' format; cv2's FONT_HERSHEY_DUPLEX
+    # may not render the multiplication sign reliably, so use 'x').
+    count = _UNDO_TOAST.get("count", 1) or 1
+    if count > 1:
+        msg = msg + f"  (x{count})"
     # Centered just below the top HUD strip
     cx, cy = W // 2, 110
     sz, _ = cv2.getTextSize(msg, cv2.FONT_HERSHEY_DUPLEX, 0.55, 1)
