@@ -4971,6 +4971,19 @@ class FilesMode:
                     chip_ab = self._age_brightness(p)
                     chip_col = tuple(int(c * chip_ab) for c in C["fg"])
                     text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, chip_col)
+                    # Iter 315: dup-sibling glyph on target chips
+                    # parity w/ source cards (Iter 293) and web cross-
+                    # cluster glyph (Iter 314). Same '=' marker, same
+                    # accent color, right-edge of chip so it doesn't
+                    # collide with the filename.
+                    try:
+                        sh_chip = _LAN_SHARE.file_shas.get(p.name)
+                        if sh_chip and sh_chip in _dup_sha_set_lazy():
+                            text(img, "=", (cx2 - 16, cy1 + 18),
+                                 0.5, (124, 214, 255), 1,
+                                 shadow=False)
+                    except Exception:
+                        pass
                 # Iter 204: CARRY GHOST PREVIEW — when carrying a file whose
                 # suggest_target points at THIS zone, render a low-alpha
                 # ghost chip showing where the file will land. Pure visual
