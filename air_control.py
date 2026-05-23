@@ -8785,10 +8785,43 @@ class App:
                         n_files = len(mode.target_files.get(
                             victim["name"], []))
                         if n_files:
-                            _set_undo_toast(
-                                f"'{victim['name']}' has {n_files} "
-                                "file(s) - move them out first")
-                            SFX.click()
+                            # Iter 310: Shift+- (k == ord('_')) force-
+                            # deletes by sending contents to OS recycle
+                            # bin first, then removing the cluster.
+                            # Plain '-' still refuses so a stray press
+                            # doesn't wipe work. Parity w/ web Iter 309.
+                            if k == ord('_'):
+                                files = list(mode.target_files.get(
+                                    victim["name"], []))
+                                trashed_n = 0
+                                for fp in files:
+                                    try:
+                                        send2trash.send2trash(str(fp))
+                                        trashed_n += 1
+                                    except Exception:
+                                        pass
+                                try:
+                                    push_activity(
+                                        victim["name"], "trash",
+                                        [f.name for f in files], "trash")
+                                except Exception:
+                                    pass
+                                _USER_CLUSTERS.remove(victim)
+                                mode.target_files.pop(
+                                    victim["name"], None)
+                                mode.target_counts.pop(
+                                    victim["name"], None)
+                                _persist_user_clusters()
+                                mode.refresh()
+                                _set_undo_toast(
+                                    f"force-removed {victim['name']} "
+                                    f"({trashed_n} -> recycle bin)")
+                                SFX.trash()
+                            else:
+                                _set_undo_toast(
+                                    f"'{victim['name']}' has {n_files} "
+                                    "file(s) - Shift+- to force-delete")
+                                SFX.click()
                         else:
                             _USER_CLUSTERS.remove(victim)
                             mode.target_files.pop(victim["name"], None)
