@@ -8739,6 +8739,58 @@ addEventListener("keydown", async (e) => {
       }
     }, "image/png");
   }
+  else if (k === "-" || k === "_") {
+    // Iter 302: delete the hovered (or last-created) custom cluster
+    // IF it's empty. Non-empty clusters warn — the user has to clear
+    // them first by pinch-grabbing the files out. Keeps the destructive
+    // action from silently dropping the user's work. Stock clusters
+    // (no _customRect) are never deletable through this path.
+    if (modeIdx !== 0) {
+      Toasts.push("cluster-delete: switch to FILES mode first",
+                  "#888", 1100);
+      SFX.click(); return;
+    }
+    // Find a custom cluster under any pointer (hand tip or mouse);
+    // fall back to the most recently appended custom one.
+    const ptrs = [];
+    for (const p of (_LAST_HAND_PTRS || [])) ptrs.push(p);
+    if (Mouse.pos) ptrs.push(Mouse.pos);
+    let victim = null;
+    for (const p of ptrs) {
+      for (const z of Files.zoneRects()) {
+        if (!z.cluster._customRect) continue;
+        if (p.x >= z.x1 && p.x <= z.x2
+            && p.y >= z.y1 && p.y <= z.y2) {
+          victim = z.cluster;
+          break;
+        }
+      }
+      if (victim) break;
+    }
+    if (!victim) {
+      for (let i = CLUSTER_DEFS.length - 1; i >= 0; i--) {
+        if (CLUSTER_DEFS[i]._customRect) { victim = CLUSTER_DEFS[i]; break; }
+      }
+    }
+    if (!victim) {
+      Toasts.push("cluster-delete: no custom clusters to remove",
+                  "#888", 1300);
+      SFX.click(); return;
+    }
+    if (victim.files && victim.files.length) {
+      Toasts.push("'" + victim.name + "' has "
+                  + victim.files.length
+                  + " file(s) — move them out first",
+                  "#ffd07c", 2200);
+      SFX.click(); return;
+    }
+    const idx = CLUSTER_DEFS.indexOf(victim);
+    if (idx >= 0) CLUSTER_DEFS.splice(idx, 1);
+    _persistUserClusters();
+    Toasts.push("removed " + victim.name, victim.color, 1500);
+    SFX.click();
+    return;
+  }
   else if (k === "+" || k === "=") {
     // Iter 298: arm CLUSTER-DRAW mode. Next mouse drag in FILES mode
     // defines a custom drop zone that gets added to CLUSTER_DEFS
