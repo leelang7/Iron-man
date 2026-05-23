@@ -5116,6 +5116,18 @@ const Files = {
       ctx.fillStyle = c.color;
       ctx.font = "600 14px 'JetBrains Mono', monospace";
       ctx.fillText(c.name + (c.kind === "trash" ? "   (!)" : ""), z.x1 + 18, z.y1 + 28);
+      // Iter 307: small "(user)" tag in the top-right of custom
+      // clusters so they're visually distinguishable from stock
+      // archive/keep/trash zones. Dim text + reuses the header line.
+      if (c._customRect) {
+        ctx.save();
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillStyle = "rgba(160, 160, 180, 0.75)";
+        ctx.textAlign = "right";
+        ctx.fillText("(user · - to delete)", z.x2 - 14, z.y1 + 22);
+        ctx.textAlign = "left";
+        ctx.restore();
+      }
       ctx.fillStyle = "#888";
       ctx.font = "10px 'JetBrains Mono', monospace";
       // Iter 276: count bounce on target zone subtitle (trash zones
