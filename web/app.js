@@ -2922,8 +2922,12 @@ function _dupShaSetLazy() {
   if (now < _dupShaSetUntil) return _dupShaSet;
   const seen = new Map();
   const out = new Set();
+  // Iter 314: walk ALL _META entries (was source-only) so cross-
+  // cluster duplicates surface — a source file content-equal to an
+  // archived one now both render the ≡ marker. Trashed files are
+  // skipped since they're not user-actionable.
   for (const [k, v] of _META) {
-    if (!k.startsWith("source/")) continue;
+    if (k.startsWith("trash/")) continue;
     const s = v && v.sha;
     if (!s) continue;          // skip null AND the "" oversize sentinel
     const n = (seen.get(s) || 0) + 1;
@@ -4857,11 +4861,13 @@ const Files = {
     const isPinned = c.name === "source" && Files.pinned.has(file);
     const meta = _meta;
     const isVerified = c.name === "source" && meta && meta.verified === true;
-    // Iter 292: dup-sibling indicator. Source rows whose sha is shared
-    // by at least one other source row get a small "≡" glyph so the
+    // Iter 292: dup-sibling indicator. Rows whose sha is shared by at
+    // least one other (non-trash) row get a small "≡" glyph so the
     // user sees content-equivalence at a glance — distinct from same-
     // name dups (which the existing DUPLICATE halo on Iter 186 covers).
-    const isDupSibling = c.name === "source" && meta && meta.sha
+    // Iter 314: now matches across ALL clusters (was source-only)
+    // since the dup set + sha cache cover archive/keep/custom too.
+    const isDupSibling = c.kind !== "trash" && meta && meta.sha
                        && _dupShaSetLazy().has(meta.sha);
     if (meta) {
       const right = formatSize(meta.size) +
