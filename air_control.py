@@ -4922,6 +4922,15 @@ class FilesMode:
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=14, thickness=3 if hover else 2)
             label_text = name.upper() + ("  (!)" if kind == "trash" else "")
             text(img, label_text, (x1 + 18, y1 + 34), 0.78, col, 2)
+            # Iter 308: '(user · - to delete)' tag in the top-right of
+            # custom clusters so they're visually distinguishable from
+            # stock archive/keep/trash. Parity w/ web Iter 307.
+            if any(uc["name"] == name for uc in _USER_CLUSTERS):
+                tag = "(user . - to delete)"
+                (tw, _), _ = cv2.getTextSize(
+                    tag, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+                text(img, tag, (x2 - 14 - tw, y1 + 28),
+                     0.42, (160, 160, 180), 1)
             n_files = self.target_files.get(name, [])
             if kind == "trash":
                 sub = "recycle bin"
