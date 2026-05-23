@@ -730,18 +730,34 @@ def _idle_hash_loop():
     while True:
         try:
             time.sleep(_IDLE_HASH_INTERVAL_SEC)
-            if not FILES_SOURCE.exists():
-                continue
+            # Iter 313: walk all non-trash cluster folders, not just
+            # FILES_SOURCE. Source comes first so user-facing rows
+            # hash first; archive / keep / user clusters get their
+            # turn once source is fully cached. _LAN_SHARE.file_shas
+            # is keyed by basename so same-name-different-content
+            # across clusters lose one (rare; acceptable for v1).
+            cluster_dirs = [FILES_SOURCE]
+            for nm, _col, kind in FILES_TARGETS_DEF:
+                if kind == "trash":
+                    continue
+                cluster_dirs.append(FILES_WORKSPACE / nm)
+            for uc in _USER_CLUSTERS:
+                cluster_dirs.append(FILES_WORKSPACE / uc["name"])
             target = None
-            try:
-                for p in sorted(FILES_SOURCE.iterdir()):
-                    if not p.is_file():
-                        continue
-                    if p.name not in _LAN_SHARE.file_shas:
-                        target = p
-                        break
-            except OSError:
-                continue
+            for d in cluster_dirs:
+                if not d.exists():
+                    continue
+                try:
+                    for p in sorted(d.iterdir()):
+                        if not p.is_file():
+                            continue
+                        if p.name not in _LAN_SHARE.file_shas:
+                            target = p
+                            break
+                except OSError:
+                    continue
+                if target is not None:
+                    break
             if target is None:
                 continue
             try:
