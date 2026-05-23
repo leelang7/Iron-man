@@ -3722,6 +3722,21 @@ class FilesMode:
                 files = sorted([p for p in d.iterdir() if p.is_file()]) if d.exists() else []
                 self.target_files[name] = files
                 self.target_counts[name] = len(files)
+        # Iter 304: also populate target_files / target_counts entries
+        # for user-drawn custom clusters so their contents render in
+        # the zone and so drops actually persist visually. Backing
+        # folder lives at FILES_WORKSPACE/<cluster-N>/, created on
+        # cluster-draw finalize (Iter 301) or lazily on first drop.
+        for uc in _USER_CLUSTERS:
+            d = FILES_WORKSPACE / uc["name"]
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            files = sorted([p for p in d.iterdir() if p.is_file()]) \
+                    if d.exists() else []
+            self.target_files[uc["name"]] = files
+            self.target_counts[uc["name"]] = len(files)
         # Re-apply the user's chosen sort so refresh doesn't reset their order.
         if self.sort_mode != "name":
             self._sort_files(self.source_files)
