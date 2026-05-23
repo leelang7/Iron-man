@@ -286,6 +286,28 @@ const _USER_CLUSTER_PALETTE = [
   "#ff7cd6", "#7cd6ff", "#a0ff7c", "#ffd07c",
   "#d07cff", "#ff9a7c", "#7cffd6", "#ffb47c",
 ];
+
+// Iter 316: stable per-cluster-name 3D position fallback for
+// Orbit/Topo when the cluster has no DEFAULT_POS entry (i.e. user-
+// drawn custom clusters). Hashes the name to spread positions across
+// a roughly 600x300x300 box centered on the origin, deterministic so
+// reloads land the same cluster in the same spot.
+function _fallbackPos3(name) {
+  let h = 5381 >>> 0;
+  for (let i = 0; i < name.length; i++) {
+    h = ((h << 5) + h + name.charCodeAt(i)) >>> 0;
+  }
+  // Three independent samples from the seeded hash via xorshift-ish
+  // mixing so x/y/z aren't correlated.
+  const ax = ((h ^ (h >>> 13)) * 0xc2b2ae35) >>> 0;
+  const ay = ((ax ^ (ax >>> 16)) * 0x85ebca6b) >>> 0;
+  const az = ((ay ^ (ay >>> 13)) * 0xc2b2ae35) >>> 0;
+  return [
+    ((ax % 600) | 0) - 300,
+    ((ay % 300) | 0) - 150,
+    ((az % 300) | 0) - 150,
+  ];
+}
 (function _restoreUserClusters() {
   try {
     const saved = Prefs.get("userClusters", []) || [];
@@ -5739,7 +5761,14 @@ const Orbit = {
 
   layout(reseed = false) {
     for (const c of CLUSTER_DEFS) {
-      if (!c.pos3) c.pos3 = this.DEFAULT_POS[c.name].slice();
+      // Iter 316: user-drawn custom clusters (Iter 298+) have no
+      // DEFAULT_POS entry — fall back to a deterministic per-name
+      // hash so the position is stable across reloads but doesn't
+      // collide with the stock layout.
+      if (!c.pos3) {
+        const stock = this.DEFAULT_POS[c.name];
+        c.pos3 = stock ? stock.slice() : _fallbackPos3(c.name);
+      }
     }
     if (reseed || !this.initialized) {
       this.rebuildNodes();
@@ -6619,7 +6648,13 @@ const Topo = {
 
   layoutClusters(reseed = false) {
     for (const c of CLUSTER_DEFS) {
-      if (!c._topo3) c._topo3 = this.DEFAULT_POS[c.name].slice();
+      // Iter 316: same fallback story as Orbit — user clusters with
+      // no DEFAULT_POS entry get a hashed-name fallback so TOPO no
+      // longer crashes when CLUSTER_DEFS contains custom rows.
+      if (!c._topo3) {
+        const stock = this.DEFAULT_POS[c.name];
+        c._topo3 = stock ? stock.slice() : _fallbackPos3(c.name);
+      }
       const p = this.project(c._topo3);
       c._x = p.x; c._y = p.y; c._z = p.z; c._scale = p.s;
     }
