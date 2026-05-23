@@ -276,6 +276,48 @@ const CLUSTER_DEFS = [
   { name: "trash",   color: "#ff7c8a", kind: "trash", files: [] },
 ];
 
+// Iter 298: hand-drawn user-defined clusters. Persistent rect-bounded
+// drop zones the user creates by pressing `+` then mouse-dragging in
+// empty space. Restored from Prefs at boot and appended to
+// CLUSTER_DEFS with a _customRect property so zoneRects() honors the
+// drawn position instead of auto-layout. Files dropped on them live
+// in memory only (no FSA writes yet — phase 2 will wire disk).
+const _USER_CLUSTER_PALETTE = [
+  "#ff7cd6", "#7cd6ff", "#a0ff7c", "#ffd07c",
+  "#d07cff", "#ff9a7c", "#7cffd6", "#ffb47c",
+];
+(function _restoreUserClusters() {
+  try {
+    const saved = Prefs.get("userClusters", []) || [];
+    for (const c of saved) {
+      if (!c || !c.name || !c.rect) continue;
+      CLUSTER_DEFS.push({
+        name: String(c.name),
+        color: c.color || "#ff7cd6",
+        kind: "move",
+        files: [],
+        _customRect: { x1: c.rect.x1, y1: c.rect.y1,
+                       x2: c.rect.x2, y2: c.rect.y2 },
+      });
+    }
+  } catch (_) { /* best-effort restore */ }
+})();
+function _persistUserClusters() {
+  const out = [];
+  for (const c of CLUSTER_DEFS) {
+    if (c._customRect) {
+      out.push({ name: c.name, color: c.color, rect: c._customRect });
+    }
+  }
+  Prefs.set("userClusters", out);
+}
+const ClusterDraw = {
+  armed: false,
+  drawing: false,
+  start: null,   // { x, y }
+  end: null,
+};
+
 // ============================================================ hand helpers
 // CSS uses `object-fit: cover` which scales the video to fill the viewport
 // and crops the excess. Landmarks are normalized to the RAW video frame.
@@ -4004,11 +4046,22 @@ const Files = {
     const x1 = W - 320, x2 = W - 30;
     const y0 = 100, row = 160, gap = 20;
     const targets = CLUSTER_DEFS.filter(c => c.name !== "source");
-    return targets.map((c, i) => ({
+    // Iter 298: user-drawn clusters (those carrying _customRect) get
+    // their drawn rect; stock clusters keep the auto-layout so the
+    // original archive/keep/trash zones don't shrink when the user
+    // adds custom ones.
+    const stock = targets.filter(c => !c._customRect);
+    const out = stock.map((c, i) => ({
       cluster: c,
       x1, y1: y0 + i * (row + gap),
       x2, y2: y0 + i * (row + gap) + row,
     }));
+    for (const c of targets) {
+      if (c._customRect) {
+        out.push({ cluster: c, ...c._customRect });
+      }
+    }
+    return out;
   },
   // Returns {top, maxRows} for a cluster. maxRows is how many rows fit in the
   // rect; top is clamped to [0, max(0, total-maxRows)].
@@ -7487,6 +7540,22 @@ canvas.addEventListener("mousedown", (e) => {
     if (modeIdx === 0 && Timeline.onMouseDown(pos)) {
       return;
     }
+    // Iter 298: when CLUSTER-DRAW is armed (via '+' key), LMB-down
+    // starts the rect; mousemove updates the end point; mouseup
+    // finalizes. Tab strip still wins so user can bail by tab-switch.
+    if (ClusterDraw.armed && modeIdx === 0) {
+      for (let i = 0; i < MODES.length; i++) {
+        const r = tabRects()[i];
+        if (pos.x >= r.x1 && pos.x <= r.x2 && pos.y >= r.y1 && pos.y <= r.y2) {
+          setModeIdx(i);
+          return;
+        }
+      }
+      ClusterDraw.drawing = true;
+      ClusterDraw.start = { x: pos.x, y: pos.y };
+      ClusterDraw.end = { x: pos.x, y: pos.y };
+      return;
+    }
     // Iter 187: when LASSO is armed, the LMB starts the freeform polygon
     // instead of feeding the syntheticHand pinch path. Tab strip still
     // wins so the user can switch out of FILES while armed.
@@ -7522,6 +7591,10 @@ addEventListener("mousemove", (e) => {
   // Iter 198: scrubber drag updates the playhead without re-running
   // any of the pointer/lasso paths.
   if (Timeline.onMouseMove(Mouse.pos)) return;
+  // Iter 298: update cluster-draw rectangle while dragging.
+  if (ClusterDraw.drawing) {
+    ClusterDraw.end = { x: Mouse.pos.x, y: Mouse.pos.y };
+  }
   // Iter 187: feed the lasso polygon while drawing. Throttle by min
   // 3px distance from the last sample so we don't pile up redundant
   // points at sub-pixel mouse motion.
@@ -7546,6 +7619,42 @@ addEventListener("mouseup", (e) => {
     // Iter 198: end the scrubber drag first so a release-near-x1
     // properly snaps the playhead back to off.
     if (Timeline.onMouseUp()) return;
+    // Iter 298: finalize cluster-draw on mouseup. Drawn rect with
+    // < 60x60 px is treated as a misclick and discarded.
+    if (ClusterDraw.drawing) {
+      const s = ClusterDraw.start, ep = ClusterDraw.end;
+      ClusterDraw.drawing = false;
+      ClusterDraw.armed = false;
+      ClusterDraw.start = null;
+      ClusterDraw.end = null;
+      if (s && ep) {
+        const rx1 = Math.min(s.x, ep.x);
+        const ry1 = Math.min(s.y, ep.y);
+        const rx2 = Math.max(s.x, ep.x);
+        const ry2 = Math.max(s.y, ep.y);
+        if (rx2 - rx1 >= 60 && ry2 - ry1 >= 60) {
+          // Auto-name "cluster-N" finding the lowest free index.
+          let n = 1;
+          while (CLUSTER_DEFS.some(c => c.name === "cluster-" + n)) n++;
+          const palette = _USER_CLUSTER_PALETTE;
+          const color = palette[(n - 1) % palette.length];
+          CLUSTER_DEFS.push({
+            name: "cluster-" + n,
+            color, kind: "move", files: [],
+            _customRect: { x1: rx1, y1: ry1, x2: rx2, y2: ry2 },
+          });
+          _persistUserClusters();
+          Toasts.push("created cluster-" + n + " (drop files here)",
+                      color, 1800);
+          SFX.click();
+        } else {
+          Toasts.push("cluster-draw: too small (min 60x60)",
+                      "#888", 1200);
+          SFX.click();
+        }
+      }
+      return;
+    }
     // Iter 187: commit the lasso on release before the regular mouse
     // bookkeeping. Commit walks visible rows and tags any whose center
     // sits inside the polygon.
@@ -8047,6 +8156,15 @@ addEventListener("keydown", async (e) => {
       Files._dryRunUntil = 0;
       consumed = true;
     }
+    // Iter 298: cancel an armed cluster-draw without committing
+    // anything to CLUSTER_DEFS.
+    if (ClusterDraw.armed || ClusterDraw.drawing) {
+      ClusterDraw.armed = false;
+      ClusterDraw.drawing = false;
+      ClusterDraw.start = null;
+      ClusterDraw.end = null;
+      consumed = true;
+    }
     if (pendingTrash.active) {
       // Iter 160: tag the ESC cancel like the palm/timeout paths do,
       // so the three trash-cancel reasons (palm / timeout / esc) all
@@ -8513,6 +8631,26 @@ addEventListener("keydown", async (e) => {
         SFX.click();
       }
     }, "image/png");
+  }
+  else if (k === "+" || k === "=") {
+    // Iter 298: arm CLUSTER-DRAW mode. Next mouse drag in FILES mode
+    // defines a custom drop zone that gets added to CLUSTER_DEFS
+    // with a _customRect so zoneRects honors the drawn position.
+    // ESC clears the armed state without drawing.
+    if (modeIdx !== 0) {
+      Toasts.push("cluster-draw: switch to FILES mode first",
+                  "#888", 1100);
+      SFX.click(); return;
+    }
+    ClusterDraw.armed = !ClusterDraw.armed;
+    if (ClusterDraw.armed) {
+      Toasts.push("cluster-draw armed - drag a rect (ESC cancels)",
+                  "#ff7cd6", 2200);
+    } else {
+      Toasts.push("cluster-draw off", "#888", 900);
+    }
+    SFX.click();
+    return;
   }
   else if (k === "*") {
     // Iter 272: PIN / UNPIN hovered source file. Pinned files float
@@ -9583,6 +9721,40 @@ async function loop() {
   // visible while drawing, but below the modal overlays (help / history /
   // preview) so opening one of those during a lasso doesn't get obscured.
   Lasso.render();
+  // Iter 298: in-progress cluster-draw rectangle. Renders above mode
+  // chrome but below modals so a Help/History pop covers it cleanly.
+  // Also shows an "armed" hint when the mode is set but no drag is
+  // in flight yet (so user knows to start dragging).
+  if (ClusterDraw.armed || ClusterDraw.drawing) {
+    if (ClusterDraw.drawing && ClusterDraw.start && ClusterDraw.end) {
+      const s = ClusterDraw.start, ep = ClusterDraw.end;
+      const rx1 = Math.min(s.x, ep.x), ry1 = Math.min(s.y, ep.y);
+      const rx2 = Math.max(s.x, ep.x), ry2 = Math.max(s.y, ep.y);
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 124, 214, 0.12)";
+      fillRound(rx1, ry1, rx2 - rx1, ry2 - ry1, 10);
+      ctx.strokeStyle = "#ff7cd6";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.lineDashOffset = -((performance.now() / 32) % 12);
+      strokeRound(rx1 + 0.5, ry1 + 0.5, rx2 - rx1 - 1, ry2 - ry1 - 1, 10);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#ff7cd6";
+      ctx.font = "600 11px 'JetBrains Mono', monospace";
+      ctx.fillText(`new cluster  ${rx2 - rx1}x${ry2 - ry1}`,
+                   rx1 + 10, ry1 + 22);
+      ctx.restore();
+    } else if (ClusterDraw.armed) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 124, 214, 0.85)";
+      ctx.font = "600 12px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("CLUSTER-DRAW armed - drag a rect (ESC cancels)",
+                   W / 2, H - 60);
+      ctx.textAlign = "left";
+      ctx.restore();
+    }
+  }
   // Iter 189: HOVER TOOLTIP sits above lasso so a parked pointer always
   // gets its tip on top, even mid-lasso (the lasso suppresses itself).
   HoverTip.tick();
