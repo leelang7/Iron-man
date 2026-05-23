@@ -3018,6 +3018,27 @@ function setBeamPeersBadge(n) {
            + Math.round(_BEAM_PEER_TTL_MS / 1000) + "s)";
   el.hidden = false;
 }
+// Iter 318: pulse the peer-count chip green for 1.2s when a peer
+// joins. Counterpart to the red ack-fail pulse (Iter 311) so the
+// chip is a live indicator of mesh-health changes instead of just
+// a count. Reverts to inline default styling after the window.
+function _pulseBeamPeersBadgeJoin() {
+  try {
+    const el = document.getElementById("beam-peers-badge");
+    if (!el || el.hidden) return;
+    const prevB = el.style.borderColor;
+    const prevC = el.style.color;
+    const prevS = el.style.boxShadow;
+    el.style.borderColor = "rgba(160, 255, 124, 0.95)";
+    el.style.color = "#a0ff7c";
+    el.style.boxShadow = "0 0 12px rgba(160, 255, 124, 0.6)";
+    setTimeout(() => {
+      el.style.borderColor = prevB;
+      el.style.color = prevC;
+      el.style.boxShadow = prevS;
+    }, 1200);
+  } catch (_) { /* DOM unavailable; toast already fired */ }
+}
 
 // Iter 231: in-flight beam tracker. Each outbound beam registers a
 // pending entry keyed by name+sentAt; receivers post a 'beam-ack'
@@ -3158,6 +3179,7 @@ if (_BEAM_CH) {
       if (!wasKnown) {
         Toasts.push("peer " + _peerShort(m.from) + " connected",
                     "#a0ff7c", 1400);
+        _pulseBeamPeersBadgeJoin();
       }
     } else if (m.kind === "here" && m.from && m.from !== _BEAM_PEER_ID) {
       const wasKnown = _BEAM_PEERS.has(m.from);
@@ -3166,6 +3188,7 @@ if (_BEAM_CH) {
       if (!wasKnown) {
         Toasts.push("peer " + _peerShort(m.from) + " connected",
                     "#a0ff7c", 1400);
+        _pulseBeamPeersBadgeJoin();
       }
     } else if (m.kind === "beam-ack" && m.to === _BEAM_PEER_ID
                && m.from && m.name) {
