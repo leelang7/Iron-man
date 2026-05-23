@@ -143,6 +143,23 @@ def _persist_user_clusters():
     except Exception:
         pass
 
+# Iter 317: stable per-cluster-name 3D position fallback for OrbitMode
+# when a custom cluster has no DEFAULT_POSITIONS entry. djb2-style
+# hash mixed via xorshift so positions are deterministic across runs
+# but spread out enough not to collide with the stock four.
+def _fallback_pos3_py(name):
+    h = 5381
+    for ch in name:
+        h = ((h * 33) + ord(ch)) & 0xFFFFFFFF
+    ax = (h ^ (h >> 13)) * 0xC2B2AE35 & 0xFFFFFFFF
+    ay = (ax ^ (ax >> 16)) * 0x85EBCA6B & 0xFFFFFFFF
+    az = (ay ^ (ay >> 13)) * 0xC2B2AE35 & 0xFFFFFFFF
+    return [
+        (ax % 600) - 300,
+        (ay % 300) - 150,
+        (az % 300) - 150,
+    ]
+
 # Iter 301: ClusterDraw state. Module-level singleton (parity w/ web
 # ClusterDraw). Mutated by the `+` key handler (arm/disarm), the per-
 # frame hand tick in FilesMode.update, and ESC cancel.
@@ -6457,6 +6474,23 @@ class OrbitMode:
             else:
                 files = sorted([f for f in p.iterdir() if f.is_file()]) if p.exists() else []
             self.nodes.append({"name": name, "path": p, "color": col, "kind": kind,
+                               "pos": pos, "files": files})
+        # Iter 317: user-drawn custom clusters (Iter 301) also appear
+        # as Orbit nodes, with a hashed-name fallback 3D position so
+        # they don't collide with the stock four and stay stable
+        # across reloads. Parity w/ web Iter 316. Each maps to a
+        # FILES_WORKSPACE/<cluster-N>/ folder created at finalize
+        # time, so files dropped on them in FILES mode also surface
+        # here once Orbit refresh runs.
+        for uc in _USER_CLUSTERS:
+            nm = uc["name"]
+            default_pos = _fallback_pos3_py(nm)
+            pos = prev_pos.get(nm, default_pos)
+            p = FILES_WORKSPACE / nm
+            files = (sorted([f for f in p.iterdir() if f.is_file()])
+                     if p.exists() else [])
+            self.nodes.append({"name": nm, "path": p,
+                               "color": uc["color"], "kind": "move",
                                "pos": pos, "files": files})
         if self.drill_index is not None and self.drill_index >= len(self.nodes):
             self.drill_index = None
