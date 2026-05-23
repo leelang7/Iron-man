@@ -2155,6 +2155,10 @@ async function pickWorkspace() {
   for (const name of ["source", "archive", "keep", "trash"]) {
     WS.subs[name] = await WS.handle.getDirectoryHandle(name, { create: true });
   }
+  // Iter 299: materialize backing folders for any user-drawn custom
+  // clusters restored from Prefs so refreshClustersFromDisk picks up
+  // their contents on this attach.
+  await _ensureCustomClusterSubs();
   // If source is empty, seed a few demo files so the user sees something.
   let count = 0;
   for await (const _e of WS.subs.source.values()) { count++; break; }
@@ -2274,6 +2278,9 @@ async function tryRestoreWorkspace() {
         WS.subs[name] = await WS.handle.getDirectoryHandle(name, { create: true });
       } catch { return false; }
     }
+    // Iter 299: same custom-cluster subdir materialization on the
+    // tryRestoreWorkspace path.
+    await _ensureCustomClusterSubs();
     await refreshClustersFromDisk();
     statusEl.textContent = "ws: " + (WS.handle.name || "/");
     setWorkspaceBadge(WS.handle.name || "/");
@@ -2556,8 +2563,35 @@ async function moveFileFS(srcDir, dstDir, fileName) {
   await srcDir.removeEntry(fileName);
 }
 
+// Iter 299: lazy subdir creation for custom (user-drawn) clusters.
+// Stock clusters are created at attach time; custom ones may be added
+// later via '+' so their backing folder doesn't exist yet. Called
+// from realMove + ensureCustomClusterSubs to materialize on demand.
+async function _ensureClusterSub(name) {
+  if (!WS.handle || WS.subs[name]) return;
+  const c = CLUSTER_DEFS.find(cd => cd.name === name);
+  if (!c) return;
+  try {
+    WS.subs[name] = await WS.handle.getDirectoryHandle(name, { create: true });
+  } catch (_) { /* permission denied or invalid name; silently skip */ }
+}
+
+async function _ensureCustomClusterSubs() {
+  if (!WS.handle) return;
+  for (const c of CLUSTER_DEFS) {
+    if (c._customRect && !WS.subs[c.name]) {
+      await _ensureClusterSub(c.name);
+    }
+  }
+}
+
 async function realMove(fromName, toName, fileName) {
   if (!WS.handle) return;
+  // Iter 299: ensure backing folders exist for custom clusters on
+  // either side of the move. No-op for stock clusters (already in
+  // WS.subs from attach time).
+  await _ensureClusterSub(fromName);
+  await _ensureClusterSub(toName);
   const src = WS.subs[fromName], dst = WS.subs[toName];
   if (!src || !dst) return;
   await moveFileFS(src, dst, fileName);
@@ -2566,6 +2600,7 @@ async function realMove(fromName, toName, fileName) {
 async function realTrash(fromName, fileName) {
   // Move into workspace/trash/ (the browser has no OS recycle bin we can reach).
   if (!WS.handle) return;
+  await _ensureClusterSub(fromName);
   const src = WS.subs[fromName], dst = WS.subs.trash;
   if (!src || !dst) return;
   await moveFileFS(src, dst, fileName);
@@ -7638,12 +7673,18 @@ addEventListener("mouseup", (e) => {
           while (CLUSTER_DEFS.some(c => c.name === "cluster-" + n)) n++;
           const palette = _USER_CLUSTER_PALETTE;
           const color = palette[(n - 1) % palette.length];
-          CLUSTER_DEFS.push({
+          const newCluster = {
             name: "cluster-" + n,
             color, kind: "move", files: [],
             _customRect: { x1: rx1, y1: ry1, x2: rx2, y2: ry2 },
-          });
+          };
+          CLUSTER_DEFS.push(newCluster);
           _persistUserClusters();
+          // Iter 299: materialize the backing folder eagerly so the
+          // first dispatch doesn't pay an extra getDirectoryHandle
+          // round-trip, and so the workspace auto-poll picks up any
+          // existing contents the user might have placed there.
+          _ensureClusterSub(newCluster.name).catch(() => {});
           Toasts.push("created cluster-" + n + " (drop files here)",
                       color, 1800);
           SFX.click();
