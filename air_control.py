@@ -8724,6 +8724,55 @@ class App:
                 except OSError as e:
                     _set_undo_toast(f"{kind_label} failed: {e}")
                     SFX.click()
+            elif k in (ord('-'), ord('_')):
+                # Iter 303: delete the hovered custom cluster IF empty
+                # (parity w/ web Iter 302). Non-empty warns — user must
+                # clear files first by pinch-grabbing them out. Stock
+                # zones (archive/keep/trash) are never removable.
+                # Falls back to the most-recently-created custom one if
+                # no hand tip hovers a custom zone.
+                if isinstance(mode, FilesMode):
+                    if not _USER_CLUSTERS:
+                        _set_undo_toast(
+                            "cluster-delete: no custom clusters")
+                        SFX.click()
+                    else:
+                        tips = []
+                        for lab in ("Left", "Right"):
+                            h = hands.get(lab) if hands else None
+                            if h is not None and getattr(h, "tip", None):
+                                tips.append(h.tip)
+                        victim = None
+                        for tip in tips:
+                            for uc in _USER_CLUSTERS:
+                                rx1, ry1, rx2, ry2 = uc["rect"]
+                                if rx1 <= tip[0] <= rx2 \
+                                        and ry1 <= tip[1] <= ry2:
+                                    victim = uc
+                                    break
+                            if victim is not None:
+                                break
+                        if victim is None:
+                            victim = _USER_CLUSTERS[-1]
+                        n_files = len(mode.target_files.get(
+                            victim["name"], []))
+                        if n_files:
+                            _set_undo_toast(
+                                f"'{victim['name']}' has {n_files} "
+                                "file(s) - move them out first")
+                            SFX.click()
+                        else:
+                            _USER_CLUSTERS.remove(victim)
+                            mode.target_files.pop(victim["name"], None)
+                            mode.target_counts.pop(victim["name"], None)
+                            _persist_user_clusters()
+                            _set_undo_toast(
+                                f"removed {victim['name']}")
+                            SFX.click()
+                else:
+                    _set_undo_toast(
+                        "cluster-delete: switch to FILES mode first")
+                    SFX.click()
             elif k in (ord('+'), ord('=')):
                 # Iter 301: arm CLUSTER-DRAW mode. Next pinch in
                 # empty space (no source card / no zone hit) starts
