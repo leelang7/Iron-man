@@ -650,7 +650,22 @@ const Particles = {
 const Toasts = {
   items: [],
   push(text, color = "#a0ff7c", life = 1700) {
-    this.items.push({ text, color, startT: performance.now(), life });
+    // Iter 319: dedup. If the most recent toast has identical text +
+    // color AND is still showing, collapse: bump its counter and
+    // reset startT so the user perceives a single rolling toast
+    // instead of N stacked clones. Common case: rapid keypress or
+    // burst event without per-instance variability.
+    const now = performance.now();
+    const last = this.items.length
+      ? this.items[this.items.length - 1] : null;
+    if (last && last.text === text && last.color === color
+        && now - last.startT < last.life) {
+      last.count = (last.count || 1) + 1;
+      last.startT = now;
+      last.life = Math.max(last.life, life);
+      return;
+    }
+    this.items.push({ text, color, startT: now, life, count: 1 });
     // Iter 141: cap stack at 8 so a rapid spam (e.g. an undo-all over 30
     // ops) doesn't push toasts off the bottom of the screen and stay
     // there for seconds. Oldest dropped first.
@@ -675,7 +690,10 @@ const Toasts = {
       ctx.fillStyle = t.color;
       ctx.font = "600 12px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
-      ctx.fillText(t.text, W / 2, y + 20);
+      const display = (t.count && t.count > 1)
+        ? t.text + "  (×" + t.count + ")"
+        : t.text;
+      ctx.fillText(display, W / 2, y + 20);
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
     }
