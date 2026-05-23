@@ -8794,11 +8794,40 @@ addEventListener("keydown", async (e) => {
       SFX.click(); return;
     }
     if (victim.files && victim.files.length) {
-      Toasts.push("'" + victim.name + "' has "
-                  + victim.files.length
-                  + " file(s) — move them out first",
-                  "#ffd07c", 2200);
-      SFX.click(); return;
+      // Iter 309: Shift+- (e.key === "_") force-deletes by moving
+      // contents to trash first. Plain '-' still refuses so a stray
+      // press doesn't sweep work into the bin without confirmation.
+      if (e.key === "_") {
+        const trash = CLUSTER_DEFS.find(c => c.kind === "trash");
+        const batch = victim.files.slice();
+        for (const f of batch) {
+          victim.files = victim.files.filter(x => x !== f);
+          if (trash && !trash.files.includes(f)) trash.files.push(f);
+        }
+        if (trash) {
+          ActivityLog.push(victim.name, "trash", batch, "trash");
+          UndoStack.push(victim, trash, batch, "trash");
+          DeltaBadges.push(victim, -batch.length);
+          DeltaBadges.push(trash, +batch.length);
+          if (WS.handle) {
+            enqueueOp("force-delete-cluster", async () => {
+              for (const f of batch) {
+                try { await realTrash(victim.name, f); }
+                catch (_) {}
+              }
+            });
+          }
+        }
+        Toasts.push("force-removed " + victim.name + " ("
+                    + batch.length + " -> trash, Z to undo)",
+                    "#ff7c8a", 2400);
+      } else {
+        Toasts.push("'" + victim.name + "' has "
+                    + victim.files.length
+                    + " file(s) — Shift+- to force-delete (to trash)",
+                    "#ffd07c", 2600);
+        SFX.click(); return;
+      }
     }
     const idx = CLUSTER_DEFS.indexOf(victim);
     if (idx >= 0) CLUSTER_DEFS.splice(idx, 1);
