@@ -3024,6 +3024,25 @@ function _registerBeamInflight(name, expected) {
     } else {
       Toasts.push("beam: no acks for " + e.name.slice(0, 24),
                   "#ff7c8a", 1700);
+      // Iter 311: also pulse the peer-count chip red so the failure
+      // is visible at the HUD level, not just in the toast. Reverts
+      // to default styling after 2s.
+      try {
+        const el = document.getElementById("beam-peers-badge");
+        if (el && !el.hidden) {
+          const prevB = el.style.borderColor;
+          const prevC = el.style.color;
+          const prevS = el.style.boxShadow;
+          el.style.borderColor = "rgba(255, 124, 138, 0.95)";
+          el.style.color = "#ff7c8a";
+          el.style.boxShadow = "0 0 12px rgba(255, 124, 138, 0.7)";
+          setTimeout(() => {
+            el.style.borderColor = prevB;
+            el.style.color = prevC;
+            el.style.boxShadow = prevS;
+          }, 2000);
+        }
+      } catch (_) { /* DOM unavailable; toast already fired */ }
     }
   }, _BEAM_ACK_SETTLE_MS + 50);
   return key;
