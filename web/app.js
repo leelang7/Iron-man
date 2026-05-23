@@ -10011,27 +10011,38 @@ let _idleHashLast = 0;
 let _idleHashInFlight = false;
 async function _tickIdleHashBackfill() {
   if (_idleHashInFlight) return;
-  if (!WS.handle || !WS.subs || !WS.subs.source) return;
+  if (!WS.handle || !WS.subs) return;
   if (typeof crypto === "undefined" || !crypto.subtle) return;
   const now = performance.now();
   if (now - _idleHashLast < _IDLE_HASH_INTERVAL_MS) return;
-  const src = CLUSTER_DEFS.find(c => c.name === "source");
-  if (!src) return;
-  // Find the first source file whose meta lacks a sha entry. Empty
-  // string is a "permanently skipped" sentinel (oversize files) —
-  // treated as already-handled so the loop doesn't thrash on them.
+  // Iter 312: walk ALL non-trash clusters (was source-only). Source
+  // is checked first so user-facing rows hash first; archive/keep/
+  // custom-clusters get their turn once source is fully cached. This
+  // lets cross-cluster dedup work (e.g. warn on auto-sort when a
+  // target already holds a byte-equal copy).
   let target = null;
-  for (const fn of src.files) {
-    const meta = _META.get("source/" + fn);
-    if (!meta || meta.sha == null) { target = fn; break; }
+  let targetCluster = null;
+  for (const c of CLUSTER_DEFS) {
+    if (c.kind === "trash") continue;
+    const sub = WS.subs[c.name];
+    if (!sub) continue;
+    for (const fn of c.files) {
+      const meta = _META.get(c.name + "/" + fn);
+      if (!meta || meta.sha == null) {
+        target = fn;
+        targetCluster = c;
+        break;
+      }
+    }
+    if (target) break;
   }
-  if (!target) return;
+  if (!target || !targetCluster) return;
   _idleHashInFlight = true;
   _idleHashLast = now;
   try {
-    const fh = await WS.subs.source.getFileHandle(target);
+    const fh = await WS.subs[targetCluster.name].getFileHandle(target);
     const f = await fh.getFile();
-    const k = "source/" + target;
+    const k = targetCluster.name + "/" + target;
     const prev = _META.get(k) || {};
     if (f.size > _IDLE_HASH_MAX_BYTES) {
       // Permanently skip; sentinel so we never retry this session.
@@ -10046,7 +10057,7 @@ async function _tickIdleHashBackfill() {
   } catch (_) {
     // Transient read failure (file moved/deleted between tick and
     // open). Don't mark; next pass will retry against whatever
-    // source list looks like then.
+    // the cluster lists look like then.
   } finally {
     _idleHashInFlight = false;
   }
