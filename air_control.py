@@ -105,6 +105,97 @@ FILES_TARGETS_DEF = [
     ("keep",    (88, 168, 255),  "move"),
     ("trash",   (90, 90, 240),   "trash"),
 ]
+# Iter 301: hand-drawn user clusters (parity w/ web Iter 298-300).
+# Each entry is a dict {name, color, rect:(x1,y1,x2,y2)}. Restored
+# from _PREFS at module load. Stock zones (above) keep their auto-
+# layout in _target_rects(); custom ones use their drawn rect. The
+# `+` key arms cluster-draw mode; a pinch in empty space starts the
+# rectangle, release finalizes, ESC cancels.
+_USER_CLUSTERS = []
+_USER_CLUSTER_PALETTE = [
+    (214, 124, 255), (255, 214, 124), (124, 255, 160), (124, 214, 255),
+    (255, 154, 124), (255, 180, 124), (214, 255, 124), (124, 255, 214),
+]
+try:
+    for _uc in (_PREFS.get("user_clusters", []) or []):
+        if not isinstance(_uc, dict): continue
+        nm = _uc.get("name")
+        rect = _uc.get("rect")
+        col = _uc.get("color")
+        if not nm or not rect or len(rect) != 4: continue
+        _USER_CLUSTERS.append({
+            "name": str(nm),
+            "color": tuple(col) if isinstance(col, (list, tuple))
+                     and len(col) == 3 else (214, 124, 255),
+            "rect": tuple(int(v) for v in rect),
+        })
+except Exception:
+    pass
+
+def _persist_user_clusters():
+    try:
+        _PREFS["user_clusters"] = [
+            {"name": c["name"], "color": list(c["color"]),
+             "rect": list(c["rect"])}
+            for c in _USER_CLUSTERS
+        ]
+        prefs_save(_PREFS)
+    except Exception:
+        pass
+
+# Iter 301: ClusterDraw state. Module-level singleton (parity w/ web
+# ClusterDraw). Mutated by the `+` key handler (arm/disarm), the per-
+# frame hand tick in FilesMode.update, and ESC cancel.
+_CLUSTER_DRAW = {
+    "armed": False,
+    "drawing": False,
+    "start": None,         # (x, y)
+    "end": None,
+    "drawing_hand": None,  # "Left" | "Right"
+}
+
+def _cluster_draw_finalize():
+    """Promote the in-progress rect into a new _USER_CLUSTERS entry
+    when big enough, otherwise toast. Shared by the pinch-release
+    tick and any future input paths."""
+    s = _CLUSTER_DRAW["start"]
+    e = _CLUSTER_DRAW["end"]
+    _CLUSTER_DRAW["drawing"] = False
+    _CLUSTER_DRAW["armed"] = False
+    _CLUSTER_DRAW["start"] = None
+    _CLUSTER_DRAW["end"] = None
+    _CLUSTER_DRAW["drawing_hand"] = None
+    if not s or not e:
+        return
+    rx1, rx2 = min(s[0], e[0]), max(s[0], e[0])
+    ry1, ry2 = min(s[1], e[1]), max(s[1], e[1])
+    if rx2 - rx1 < 60 or ry2 - ry1 < 60:
+        _set_undo_toast("cluster-draw: too small (min 60x60)")
+        SFX.click()
+        return
+    # Auto-name "cluster-N" finding the lowest free index. Skip names
+    # colliding with stock targets too, defensively.
+    used = {name for (name, _c, _k) in FILES_TARGETS_DEF}
+    for uc in _USER_CLUSTERS:
+        used.add(uc["name"])
+    n = 1
+    while f"cluster-{n}" in used:
+        n += 1
+    name = f"cluster-{n}"
+    color = _USER_CLUSTER_PALETTE[(n - 1) % len(_USER_CLUSTER_PALETTE)]
+    _USER_CLUSTERS.append({
+        "name": name, "color": color,
+        "rect": (rx1, ry1, rx2, ry2),
+    })
+    _persist_user_clusters()
+    # Materialize the backing folder eagerly so the first dispatch
+    # doesn't need to create it on the fly.
+    try:
+        (FILES_WORKSPACE / name).mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    _set_undo_toast(f"created {name} (drop files here)")
+    SFX.click()
 TRASH_CONFIRM_SEC = 3.0  # window for left-hand fist after dropping on trash
 
 
@@ -3734,12 +3825,17 @@ class FilesMode:
                 for i, p in enumerate(files)]
 
     def _target_rects(self):
-        return [(name, col, kind,
-                 (self.ZONE_X1,
-                  self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP),
-                  self.ZONE_X2,
-                  self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP) + self.ZONE_ROW))
-                for i, (name, col, kind) in enumerate(FILES_TARGETS_DEF)]
+        # Iter 301: stock zones keep their auto-layout on the right;
+        # user-drawn clusters use their own rect from _USER_CLUSTERS.
+        out = [(name, col, kind,
+                (self.ZONE_X1,
+                 self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP),
+                 self.ZONE_X2,
+                 self.ZONE_Y0 + i * (self.ZONE_ROW + self.ZONE_GAP) + self.ZONE_ROW))
+               for i, (name, col, kind) in enumerate(FILES_TARGETS_DEF)]
+        for uc in _USER_CLUSTERS:
+            out.append((uc["name"], uc["color"], "move", uc["rect"]))
+        return out
 
     def _chip_rects(self, name, zone_rect):
         files = self.target_files.get(name, [])[:3]
@@ -4029,6 +4125,60 @@ class FilesMode:
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
         pos = {h: self._pinch_pos(hands[h]) for h in ("Left", "Right")}
+
+        # Iter 301: CLUSTER-DRAW hand driver. When + has armed
+        # cluster-draw mode, a pinch in empty space (no source card,
+        # no existing zone hit) becomes the rectangle pen. The hand
+        # that started it owns the draw until release; the other hand
+        # is ignored so two hands can't fight over the rect.
+        if _CLUSTER_DRAW["armed"] or _CLUSTER_DRAW["drawing"]:
+            if not _CLUSTER_DRAW["drawing"]:
+                for lab in ("Right", "Left"):
+                    if not pinch[lab] or pos[lab] is None:
+                        continue
+                    p = pos[lab]
+                    # Skip if pinch landed on a source card or any
+                    # existing target zone — those mean grab/dispatch.
+                    hit_path, _origin = self._hit_test_grab(p)
+                    if hit_path is not None:
+                        continue
+                    in_zone = False
+                    for (_n, _c, _k, (zx1, zy1, zx2, zy2)) \
+                            in self._target_rects():
+                        if zx1 <= p[0] <= zx2 and zy1 <= p[1] <= zy2:
+                            in_zone = True
+                            break
+                    if in_zone:
+                        continue
+                    # Also skip source-panel area entirely so the user
+                    # doesn't accidentally draw over the panel chrome.
+                    sx1, sy1, sx2, sy2 = self.SOURCE_RECT
+                    if sx1 <= p[0] <= sx2 and sy1 <= p[1] <= sy2:
+                        continue
+                    _CLUSTER_DRAW["drawing"] = True
+                    _CLUSTER_DRAW["drawing_hand"] = lab
+                    _CLUSTER_DRAW["start"] = (int(p[0]), int(p[1]))
+                    _CLUSTER_DRAW["end"] = (int(p[0]), int(p[1]))
+                    break
+            else:
+                lab = _CLUSTER_DRAW["drawing_hand"]
+                if hands.get(lab) is None:
+                    # Lost the hand mid-draw — cancel without committing.
+                    _CLUSTER_DRAW["drawing"] = False
+                    _CLUSTER_DRAW["armed"] = False
+                    _CLUSTER_DRAW["start"] = None
+                    _CLUSTER_DRAW["end"] = None
+                    _CLUSTER_DRAW["drawing_hand"] = None
+                elif pinch[lab] and pos[lab] is not None:
+                    p = pos[lab]
+                    _CLUSTER_DRAW["end"] = (int(p[0]), int(p[1]))
+                else:
+                    # Pinch released → finalize.
+                    _cluster_draw_finalize()
+            # While actively drawing, swallow this update so the grab
+            # logic below doesn't ALSO try to interpret the pinch.
+            if _CLUSTER_DRAW["drawing"]:
+                return None
 
         # Iter 214: external-change poll on FILES_SOURCE. Runs every
         # _disk_poll_interval seconds; if the set of names on disk
@@ -5320,6 +5470,47 @@ class FilesMode:
         elif self._dry_run_plan is not None:
             self._dry_run_plan = None
             self._dry_run_until = 0.0
+
+        # Iter 301: cluster-draw overlay. Renders the in-progress
+        # pinch-drawn rectangle (marching-ant magenta) AND, when
+        # armed but not yet drawing, a bottom-center hint reminding
+        # the user how to start. Parity w/ web Iter 298/300.
+        if _CLUSTER_DRAW["drawing"] and _CLUSTER_DRAW["start"] \
+                and _CLUSTER_DRAW["end"]:
+            s, e = _CLUSTER_DRAW["start"], _CLUSTER_DRAW["end"]
+            rx1, rx2 = min(s[0], e[0]), max(s[0], e[0])
+            ry1, ry2 = min(s[1], e[1]), max(s[1], e[1])
+            mag = (214, 124, 255)
+            overlay = img.copy()
+            rounded_rect(overlay, (rx1, ry1), (rx2, ry2),
+                         mag, radius=10, thickness=-1)
+            cv2.addWeighted(overlay, 0.12, img, 0.88, 0, img)
+            # Marching-ant border via per-side cv2.line segments.
+            dash_off = int((time.time() * 30) % 12)
+            seg, gap_p = 6, 4
+            period = seg + gap_p
+            for xx in range(rx1 - dash_off, rx2, period):
+                a = max(rx1, xx); b = min(rx2, xx + seg)
+                if b > a:
+                    cv2.line(img, (a, ry1), (b, ry1), mag, 2,
+                             cv2.LINE_AA)
+                    cv2.line(img, (a, ry2), (b, ry2), mag, 2,
+                             cv2.LINE_AA)
+            for yy in range(ry1 - dash_off, ry2, period):
+                a = max(ry1, yy); b = min(ry2, yy + seg)
+                if b > a:
+                    cv2.line(img, (rx1, a), (rx1, b), mag, 2,
+                             cv2.LINE_AA)
+                    cv2.line(img, (rx2, a), (rx2, b), mag, 2,
+                             cv2.LINE_AA)
+            cap = f"new cluster  {rx2 - rx1}x{ry2 - ry1}"
+            text(img, cap, (rx1 + 10, ry1 + 22), 0.5, mag, 2)
+        elif _CLUSTER_DRAW["armed"]:
+            cap = "CLUSTER-DRAW armed - pinch + drag in empty space (ESC cancels)"
+            (cw_, _h_), _ = cv2.getTextSize(
+                cap, cv2.FONT_HERSHEY_DUPLEX, 0.5, 1)
+            text(img, cap, ((W - cw_) // 2, H - 90),
+                 0.5, (214, 124, 255), 2)
 
 
 # ============================================================
@@ -8196,6 +8387,16 @@ class App:
                     mode._dry_run_plan = None
                     mode._dry_run_until = 0.0
                     consumed = True
+                # Iter 301: cancel an armed/in-progress cluster-draw
+                # without committing the in-flight rectangle.
+                if (_CLUSTER_DRAW["armed"]
+                        or _CLUSTER_DRAW["drawing"]):
+                    _CLUSTER_DRAW["armed"] = False
+                    _CLUSTER_DRAW["drawing"] = False
+                    _CLUSTER_DRAW["start"] = None
+                    _CLUSTER_DRAW["end"] = None
+                    _CLUSTER_DRAW["drawing_hand"] = None
+                    consumed = True
                 # Each mode tracks its own pending_trash; cancel whichever
                 # is active. Both FilesMode and OrbitMode use the same name.
                 # Iter 160: tag the ESC cancel just like the palm/timeout
@@ -8522,6 +8723,23 @@ class App:
                         SFX.click()
                 except OSError as e:
                     _set_undo_toast(f"{kind_label} failed: {e}")
+                    SFX.click()
+            elif k in (ord('+'), ord('=')):
+                # Iter 301: arm CLUSTER-DRAW mode. Next pinch in
+                # empty space (no source card / no zone hit) starts
+                # the rectangle pen; release commits to _USER_CLUSTERS
+                # + persists in _PREFS. ESC cancels arm/draw.
+                if isinstance(mode, FilesMode):
+                    _CLUSTER_DRAW["armed"] = not _CLUSTER_DRAW["armed"]
+                    if _CLUSTER_DRAW["armed"]:
+                        _set_undo_toast(
+                            "cluster-draw armed - pinch + drag in empty space")
+                    else:
+                        _set_undo_toast("cluster-draw off")
+                    SFX.click()
+                else:
+                    _set_undo_toast(
+                        "cluster-draw: switch to FILES mode first")
                     SFX.click()
             elif k == ord('*'):
                 # Iter 273: PIN / UNPIN hovered source file. Pinned
