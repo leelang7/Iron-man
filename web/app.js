@@ -316,6 +316,106 @@ const ClusterDraw = {
   drawing: false,
   start: null,   // { x, y }
   end: null,
+  // Iter 300: hand-pinch driver state. When armed + a pinch starts
+  // in empty space (no source row / no existing zone hit), the
+  // pinching hand becomes the "pen" — this label remembers which
+  // one so we ignore the other hand until release.
+  drawingHand: null,   // "L" / "R" / null
+
+  // Shared finalize: called from the mouseup path AND from the
+  // hand-release tick. Promotes the in-progress rect into a new
+  // CLUSTER_DEFS entry when big enough, otherwise toasts.
+  finalize() {
+    const s = this.start, ep = this.end;
+    this.drawing = false;
+    this.armed = false;
+    this.drawingHand = null;
+    this.start = null;
+    this.end = null;
+    if (!s || !ep) return;
+    const rx1 = Math.min(s.x, ep.x);
+    const ry1 = Math.min(s.y, ep.y);
+    const rx2 = Math.max(s.x, ep.x);
+    const ry2 = Math.max(s.y, ep.y);
+    if (rx2 - rx1 < 60 || ry2 - ry1 < 60) {
+      Toasts.push("cluster-draw: too small (min 60x60)", "#888", 1200);
+      SFX.click();
+      return;
+    }
+    let n = 1;
+    while (CLUSTER_DEFS.some(c => c.name === "cluster-" + n)) n++;
+    const palette = _USER_CLUSTER_PALETTE;
+    const color = palette[(n - 1) % palette.length];
+    const newCluster = {
+      name: "cluster-" + n,
+      color, kind: "move", files: [],
+      _customRect: { x1: rx1, y1: ry1, x2: rx2, y2: ry2 },
+    };
+    CLUSTER_DEFS.push(newCluster);
+    _persistUserClusters();
+    _ensureClusterSub(newCluster.name).catch(() => {});
+    Toasts.push("created cluster-" + n + " (drop files here)",
+                color, 1800);
+    SFX.click();
+  },
+
+  // Iter 300: per-frame hand driver. Pinch + drag in empty space
+  // (no source row, no existing zone) defines the rect. Released
+  // pinch finalizes. The point of the gesture path is that the
+  // feature is "hand-drawn" — mouse drag was just the typing
+  // fallback.
+  tickHand(hands) {
+    if (!this.armed && !this.drawing) return;
+    if (modeIdx !== 0) return;
+    const labs = ["R", "L"];
+    if (!this.drawing) {
+      // Look for a fresh pinch on either hand. Skip if the pinch
+      // landed on a source row OR inside an existing zone — those
+      // mean the user wants to grab/dispatch, not draw.
+      for (const lab of labs) {
+        const lms = hands[lab];
+        if (!lms || !Pinch.on[lab]) continue;
+        const p = pinchPoint(lms);
+        const hit = Files.hitTest(p);
+        if (hit) continue;   // pinch landed on a row/chip
+        // Check existing zones
+        let inZone = false;
+        for (const z of Files.zoneRects()) {
+          if (p.x >= z.x1 && p.x <= z.x2
+              && p.y >= z.y1 && p.y <= z.y2) {
+            inZone = true; break;
+          }
+        }
+        if (inZone) continue;
+        // Empty space pinch → start drawing.
+        this.drawing = true;
+        this.drawingHand = lab;
+        this.start = { x: p.x, y: p.y };
+        this.end = { x: p.x, y: p.y };
+        return;
+      }
+      return;
+    }
+    // Drawing path: track the drawing hand.
+    const lms = hands[this.drawingHand];
+    if (!lms) {
+      // Lost the hand mid-draw — cancel cleanly (don't auto-finalize
+      // since the rect may have been left mid-stretch).
+      this.drawing = false;
+      this.armed = false;
+      this.drawingHand = null;
+      this.start = null;
+      this.end = null;
+      return;
+    }
+    if (Pinch.on[this.drawingHand]) {
+      const p = pinchPoint(lms);
+      this.end = { x: p.x, y: p.y };
+    } else {
+      // Pinch released → finalize (same as mouseup path).
+      this.finalize();
+    }
+  },
 };
 
 // ============================================================ hand helpers
@@ -7654,46 +7754,12 @@ addEventListener("mouseup", (e) => {
     // Iter 198: end the scrubber drag first so a release-near-x1
     // properly snaps the playhead back to off.
     if (Timeline.onMouseUp()) return;
-    // Iter 298: finalize cluster-draw on mouseup. Drawn rect with
-    // < 60x60 px is treated as a misclick and discarded.
+    // Iter 298: finalize cluster-draw on mouseup. The shared
+    // ClusterDraw.finalize() handles min-size check, auto-naming,
+    // CLUSTER_DEFS push, persistence, and FSA subdir creation —
+    // same path the hand-pinch driver (Iter 300) uses.
     if (ClusterDraw.drawing) {
-      const s = ClusterDraw.start, ep = ClusterDraw.end;
-      ClusterDraw.drawing = false;
-      ClusterDraw.armed = false;
-      ClusterDraw.start = null;
-      ClusterDraw.end = null;
-      if (s && ep) {
-        const rx1 = Math.min(s.x, ep.x);
-        const ry1 = Math.min(s.y, ep.y);
-        const rx2 = Math.max(s.x, ep.x);
-        const ry2 = Math.max(s.y, ep.y);
-        if (rx2 - rx1 >= 60 && ry2 - ry1 >= 60) {
-          // Auto-name "cluster-N" finding the lowest free index.
-          let n = 1;
-          while (CLUSTER_DEFS.some(c => c.name === "cluster-" + n)) n++;
-          const palette = _USER_CLUSTER_PALETTE;
-          const color = palette[(n - 1) % palette.length];
-          const newCluster = {
-            name: "cluster-" + n,
-            color, kind: "move", files: [],
-            _customRect: { x1: rx1, y1: ry1, x2: rx2, y2: ry2 },
-          };
-          CLUSTER_DEFS.push(newCluster);
-          _persistUserClusters();
-          // Iter 299: materialize the backing folder eagerly so the
-          // first dispatch doesn't pay an extra getDirectoryHandle
-          // round-trip, and so the workspace auto-poll picks up any
-          // existing contents the user might have placed there.
-          _ensureClusterSub(newCluster.name).catch(() => {});
-          Toasts.push("created cluster-" + n + " (drop files here)",
-                      color, 1800);
-          SFX.click();
-        } else {
-          Toasts.push("cluster-draw: too small (min 60x60)",
-                      "#888", 1200);
-          SFX.click();
-        }
-      }
+      ClusterDraw.finalize();
       return;
     }
     // Iter 187: commit the lasso on release before the regular mouse
@@ -9666,6 +9732,14 @@ async function loop() {
   }
 
   const mode = MODES[modeIdx];
+  // Iter 300: drive cluster-draw from the hand pinch each frame
+  // before FilesMode.update, so a pinch in empty space starts a
+  // cluster rect instead of falling through to a grab attempt.
+  // FilesMode.update already early-skips when ClusterDraw is in the
+  // middle of drawing via the hand path (handled in update gating
+  // below — pinch over a row is what starts a grab, and ClusterDraw
+  // only kicks in for pinches that DON'T hit a row).
+  ClusterDraw.tickHand(hands);
   if (!pendingTrash.active) {
     if (mode === "FILES")      Files.update(hands);
     else if (mode === "ORBIT") Orbit.update(hands, dt);
