@@ -9204,6 +9204,12 @@ class App:
                         _set_undo_toast("graph reset")
                 elif isinstance(mode, PaintMode):
                     n = len(mode.strokes)
+                    # Iter 393: push ghosts before clearing so an R
+                    # reset fades the strokes out instead of snapping
+                    # to black (matches the Shift+Z bulk-wipe path
+                    # which already ghosts via Iter 256).
+                    for _s in mode.strokes:
+                        mode._push_ghost(_s)
                     mode.canvas[:] = 0; mode.strokes.clear()
                     # Iter 150: skip the misleading "paint cleared (0)" toast
                     # when there was nothing on the canvas to begin with.

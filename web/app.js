@@ -10101,6 +10101,11 @@ addEventListener("keydown", async (e) => {
     // cv2's R-key behaviour in OrbitMode — without it the layout
     // snapped to home while the user's yaw/pitch/zoom kept their
     // pre-reset view, which felt half-finished.
+    // Iter 393: push ghosts before clearing paint so R fades the
+    // canvas instead of snapping to black (matches the Shift+Z
+    // bulk-wipe path which already ghosts via Iter 255). Parity w/
+    // cv2 393.
+    for (const _s of Paint.strokes) Paint._pushGhost(_s);
     Topo.layoutClusters(true); Orbit.layout(true); Paint.strokes = [[]];
     Orbit.resetView(); Topo.resetView();
     // In pure demo mode (no FSA workspace open), R also restores the
