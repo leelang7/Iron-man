@@ -6138,6 +6138,21 @@ const Orbit = {
     this.layout(false);
     if (pendingTrash.active) return;
 
+    // Iter 345: one-shot toast on first ORBIT entry per session when
+    // the camera was restored from localStorage (Iter 339) to a non-
+    // default view. Makes the persistence feature discoverable
+    // without nagging users who haven't customized their view.
+    if (!this._camRestoredAnnounced) {
+      const _offset = Math.abs(this.yaw) > 0.01
+                   || Math.abs(this.pitch) > 0.01
+                   || Math.abs(this.zoom - 1.0) > 0.01;
+      if (_offset) {
+        Toasts.push("ORBIT camera restored (fist / R to reset)",
+                    "#7cd6ff", 1800);
+      }
+      this._camRestoredAnnounced = true;
+    }
+
     const prevP = { L: Pinch.on.L, R: Pinch.on.R };
     Pinch.update("L", hands.L); Pinch.update("R", hands.R);
     const isP = { L: Pinch.on.L, R: Pinch.on.R };
@@ -7077,6 +7092,21 @@ const Topo = {
   update(hands, dt) {
     this.layoutClusters(false);
     if (pendingTrash.active) { this.physics(dt); return; }
+
+    // Iter 345: one-shot toast on first TOPO entry per session when
+    // the camera was restored from localStorage (Iter 339) to a non-
+    // default view. Independent flag from Orbit's so the two modes
+    // announce their restored cameras separately.
+    if (!this._camRestoredAnnounced) {
+      const _offset = Math.abs(this.yaw) > 0.01
+                   || Math.abs(this.pitch) > 0.01
+                   || Math.abs(this.zoom - 1.0) > 0.01;
+      if (_offset) {
+        Toasts.push("TOPO camera restored (fist / R to reset)",
+                    "#7cd6ff", 1800);
+      }
+      this._camRestoredAnnounced = true;
+    }
 
     // Update pinch state for both hands (other modes do it inline; here we
     // also need it for drag persistence).
