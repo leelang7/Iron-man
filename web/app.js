@@ -1937,7 +1937,25 @@ const ActivityLog = {
       ctx.globalAlpha = a;
       ctx.fillStyle = trashStyle ? "rgba(40, 12, 16, 0.85)" : "rgba(8, 12, 18, 0.78)";
       fillRound(x2 - width, y, width, rowH, 5);
-      ctx.strokeStyle = trashStyle ? "rgba(255, 124, 138, 0.35)" : "rgba(255,255,255,0.10)";
+      // Iter 363: tint rim with destination cluster color so the
+      // activity row reads as "went to archive" vs "went to keep"
+      // at a glance. Parity w/ cv2 362. Falls back to the original
+      // faint white when toName isn't a known cluster (e.g., legacy
+      // "source-copy" entries).
+      let rimStyle = trashStyle
+        ? "rgba(255, 124, 138, 0.35)"
+        : "rgba(255,255,255,0.10)";
+      if (!trashStyle) {
+        const dstC = CLUSTER_DEFS.find(c => c.name === it.toName);
+        if (dstC && dstC.color && dstC.color.length === 7
+            && dstC.color[0] === "#") {
+          const r = parseInt(dstC.color.slice(1, 3), 16);
+          const g = parseInt(dstC.color.slice(3, 5), 16);
+          const b = parseInt(dstC.color.slice(5, 7), 16);
+          if (!Number.isNaN(r)) rimStyle = `rgba(${r},${g},${b},0.45)`;
+        }
+      }
+      ctx.strokeStyle = rimStyle;
       ctx.lineWidth = 1;
       strokeRound(x2 - width + 0.5, y + 0.5, width - 1, rowH - 1, 5);
       const ageStr = Math.floor((now - it.ts) / 1000) + "s";
