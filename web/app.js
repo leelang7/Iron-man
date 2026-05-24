@@ -6876,9 +6876,25 @@ const Orbit = {
         ctx.fillStyle = "#777";
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.textAlign = "right";
-        ctx.fillText(formatSize(meta.size) +
-                     (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : ""),
-                     row.x2 - 12, row.y1 + 21);
+        const sizeText = formatSize(meta.size) +
+                       (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : "");
+        ctx.fillText(sizeText, row.x2 - 12, row.y1 + 21);
+        // Iter 355: dup ≡ + verified ✓ glyphs on drill rows (parity
+        // w/ FILES source-row markers from Iter 283 / Iter 293).
+        // Sit to the left of the size readout so a row reads
+        // "filename                        ≡ ✓ 24 KB · 3m".
+        const sizeW = ctx.measureText(sizeText).width;
+        let glyphX = row.x2 - 16 - sizeW - 4;
+        ctx.font = "600 13px 'JetBrains Mono', monospace";
+        if (meta.sha && _dupShaSetLazy().has(meta.sha)) {
+          ctx.fillStyle = "#7cd6ff";
+          ctx.fillText("≡", glyphX, row.y1 + 21);
+          glyphX -= 16;
+        }
+        if (meta.verified) {
+          ctx.fillStyle = "#a0ff7c";
+          ctx.fillText("✓", glyphX, row.y1 + 21);
+        }
         ctx.textAlign = "left";
       }
     }
@@ -7609,9 +7625,24 @@ const Topo = {
         ctx.fillStyle = "#777";
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.textAlign = "right";
-        ctx.fillText(formatSize(meta.size) +
-                     (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : ""),
-                     row.x2 - 12, row.y1 + 21);
+        const sizeText = formatSize(meta.size) +
+                       (meta.mtime ? "   " + formatTimeAgo(meta.mtime) : "");
+        ctx.fillText(sizeText, row.x2 - 12, row.y1 + 21);
+        // Iter 355: dup ≡ + verified ✓ glyphs (same treatment as
+        // Orbit's drill rows above so the two 3D modes read the
+        // same way when drilled into a cluster).
+        const sizeW = ctx.measureText(sizeText).width;
+        let glyphX = row.x2 - 16 - sizeW - 4;
+        ctx.font = "600 13px 'JetBrains Mono', monospace";
+        if (meta.sha && _dupShaSetLazy().has(meta.sha)) {
+          ctx.fillStyle = "#7cd6ff";
+          ctx.fillText("≡", glyphX, row.y1 + 21);
+          glyphX -= 16;
+        }
+        if (meta.verified) {
+          ctx.fillStyle = "#a0ff7c";
+          ctx.fillText("✓", glyphX, row.y1 + 21);
+        }
         ctx.textAlign = "left";
       }
     }
