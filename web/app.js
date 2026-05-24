@@ -6872,12 +6872,21 @@ const Orbit = {
     ctx.fillStyle = c.color;
     ctx.font = "600 20px 'JetBrains Mono', monospace";
     ctx.fillText(c.name, m.x1 + 24, m.y1 + 42);
+    // Iter 360: cluster_count_subtitle (bytes/count/mtime/dup/
+    // verified) directly under the name so the drilled-in view
+    // surfaces the same zone aggregates visible in FILES + ORBIT
+    // cluster zones. Parity w/ cv2 359.
+    ctx.fillStyle = "#aaa";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    try {
+      ctx.fillText(clusterCountSubtitle(c), m.x1 + 24, m.y1 + 60);
+    } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
     const hint = this.drillSelected.size
       ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
       : `point + dwell to select   ·   pinch to drag   ·   palm to close`;
-    ctx.fillText(hint, m.x1 + 24, m.y1 + 64);
+    ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     for (const row of this.drillRows()) {
       const sel = this.drillSelected.has(row.file);
       ctx.fillStyle = sel ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
@@ -7617,12 +7626,20 @@ const Topo = {
     ctx.fillStyle = c.color;
     ctx.font = "600 20px 'JetBrains Mono', monospace";
     ctx.fillText(c.name, m.x1 + 24, m.y1 + 42);
+    // Iter 360: cluster_count_subtitle under the name (parity w/
+    // Orbit's drill header above and cv2 359). Same zone aggregates
+    // that the user sees in the FILES + TOPO cluster zones.
+    ctx.fillStyle = "#aaa";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    try {
+      ctx.fillText(clusterCountSubtitle(c), m.x1 + 24, m.y1 + 60);
+    } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
     const hint = this.drillSelected.size
       ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
       : `point + dwell to select   ·   pinch a row to drag   ·   palm to close`;
-    ctx.fillText(hint, m.x1 + 24, m.y1 + 64);
+    ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     // Rows
     for (const row of this.drillRows()) {
       const sel = this.drillSelected.has(row.file);
