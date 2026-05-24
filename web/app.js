@@ -4713,10 +4713,31 @@ const Files = {
                              { r1: 60 + 4 * batch.length, life: 460, width: 2 });
             }
             flashCluster(dst);
+            // Iter 332: append "(dup of <existing>)" when the moved
+            // file's sha is byte-equal to a file already in dst (and
+            // not just the file we moved). Single-file moves only —
+            // batch moves can have multiple matches per item which
+            // would balloon the toast text.
+            let dupNote = "";
+            if (batch.length === 1) {
+              const carryMeta = _META.get(from.name + "/" + batch[0])
+                              || _META.get(dst.name + "/" + batch[0]);
+              const carrySha = carryMeta && carryMeta.sha;
+              if (carrySha) {
+                for (const f of dst.files) {
+                  if (f === batch[0]) continue;
+                  const m = _META.get(dst.name + "/" + f);
+                  if (m && m.sha === carrySha) {
+                    dupNote = "  (dup of " + f.slice(0, 22) + ")";
+                    break;
+                  }
+                }
+              }
+            }
             const label = batch.length === 1
-              ? (batch[0] + "  ->  " + dst.name)
+              ? (batch[0] + "  ->  " + dst.name + dupNote)
               : (batch.length + " files  ->  " + dst.name);
-            Toasts.push(label, dst.color);
+            Toasts.push(label, dupNote ? "#ffd07c" : dst.color);
             if (WS.handle) {
               enqueueOp("move", async () => {
                 for (const f of batch) await realMove(from.name, dst.name, f);
