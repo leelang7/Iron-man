@@ -5520,13 +5520,35 @@ class FilesMode:
             x, y = self.drag_pos
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["panelHi"], radius=12, thickness=-1)
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["accent"], radius=12, thickness=2)
-            text(img, self.grabbed_path.name[:18], (x - 95, y - 4), 0.5, C["fg"])
+            # Iter 371: when a tag-batch is in flight (Iter 185 grabbed_
+            # bonus), surface "+ N" so the user knows the batch is
+            # intact in the same chip the web shows it (parity w/
+            # batchN in app.js carry chip).
+            _bonus = len(self.grabbed_bonus or [])
+            if _bonus:
+                _title = f"{self.grabbed_path.name[:14]}  + {_bonus}"
+            else:
+                _title = self.grabbed_path.name[:18]
+            text(img, _title, (x - 95, y - 4), 0.5, C["fg"])
             # Iter 366: append file size to the "by hand" line so the
             # carry bubble surfaces how much data is in flight. Useful
             # before dropping on trash (size = bytes reclaimed) and
-            # before dispatching to a small/large cluster.
+            # before dispatching to a small/large cluster. Iter 371:
+            # when carrying a batch, prefer the rolled-up total bytes
+            # over just the grab-anchor's size.
             try:
-                _sub = f"by {self.grabbed_by}  *  {file_size_str(self.grabbed_path)}"
+                if _bonus:
+                    _bytes = 0
+                    for _p in [self.grabbed_path, *self.grabbed_bonus]:
+                        try:
+                            _bytes += _p.stat().st_size
+                        except OSError:
+                            pass
+                    _sz = (f"{_bytes // 1024} KB" if _bytes < 1024 * 1024
+                           else f"{_bytes / (1024 * 1024):.1f} MB")
+                    _sub = f"by {self.grabbed_by}  *  {_sz} batch"
+                else:
+                    _sub = f"by {self.grabbed_by}  *  {file_size_str(self.grabbed_path)}"
             except Exception:
                 _sub = f"by {self.grabbed_by}"
             text(img, _sub, (x - 95, y + 16), 0.4, C["muted"])
