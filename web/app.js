@@ -1936,12 +1936,16 @@ async function undoLast() {
   Stats.bump("undo");
   if (op.kind === "trash") {
     // Visual: put back into source cluster. Disk: move from trash subdir back.
+    const trashCluster = CLUSTER_DEFS.find(c => c.kind === "trash");
     for (const f of op.files) {
       if (!op.from.files.includes(f)) op.from.files.push(f);
       // Iter 285: flash the restored row blue so the user sees WHICH
       // file just came back (the toast names them but the row needs
       // its own visual anchor for batch undos).
       try { _flashUndoRow(op.from, f); } catch (_) {}
+      // Iter 334: meta transfer trash → op.from (mirror of armTrash
+      // forward path which sends meta to trash).
+      if (trashCluster) _metaTransferOnMove(trashCluster, op.from, f);
     }
     flashCluster(op.from);
     Toasts.push("undo: restored " + op.files.length + " from trash",
@@ -1961,6 +1965,9 @@ async function undoLast() {
       // Iter 285: flash the restored row blue (matches the trash-undo
       // path above).
       try { _flashUndoRow(op.from, f); } catch (_) {}
+      // Iter 334: mirror the meta transfer (forward move sent it
+      // op.from → op.to; undo sends it back the other way).
+      _metaTransferOnMove(op.to, op.from, f);
     }
     flashCluster(op.from);
     Toasts.push("undo: " + (op.files.length > 1 ? op.files.length + " files" : op.files[0]) +
@@ -2458,6 +2465,22 @@ async function tryRestoreWorkspace() {
 // Populated as a side-effect of listDir so the row renderers can show
 // "12 KB · 3m ago" without an extra async pass per frame.
 const _META = new Map();
+// Iter 334: transfer _META[fromKey] → _META[toKey] when a file moves
+// between clusters so the cached sha + verified + size + mtime
+// follow the file. Without this, stale source/X entries linger
+// after every move and pollute the dup-detection walk (Iter 314).
+// Trash moves transfer too — trash entries are filtered out of the
+// dup set anyway, so this just keeps _META in sync with reality.
+function _metaTransferOnMove(from, to, fname) {
+  if (!from || !to || !fname) return;
+  if (from === to) return;
+  const fk = from.name + "/" + fname;
+  const tk = to.name + "/" + fname;
+  const m = _META.get(fk);
+  if (!m) return;
+  _META.set(tk, { ...m });
+  _META.delete(fk);
+}
 
 function formatSize(n) {
   if (n == null) return "";
@@ -3486,6 +3509,10 @@ function updateTrash(hands) {
     const files = pendingTrash.files.slice();
     for (const f of files) {
       fromCluster.files = fromCluster.files.filter(x => x !== f);
+      // Iter 334: meta transfer to trash so source/X doesn't linger
+      // and pollute the dup-detection walk. Trash isn't enumerated
+      // in dst.files but the meta entry should still relocate.
+      _metaTransferOnMove(fromCluster, dst, f);
     }
     Particles.burst(W / 2, H / 2, dst.color, 40);
     Shockwave.push(W / 2, H / 2, dst.color, { r1: 140, life: 620, width: 3 });
@@ -4670,6 +4697,7 @@ const Files = {
             for (const fname of batch) {
               from.files = from.files.filter(f => f !== fname);
               if (!dst.files.includes(fname)) dst.files.push(fname);
+              _metaTransferOnMove(from, dst, fname);
             }
             ActivityLog.push(from.name, dst.name, batch, "move");
             UndoStack.push(from, dst, batch, "move");
@@ -6185,6 +6213,7 @@ const Orbit = {
             for (const f of files) {
               from.files = from.files.filter(x => x !== f);
               if (!dst.files.includes(f)) dst.files.push(f);
+              _metaTransferOnMove(from, dst, f);
             }
             this.rebuildNodes();
             const dir = (this.grab._vx != null)
@@ -6284,6 +6313,7 @@ const Orbit = {
           } else {
             from.files = from.files.filter(f => f !== fname);
             if (!dst.files.includes(fname)) dst.files.push(fname);
+            _metaTransferOnMove(from, dst, fname);
             this.rebuildNodes();
             const dir = (this.grab._vx != null)
               ? { x: this.grab._vx, y: this.grab._vy } : null;
@@ -7108,6 +7138,7 @@ const Topo = {
             for (const f of files) {
               from.files = from.files.filter(x => x !== f);
               if (!best.files.includes(f)) best.files.push(f);
+              _metaTransferOnMove(from, best, f);
             }
             this.rebuildNodes();
             const dir = (this.grab._vx != null)
@@ -9239,6 +9270,7 @@ addEventListener("keydown", async (e) => {
       for (const f of batch) {
         src.files = src.files.filter(x => x !== f);
         if (!dst.files.includes(f)) dst.files.push(f);
+        _metaTransferOnMove(src, dst, f);
       }
       ActivityLog.push(src.name, dst.name, batch, "move");
       UndoStack.push(src, dst, batch, "move");
