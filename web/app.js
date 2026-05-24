@@ -1974,7 +1974,13 @@ const ActivityLog = {
         : _fromShort + " → " + it.toName;
       ctx.fillStyle = trashStyle ? "#ff9aa3" : "#dcdcdc";
       ctx.font = "10px 'JetBrains Mono', monospace";
-      ctx.fillText(fLabel.slice(0, 20), x2 - width + 10, y + 15);
+      // Iter 379: ellipsis on truncation (parity w/ cv2 — previously
+      // a hard 20-char slice that left names looking arbitrarily
+      // chopped, e.g., "veryLongFileNameWit").
+      const fLabelShort = fLabel.length > 20
+        ? fLabel.slice(0, 19) + "…"
+        : fLabel;
+      ctx.fillText(fLabelShort, x2 - width + 10, y + 15);
       ctx.fillStyle = "#888";
       ctx.font = "9px 'JetBrains Mono', monospace";
       ctx.textAlign = "right";
