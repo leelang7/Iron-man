@@ -5209,6 +5209,14 @@ const Files = {
                   r.y2 - 22 - (r.y1 + padTop),
                   visibleSrc.length, sw_.maxRows, sw_.top, "#7cd6ff");
 
+    // Iter 330: cache the carried file's sha once per render so the
+    // per-zone dup check is O(c.files) rather than O(c.files * lookups
+    // including a string concat per zone+file).
+    let _carrySha = null;
+    if (this.grab && this.grab.from && this.grab.file) {
+      const cm = _META.get(this.grab.from.name + "/" + this.grab.file);
+      if (cm && cm.sha) _carrySha = cm.sha;
+    }
     // Target zones — same chrome as Orbit folders
     for (const z of this.zoneRects()) {
       const c = z.cluster;
@@ -5217,6 +5225,18 @@ const Files = {
                     this.grab.y >= z.y1 && this.grab.y <= z.y2 &&
                     this.grab.from !== c;
       const isFlashing = flashFrac(c) > 0;
+      // Iter 330: amber dup-warning halo on zones that already
+      // contain a byte-equal copy of the carried file. Skip the
+      // grab-origin zone (it has the SAME file, by definition) and
+      // skip when carrying without a cached sha. O(c.files) per zone.
+      let dupWarn = false;
+      if (_carrySha && this.grab && c !== this.grab.from
+          && c.kind !== "trash" && c.files) {
+        for (const f of c.files) {
+          const m = _META.get(c.name + "/" + f);
+          if (m && m.sha === _carrySha) { dupWarn = true; break; }
+        }
+      }
 
       // Body with shadow + vertical gradient
       ctx.save();
@@ -5237,6 +5257,21 @@ const Files = {
         ctx.shadowBlur = (isFlashing ? 24 * flashFrac(c) : 0) + (hover ? 14 : 0);
         ctx.strokeStyle = c.color;
         ctx.lineWidth = 2.5;
+        strokeRound(z.x1 + 0.5, z.y1 + 0.5, zw - 1, zh - 1, 14);
+        ctx.restore();
+      }
+      // Iter 330: amber dup-warning halo when the carry's sha already
+      // lives in this zone. Rendered after the hover/landed glow so
+      // it overlays cleanly on the active drop target too — pulses
+      // via sin so it's distinguishable from the static color rim.
+      if (dupWarn) {
+        const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 220);
+        ctx.save();
+        ctx.shadowColor = "#ffd07c";
+        ctx.shadowBlur = 14 + 10 * pulse;
+        ctx.strokeStyle = "#ffd07c";
+        ctx.globalAlpha = 0.5 + 0.5 * pulse;
+        ctx.lineWidth = 3;
         strokeRound(z.x1 + 0.5, z.y1 + 0.5, zw - 1, zh - 1, 14);
         ctx.restore();
       }
