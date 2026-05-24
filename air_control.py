@@ -69,6 +69,82 @@ def prefs_save(prefs):
         pass
 
 
+# Iter 325: PAINT strokes persistence (parity w/ web Iter 324).
+# Separate sidecar — strokes can be tens of KB and saving them every
+# tick would thrash _PREFS. Throttled by the caller (PaintMode).
+# 200KB cap matches web; oversized strokes silently skip.
+_PAINT_PATH = Path(__file__).resolve().parent / "air_control_paint.json"
+_PAINT_SAVE_MAX_BYTES = 200 * 1024
+
+def paint_load():
+    try:
+        if _PAINT_PATH.exists():
+            with _PAINT_PATH.open("r", encoding="utf-8") as f:
+                obj = json.load(f) or {}
+            if obj.get("v") != 1:
+                return None
+            strokes_raw = obj.get("strokes")
+            if not isinstance(strokes_raw, list):
+                return None
+            # Coerce sample tuples back — JSON gives us nested lists.
+            out = []
+            for s in strokes_raw:
+                if not isinstance(s, list):
+                    continue
+                conv = []
+                for sample in s:
+                    if not isinstance(sample, list) or len(sample) < 3:
+                        continue
+                    pt = sample[0]
+                    if (not isinstance(pt, list) or len(pt) != 2):
+                        continue
+                    color = sample[1]
+                    if isinstance(color, list) and len(color) == 3:
+                        color = tuple(int(c) for c in color)
+                    elif not isinstance(color, tuple):
+                        continue
+                    width = int(sample[2])
+                    alpha = float(sample[3]) if len(sample) > 3 else 1.0
+                    conv.append(((int(pt[0]), int(pt[1])),
+                                 color, width, alpha))
+                if conv:
+                    out.append(conv)
+            return out
+    except Exception:
+        pass
+    return None
+
+def paint_save(strokes):
+    try:
+        # Skip empty trailing buffer to mirror web's serializer.
+        out = []
+        for s in strokes:
+            if not s:
+                continue
+            conv = []
+            for sample in s:
+                pt = sample[0]
+                color = sample[1]
+                width = sample[2]
+                alpha = sample[3] if len(sample) > 3 else 1.0
+                conv.append([
+                    [int(pt[0]), int(pt[1])],
+                    [int(color[0]), int(color[1]), int(color[2])]
+                    if isinstance(color, (tuple, list)) else color,
+                    int(width),
+                    float(alpha),
+                ])
+            out.append(conv)
+        payload = json.dumps({"v": 1, "strokes": out})
+        if len(payload) > _PAINT_SAVE_MAX_BYTES:
+            return False
+        with _PAINT_PATH.open("w", encoding="utf-8") as f:
+            f.write(payload)
+        return True
+    except Exception:
+        return False
+
+
 _PREFS = prefs_load()
 # Iter 168: holographic floor grid toggle (G key). Module-level so the
 # OrbitMode renderer can read it without holding an App back-reference.
@@ -6069,6 +6145,38 @@ class PaintMode:
         # entries age past GHOST_LIFE_S.
         self._ghost_strokes = []
         self.GHOST_LIFE_S = 0.42
+        # Iter 325: restore persisted strokes (if any) so a relaunch
+        # doesn't wipe in-progress paint work. Parity w/ web Iter 324.
+        # _rebuild stamps them onto self.canvas immediately. Save is
+        # throttled via _last_persist_t in update().
+        loaded = paint_load()
+        if loaded:
+            self.strokes = loaded
+            try:
+                self._rebuild()
+            except Exception:
+                self.canvas[:] = 0
+        self._last_persist_t = 0.0
+        self.PERSIST_INTERVAL_SEC = 2.0
+        self._last_persist_hash = -1
+
+    def _persist_if_due(self):
+        """Iter 325: throttled save. Called once per update tick; only
+        writes to disk when (a) >=PERSIST_INTERVAL_SEC since last
+        attempt AND (b) the stroke set actually changed since the
+        last successful save."""
+        now = time.time()
+        if now - self._last_persist_t < self.PERSIST_INTERVAL_SEC:
+            return
+        self._last_persist_t = now
+        # Cheap change check: hash the (sample-count per stroke + len
+        # of strokes) tuple. False positives are fine — they just
+        # cause an extra serialize/write attempt.
+        sig = hash(tuple(len(s) for s in self.strokes))
+        if sig == self._last_persist_hash:
+            return
+        if paint_save(self.strokes):
+            self._last_persist_hash = sig
 
     def _push_ghost(self, stroke):
         if not stroke or len(stroke) < 2:
@@ -6141,6 +6249,11 @@ class PaintMode:
             prev = (x, y)
 
     def update(self, hands, pinch_state):
+        # Iter 325: throttled persist to the sidecar so a relaunch
+        # restores in-progress strokes. Runs every tick (self-gates
+        # by time + change-hash), even on no-hand frames so a
+        # post-draw idle still flushes the last sample.
+        self._persist_if_due()
         rh = hands["Right"]
         if rh is None:
             self.current = None
