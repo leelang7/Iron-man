@@ -308,9 +308,15 @@ function _fallbackPos3(name) {
     ((az % 300) | 0) - 150,
   ];
 }
+// Iter 389: track restored count so Files.update can fire a one-shot
+// "restored N custom clusters" toast on first FILES entry. Set in the
+// IIFE below so a corrupt restore can still leave it at 0.
+let _RESTORED_USER_CLUSTER_COUNT = 0;
+let _RESTORED_USER_CLUSTERS_ANNOUNCED = false;
 (function _restoreUserClusters() {
   try {
     const saved = Prefs.get("userClusters", []) || [];
+    let _ok = 0;
     for (const c of saved) {
       if (!c || !c.name || !c.rect) continue;
       CLUSTER_DEFS.push({
@@ -321,7 +327,9 @@ function _fallbackPos3(name) {
         _customRect: { x1: c.rect.x1, y1: c.rect.y1,
                        x2: c.rect.x2, y2: c.rect.y2 },
       });
+      _ok++;
     }
+    _RESTORED_USER_CLUSTER_COUNT = _ok;
   } catch (_) { /* best-effort restore */ }
 })();
 function _persistUserClusters() {
@@ -4640,6 +4648,20 @@ const Files = {
 
   update(hands) {
     if (pendingTrash.active) return;
+
+    // Iter 389: one-shot announce on first FILES entry per session
+    // when user-drawn clusters were restored from localStorage at
+    // boot. Surfaces the persistence so users don't have to delete +
+    // redraw to confirm it survived. Parity w/ cv2 388.
+    if (!_RESTORED_USER_CLUSTERS_ANNOUNCED) {
+      const _n = _RESTORED_USER_CLUSTER_COUNT;
+      if (_n > 0) {
+        Toasts.push("restored " + _n + " custom cluster"
+                    + (_n === 1 ? "" : "s"),
+                    "#7cd6ff", 1800);
+      }
+      _RESTORED_USER_CLUSTERS_ANNOUNCED = true;
+    }
 
     // Always advance pinch state for both labels (hysteresis lives there).
     const prevP = { L: Pinch.on.L, R: Pinch.on.R };

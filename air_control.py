@@ -207,6 +207,11 @@ try:
         })
 except Exception:
     pass
+# Iter 388: snapshot the count just restored so FilesMode can fire a
+# one-shot "restored N custom clusters" toast on first FILES entry
+# this session. Makes the Iter 298 cluster persistence discoverable.
+_USER_CLUSTERS_RESTORED_COUNT = len(_USER_CLUSTERS)
+_USER_CLUSTERS_RESTORED_ANNOUNCED = False
 
 def _persist_user_clusters():
     try:
@@ -4397,6 +4402,18 @@ class FilesMode:
         return best
 
     def update(self, hands, pinch_state):
+        # Iter 388: one-shot announce on first FILES entry per session
+        # when user-drawn clusters (Iter 298) were restored from
+        # _PREFS at module load. Makes the persistence feature
+        # discoverable without needing to delete and redraw to test.
+        global _USER_CLUSTERS_RESTORED_ANNOUNCED
+        if (not _USER_CLUSTERS_RESTORED_ANNOUNCED
+                and _USER_CLUSTERS_RESTORED_COUNT > 0):
+            _n = _USER_CLUSTERS_RESTORED_COUNT
+            _set_undo_toast(
+                f"restored {_n} custom cluster"
+                + ("" if _n == 1 else "s"))
+            _USER_CLUSTERS_RESTORED_ANNOUNCED = True
         # PinchState already keys hysteresis state per hand label; call once per hand.
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
