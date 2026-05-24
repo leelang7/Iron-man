@@ -943,6 +943,11 @@ const Preview = {
   // sub line so a user who sees the ≡ marker on a row (Iter 292) can
   // peek and find out WHICH file the duplicate is.
   dupOf: null,
+  // Iter 328: total count of OTHER files (any non-trash cluster)
+  // whose sha matches this peek's. When > 1 the header surfaces a
+  // "(+N more)" suffix so the user knows the byte-equivalence
+  // cluster is bigger than just the named sibling.
+  dupCount: 0,
   close() {
     if (this._objectUrl) { try { URL.revokeObjectURL(this._objectUrl); } catch {} }
     this._objectUrl = null;
@@ -957,6 +962,7 @@ const Preview = {
     this.sha = null;
     this.shaPending = false;
     this.dupOf = null;
+    this.dupCount = 0;
   },
   async open(cluster, file) {
     if (!cluster || !file) return;
@@ -1002,18 +1008,28 @@ const Preview = {
           _self.sha = hex.slice(0, 12);
           _self.shaPending = false;
           // Iter 294: resolve dup-of sibling. Walk _META looking for
-          // another source row with the same full sha (NOT just the
-          // 12-char preview prefix). Skip the file being peeked.
+          // any other row (any non-trash cluster) with the same full
+          // sha. Skip the file being peeked itself.
+          // Iter 328: also count total siblings so the header can
+          // say "(+N more)" when the equivalence class is larger.
           try {
-            const ownKey = "source/" + _expectFile;
+            const ownKey = (_expectCluster
+                            ? _expectCluster.name : "source")
+                         + "/" + _expectFile;
+            let count = 0;
             for (const [key, val] of _META) {
-              if (!key.startsWith("source/")) continue;
+              if (key.startsWith("trash/")) continue;
               if (key === ownKey) continue;
               if (val && val.sha === hex) {
-                _self.dupOf = key.slice("source/".length);
-                break;
+                count++;
+                if (_self.dupOf == null) {
+                  const slash = key.indexOf("/");
+                  _self.dupOf = slash >= 0
+                    ? key.slice(slash + 1) : key;
+                }
               }
             }
+            _self.dupCount = count;
           } catch (_) { /* dup lookup best-effort */ }
         }).catch(() => {
           if (_self.file === _expectFile
@@ -1107,8 +1123,12 @@ const Preview = {
       : (this.shaPending ? "  ·  sha …" : "");
     // Iter 294: surface the dup-sibling name in the header so the
     // user can identify which row a ≡ marker on this file refers to.
+    // Iter 328: append "(+N more)" when the equivalence class has >1
+    // other member so the user knows the dup is part of a larger set.
     const dupSeg = this.dupOf
       ? "  ·  dup of " + this.dupOf.slice(0, 28)
+        + (this.dupCount > 1
+            ? "  (+" + (this.dupCount - 1) + " more)" : "")
       : "";
     const sub = (this.cluster ? this.cluster.name : "?")
               + (this.size ? "  ·  " + formatSize(this.size) : "")
