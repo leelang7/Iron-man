@@ -1962,7 +1962,16 @@ const ActivityLog = {
       const fLabel = (it.files.length > 1)
         ? it.files.length + " files"
         : (it.files[0] || "");
-      const arrow = trashStyle ? "→ trash" : "→ " + it.toName;
+      // Iter 365: include source cluster in the arrow so the row reads
+      // "archive → trash" vs "source → trash" at a glance. Parity w/
+      // cv2 364. Long cluster names get a soft truncation so the right
+      // segment doesn't crowd the filename label on the left.
+      const _fromShort = (it.fromName || "?").length > 9
+        ? (it.fromName || "?").slice(0, 8) + "~"
+        : (it.fromName || "?");
+      const arrow = trashStyle
+        ? _fromShort + " → trash"
+        : _fromShort + " → " + it.toName;
       ctx.fillStyle = trashStyle ? "#ff9aa3" : "#dcdcdc";
       ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.fillText(fLabel.slice(0, 20), x2 - width + 10, y + 15);
