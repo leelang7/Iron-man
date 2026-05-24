@@ -5104,6 +5104,30 @@ class FilesMode:
                         warn_col, 1, cv2.LINE_AA)
             text(img, lk_label, (lk_x1 + 20, lk_y1 + 16),
                  0.40, warn_col, 1)
+            chip_x = lk_x2 + 8
+        # Iter 352: pinned-count chip. Matches the tag / lock chip
+        # layout above so all three "selection state" counts sit on
+        # the same row. Star glyph (Iter 273 pin marker) plus count
+        # — "* 3 pinned". Skipped when no rows are pinned to keep
+        # the header uncluttered.
+        if self.pinned:
+            pin_n = sum(1 for p in self.source_files
+                        if p.name in self.pinned)
+            if pin_n:
+                pin_label = f"* {pin_n} pinned"
+                (pw, _), _ = cv2.getTextSize(
+                    pin_label, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+                pn_x1 = chip_x
+                pn_y1 = 132
+                pn_x2 = pn_x1 + pw + 18
+                pn_y2 = pn_y1 + 22
+                pin_col = (124, 208, 255)
+                rounded_rect(img, (pn_x1, pn_y1), (pn_x2, pn_y2),
+                             (28, 40, 50), radius=6, thickness=-1)
+                rounded_rect(img, (pn_x1, pn_y1), (pn_x2, pn_y2),
+                             pin_col, radius=6, thickness=1)
+                text(img, pin_label, (pn_x1 + 9, pn_y1 + 16),
+                     0.40, pin_col, 1)
         # Iter 119: empty-state placeholder so an emptied source doesn't
         # look broken. Z restores any trashed files; R refreshes from disk.
         if not self.source_files:
