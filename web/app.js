@@ -355,10 +355,15 @@ const ClusterDraw = {
     this.start = null;
     this.end = null;
     if (!s || !ep) return;
-    const rx1 = Math.min(s.x, ep.x);
-    const ry1 = Math.min(s.y, ep.y);
-    const rx2 = Math.max(s.x, ep.x);
-    const ry2 = Math.max(s.y, ep.y);
+    // Iter 326: clamp to viewport so a drag past the edge (mouse
+    // off-canvas, sudden hand jump) can't create an unreachable
+    // cluster. Final clamp happens before min-size check so a rect
+    // that was big enough but mostly off-screen still gets a
+    // proper "too small" warning if the visible portion is tiny.
+    let rx1 = Math.max(0, Math.min(W - 1, Math.min(s.x, ep.x)));
+    let ry1 = Math.max(0, Math.min(H - 1, Math.min(s.y, ep.y)));
+    let rx2 = Math.max(0, Math.min(W - 1, Math.max(s.x, ep.x)));
+    let ry2 = Math.max(0, Math.min(H - 1, Math.max(s.y, ep.y)));
     if (rx2 - rx1 < 60 || ry2 - ry1 < 60) {
       Toasts.push("cluster-draw: too small (min 60x60)", "#888", 1200);
       SFX.click();
