@@ -5061,12 +5061,47 @@ class FilesMode:
             text(img, counter, (track_x - 90, self.SOURCE_RECT[3] - 14),
                  0.40, C["muted"])
 
+        # Iter 331: cache carry sha once so the per-zone dup-warn
+        # check is a cheap O(c.files) walk instead of repeating the
+        # file_shas lookup for the carry per zone.
+        _carry_sha_cv = None
+        if (self.grabbed_path is not None
+                and getattr(self.grabbed_path, "name", None)):
+            try:
+                _carry_sha_cv = _LAN_SHARE.file_shas.get(
+                    self.grabbed_path.name)
+            except Exception:
+                _carry_sha_cv = None
         # Target zones with chips
         for name, col, kind, (x1, y1, x2, y2) in self._target_rects():
             hover = self.drag_pos and self._hit((x1, y1, x2, y2), self.drag_pos)
             bg = C["panelHi"] if hover else (50, 46, 64)
             rounded_rect(img, (x1, y1), (x2, y2), bg, radius=14, thickness=-1)
             rounded_rect(img, (x1, y1), (x2, y2), col, radius=14, thickness=3 if hover else 2)
+            # Iter 331: amber pulse-halo when the carried file's sha
+            # already lives in this zone (byte-equal dup). Skip trash
+            # and the grab-origin zone. Parity w/ web Iter 330.
+            dup_warn = False
+            if (_carry_sha_cv and kind != "trash"
+                    and self.grabbed_from != name):
+                try:
+                    for p in self.target_files.get(name, []):
+                        sh = _LAN_SHARE.file_shas.get(p.name)
+                        if sh and sh == _carry_sha_cv:
+                            dup_warn = True
+                            break
+                except Exception:
+                    pass
+            if dup_warn:
+                pulse = 0.6 + 0.4 * math.sin(time.time() * 4.5)
+                warn_col = tuple(int(c * (0.6 + 0.4 * pulse))
+                                 for c in (124, 214, 255))   # amber-ish BGR
+                # Override with proper amber (BGR): #ffd07c → (124, 208, 255)
+                amber_bgr = (124, 208, 255)
+                warn_col = tuple(int(c * (0.55 + 0.45 * pulse))
+                                 for c in amber_bgr)
+                rounded_rect(img, (x1 - 1, y1 - 1), (x2 + 1, y2 + 1),
+                             warn_col, radius=15, thickness=3)
             label_text = name.upper() + ("  (!)" if kind == "trash" else "")
             text(img, label_text, (x1 + 18, y1 + 34), 0.78, col, 2)
             # Iter 308: '(user · - to delete)' tag in the top-right of
