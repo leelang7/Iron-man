@@ -6647,9 +6647,20 @@ class OrbitMode:
 
     def __init__(self, particles):
         self.parts = particles
-        self.yaw = 0.0
-        self.pitch = 0.0
-        self.zoom = 1.0
+        # Iter 338: restore last-known camera so re-entering ORBIT
+        # keeps the user's preferred angle/zoom across sessions.
+        # Clamped to the same ranges enforced by the pan/zoom code.
+        try:
+            self.yaw = float(_PREFS.get("orbit_yaw", 0.0))
+            self.pitch = clamp(
+                float(_PREFS.get("orbit_pitch", 0.0)), -1.3, 1.3)
+            self.zoom = clamp(
+                float(_PREFS.get("orbit_zoom", 1.0)), 0.3, 4.0)
+        except (TypeError, ValueError):
+            self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+        # Throttle state for the periodic save below.
+        self._orbit_pref_last_save_t = 0.0
+        self._orbit_pref_last_saved = (self.yaw, self.pitch, self.zoom)
         self.focal = 700.0
         self.prev_palm = None
         self.prev_palm_hand = None
@@ -7417,6 +7428,31 @@ class OrbitMode:
         for h in ("Left", "Right"):
             self.last_pinch[h] = pinch[h]
             self.last_palm[h] = hands[h] is not None and hands[h].is_palm
+
+        # Iter 338: persist camera yaw/pitch/zoom to _PREFS so the next
+        # ORBIT session restores the user's last view. Skipped during
+        # idle_spin (would dirty the file every frame for camera drift
+        # the user didn't ask to persist) and throttled to 3s so an
+        # active pan doesn't thrash disk. Only saves when a meaningful
+        # delta from the last write is present (>0.5 deg yaw/pitch or
+        # >0.02x zoom).
+        if not self.idle_spin:
+            ly, lp, lz = self._orbit_pref_last_saved
+            if (abs(self.yaw - ly) > 0.009
+                    or abs(self.pitch - lp) > 0.009
+                    or abs(self.zoom - lz) > 0.02):
+                now_t = time.time()
+                if now_t - self._orbit_pref_last_save_t > 3.0:
+                    try:
+                        _PREFS["orbit_yaw"] = round(self.yaw, 4)
+                        _PREFS["orbit_pitch"] = round(self.pitch, 4)
+                        _PREFS["orbit_zoom"] = round(self.zoom, 4)
+                        prefs_save(_PREFS)
+                        self._orbit_pref_last_saved = (
+                            self.yaw, self.pitch, self.zoom)
+                        self._orbit_pref_last_save_t = now_t
+                    except Exception:
+                        pass
         return None
 
     # ---- drawing -----------------------------------------------------------
