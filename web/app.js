@@ -8033,11 +8033,13 @@ const Paint = {
       ctx.stroke();
     }
     // Mode legend (left). Compact, monospace, matches the rest of the HUD.
+    // Iter 378: panel grew 18px to fit the new "K save" row (parity
+    // w/ cv2 377). Brush readout shifted down with the panel.
     ctx.fillStyle = "rgba(0,0,0,0.55)";
-    fillRound(20, 130, 240, 122, 8);
+    fillRound(20, 130, 240, 140, 8);
     ctx.strokeStyle = "rgba(255,255,255,0.08)";
     ctx.lineWidth = 1;
-    strokeRound(20.5, 130.5, 239, 121, 8);
+    strokeRound(20.5, 130.5, 239, 139, 8);
     ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.fillText("PAINT",          32, 150);
@@ -8046,15 +8048,19 @@ const Paint = {
     ctx.fillText("two fingers     new stroke", 32, 190);
     ctx.fillText("fist / Z        undo",      32, 208);
     ctx.fillText("palm / Shift+Z  clear all", 32, 226);
+    // Iter 378: surface K (global screenshot key) in the PaintMode
+    // legend — in PAINT it saves the bare paint canvas as a PNG in
+    // source, previously findable only in the global Help overlay.
+    ctx.fillText("K               save as PNG", 32, 244);
     // Iter 369: live "brush Xpx" readout in the current paint color
     // so the user sees WHERE in the 2-10px range their pinch sits
     // without having to draw a test stroke. Parity w/ cv2 368.
     ctx.fillStyle = "#666";
-    ctx.fillText("brush", 32, 244);
+    ctx.fillText("brush", 32, 262);
     ctx.fillStyle = this.COLORS[this.colorIdx] || "#dcdcdc";
-    ctx.fillText(Math.round(this.cursorW) + "px", 78, 244);
+    ctx.fillText(Math.round(this.cursorW) + "px", 78, 262);
     ctx.fillStyle = "#666";
-    ctx.fillText("(pinch = thinner)", 120, 244);
+    ctx.fillText("(pinch = thinner)", 120, 262);
   },
 };
 
