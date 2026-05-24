@@ -10169,7 +10169,15 @@ addEventListener("keydown", async (e) => {
   }
   else if (k === "x") {
     Files.cycleSort();
-    Toasts.push("sort: " + Files.sortMode, "#ffd07c", 1100);
+    // Iter 390: include the implicit direction so users don't have
+    // to guess whether mtime sorts newest or oldest first. Parity w/
+    // cv2 — same direction labels.
+    const _dirMap = { name: "A-Z", size: "largest first",
+                      mtime: "newest first" };
+    const _dir = _dirMap[Files.sortMode] || "";
+    Toasts.push(_dir ? "sort: " + Files.sortMode + "  (" + _dir + ")"
+                     : "sort: " + Files.sortMode,
+                "#ffd07c", 1300);
     SFX.click();
   }
   else if (k === "d") {

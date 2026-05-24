@@ -9313,7 +9313,16 @@ class App:
             elif k in (ord('x'), ord('X')):
                 if isinstance(mode, FilesMode):
                     new_mode = mode.cycle_sort()
-                    _set_undo_toast("sort: " + new_mode)
+                    # Iter 390: include the implicit direction so the
+                    # toast actually tells the user what changed
+                    # (previously "sort: mtime" left users guessing
+                    # whether newest or oldest comes first).
+                    _dir = {"name": "A-Z",
+                            "size": "largest first",
+                            "mtime": "newest first"}.get(new_mode, "")
+                    _msg = (f"sort: {new_mode}  ({_dir})"
+                            if _dir else f"sort: {new_mode}")
+                    _set_undo_toast(_msg)
                     SFX.click()
             elif k in (ord('f'), ord('F')):
                 # Iter 180: open the live filter input on FILES. While
