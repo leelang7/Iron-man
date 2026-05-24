@@ -6775,10 +6775,30 @@ class OrbitMode:
                  "keep":    FILES_WORKSPACE / "keep",
                  "trash":   None}
         prev_pos = {n["name"]: n["pos"] for n in self.nodes} if self.nodes else {}
+        # Iter 351: persisted 3D folder positions — restored on first
+        # refresh after a fresh app launch so a user-arranged ORBIT
+        # layout survives restarts. Coerced to [x, y, z] floats and
+        # ignored on shape mismatch so a corrupt prefs entry can't
+        # crash the renderer.
+        saved_pos = {}
+        try:
+            raw = _PREFS.get("orbit_node_positions", {}) or {}
+            if isinstance(raw, dict):
+                for nm, p3 in raw.items():
+                    if (isinstance(p3, (list, tuple)) and len(p3) == 3
+                            and all(isinstance(x, (int, float))
+                                    for x in p3)):
+                        saved_pos[str(nm)] = [float(p3[0]),
+                                              float(p3[1]),
+                                              float(p3[2])]
+        except Exception:
+            saved_pos = {}
         self.nodes = []
         for name, _, col, kind in self.FOLDER_SPECS:
             default_pos = list(self.DEFAULT_POSITIONS[name])
-            pos = prev_pos.get(name, default_pos)
+            pos = (prev_pos.get(name)
+                   or saved_pos.get(name)
+                   or default_pos)
             p = paths[name]
             if kind == "trash":
                 files = []  # recycle bin contents not enumerated
@@ -6796,7 +6816,9 @@ class OrbitMode:
         for uc in _USER_CLUSTERS:
             nm = uc["name"]
             default_pos = _fallback_pos3_py(nm)
-            pos = prev_pos.get(nm, default_pos)
+            pos = (prev_pos.get(nm)
+                   or saved_pos.get(nm)
+                   or default_pos)
             p = FILES_WORKSPACE / nm
             files = (sorted([f for f in p.iterdir() if f.is_file()])
                      if p.exists() else [])
@@ -7427,6 +7449,20 @@ class OrbitMode:
                 self.nodes[self.dragging]["pos"][2] = self.drag_start_node[2] + sy_ * dxs
                 self.parts.trail(mid, self.nodes[self.dragging]["color"], n=1)
             else:
+                # Iter 351: persist the just-finished node position
+                # so a user-arranged ORBIT layout survives restarts.
+                # Saves the whole node-position map (small dict, ~4-12
+                # entries) on each drag release rather than throttled
+                # mid-drag — drag-release is rare and the dict is tiny.
+                try:
+                    _PREFS["orbit_node_positions"] = {
+                        n["name"]: [float(n["pos"][0]),
+                                    float(n["pos"][1]),
+                                    float(n["pos"][2])]
+                        for n in self.nodes}
+                    prefs_save(_PREFS)
+                except Exception:
+                    pass
                 self.dragging = None
                 self.drag_by = None
                 self.drag_start_node = None
