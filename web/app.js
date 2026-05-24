@@ -3198,6 +3198,28 @@ function _pulseBeamPeersBadgeJoin() {
     }, 1200);
   } catch (_) { /* DOM unavailable; toast already fired */ }
 }
+// Iter 361: cyan counterpart, for inbound file receive. Pulses
+// 1s — fires per arrival but a burst of files would otherwise
+// stack noisily; the rollup toast (Iter 259) covers the count
+// side. Different color from Join (green) and Alert (red) so the
+// user can tell receive-from-peer apart at a glance.
+function _pulseBeamPeersBadgeRecv() {
+  try {
+    const el = document.getElementById("beam-peers-badge");
+    if (!el || el.hidden) return;
+    const prevB = el.style.borderColor;
+    const prevC = el.style.color;
+    const prevS = el.style.boxShadow;
+    el.style.borderColor = "rgba(124, 214, 255, 0.95)";
+    el.style.color = "#7cd6ff";
+    el.style.boxShadow = "0 0 12px rgba(124, 214, 255, 0.65)";
+    setTimeout(() => {
+      el.style.borderColor = prevB;
+      el.style.color = prevC;
+      el.style.boxShadow = prevS;
+    }, 1000);
+  } catch (_) { /* DOM unavailable; rollup toast already fired */ }
+}
 // Iter 323: red counterpart, for peer disconnect (TTL expiry) and
 // ack-fail (Iter 311 inline). Pulses 2s (longer than join's 1.2s)
 // since failures deserve more visibility. The chip may already be
@@ -3490,6 +3512,11 @@ if (_BEAM_CH) {
       // Iter 274: pass sender id through so the rollup toast can
       // attribute the burst ("from 4f2a" / "from 2 peers").
       _recordRecvForBurst(finalName, m.from || null);
+      // Iter 361: also cyan-pulse the peer chip so the user can
+      // visually attribute the source-row arrival flash to the
+      // peer mesh (vs. an OS drag-import or LAN POST, which both
+      // also drop a row but don't involve the peer chip).
+      try { _pulseBeamPeersBadgeRecv(); } catch (_) {}
       SFX.drop(1);
       // Iter 248: highlight the arrival in the source list so the
       // recipient can spot WHICH row just appeared in a long list
