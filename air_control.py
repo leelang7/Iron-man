@@ -5698,13 +5698,34 @@ class FilesMode:
                 dst_count[zname] = dst_count.get(zname, 0) + 1
                 fx, _y1, _x2, _y2 = rect[2], rect[1], rect[2], rect[3]
                 fy = (rect[1] + rect[3]) // 2
+                # Iter 337: would this planned move land on a cluster
+                # already holding a byte-equal copy? Walk dst's cached
+                # shas via _LAN_SHARE.file_shas and recolor the line
+                # amber + drop a "!" badge at midpoint so the user can
+                # spot dup-creating routes before pressing 'a' to
+                # commit. Parity w/ web Iter 336.
+                dup_warn = False
+                src_sha = _LAN_SHARE.file_shas.get(src_path.name)
+                if src_sha:
+                    for _p in self.target_files.get(zname, []):
+                        if _LAN_SHARE.file_shas.get(_p.name) == src_sha:
+                            dup_warn = True
+                            break
                 # Dashed line: draw as a series of short segments along
                 # the path. OpenCV doesn't have a built-in dashed line.
                 dx = cx - fx; dy = cy - fy
                 length = max(1.0, math.hypot(dx, dy))
                 ux, uy = dx / length, dy / length
                 pos = -dash_off
-                col_faded = tuple(int(c * (0.45 + 0.5 * fade)) for c in zcol)
+                if dup_warn:
+                    amber_bgr = (124, 208, 255)
+                    col_faded = tuple(int(c * (0.45 + 0.5 * fade))
+                                      for c in amber_bgr)
+                    line_w = 2
+                else:
+                    col_faded = tuple(int(c * (0.45 + 0.5 * fade))
+                                      for c in zcol)
+                    line_w = 1
                 while pos < length:
                     a = max(0.0, pos)
                     b = min(length, pos + 8)
@@ -5712,8 +5733,13 @@ class FilesMode:
                         x1 = int(fx + ux * a); y1 = int(fy + uy * a)
                         x2 = int(fx + ux * b); y2 = int(fy + uy * b)
                         cv2.line(img, (x1, y1), (x2, y2),
-                                 col_faded, 1, cv2.LINE_AA)
+                                 col_faded, line_w, cv2.LINE_AA)
                     pos += 16
+                if dup_warn:
+                    mx = int((fx + cx) / 2)
+                    my = int((fy + cy) / 2)
+                    text(img, "!", (mx - 3, my + 5),
+                         0.6, (124, 208, 255), 2)
             # Per-destination "+N" badge above each receiving zone.
             for zname, n in dst_count.items():
                 for nm, zcol, _zk, (zx1, zy1, zx2, zy2) in self._target_rects():
