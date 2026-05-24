@@ -7803,6 +7803,10 @@ canvas.addEventListener("mousedown", (e) => {
     // Iter 298: when CLUSTER-DRAW is armed (via '+' key), LMB-down
     // starts the rect; mousemove updates the end point; mouseup
     // finalizes. Tab strip still wins so user can bail by tab-switch.
+    // Iter 322: also skip if the click landed on a source row, an
+    // existing zone, or the source panel chrome — those are normal
+    // grab/dispatch surfaces. Mirrors the hand-pinch exclusion
+    // (ClusterDraw.tickHand) so mouse + hand behave identically.
     if (ClusterDraw.armed && modeIdx === 0) {
       for (let i = 0; i < MODES.length; i++) {
         const r = tabRects()[i];
@@ -7811,10 +7815,26 @@ canvas.addEventListener("mousedown", (e) => {
           return;
         }
       }
-      ClusterDraw.drawing = true;
-      ClusterDraw.start = { x: pos.x, y: pos.y };
-      ClusterDraw.end = { x: pos.x, y: pos.y };
-      return;
+      const hit = Files.hitTest(pos);
+      let inZone = false;
+      for (const z of Files.zoneRects()) {
+        if (pos.x >= z.x1 && pos.x <= z.x2
+            && pos.y >= z.y1 && pos.y <= z.y2) {
+          inZone = true; break;
+        }
+      }
+      const sr = Files.sourceRect();
+      const inSourcePanel = pos.x >= sr.x1 && pos.x <= sr.x2
+                         && pos.y >= sr.y1 && pos.y <= sr.y2;
+      if (hit || inZone || inSourcePanel) {
+        // Fall through to the normal mouse pinch path — don't draw
+        // a cluster over an existing surface.
+      } else {
+        ClusterDraw.drawing = true;
+        ClusterDraw.start = { x: pos.x, y: pos.y };
+        ClusterDraw.end = { x: pos.x, y: pos.y };
+        return;
+      }
     }
     // Iter 187: when LASSO is armed, the LMB starts the freeform polygon
     // instead of feeding the syntheticHand pinch path. Tab strip still
