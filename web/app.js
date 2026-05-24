@@ -6950,9 +6950,10 @@ const Orbit = {
     } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
+    // Iter 370: surface V = peek (Iter 357 added inside-drill V key).
     const hint = this.drillSelected.size
-      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
-      : `point + dwell to select   ·   pinch to drag   ·   palm to close`;
+      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
+      : `point + dwell to select   ·   pinch to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     for (const row of this.drillRows()) {
       const sel = this.drillSelected.has(row.file);
@@ -7703,9 +7704,10 @@ const Topo = {
     } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
+    // Iter 370: surface V = peek (Iter 357 added inside-drill V key).
     const hint = this.drillSelected.size
-      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   palm to close`
-      : `point + dwell to select   ·   pinch a row to drag   ·   palm to close`;
+      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
+      : `point + dwell to select   ·   pinch a row to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     // Rows
     for (const row of this.drillRows()) {

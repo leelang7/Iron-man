@@ -7923,10 +7923,15 @@ class OrbitMode:
             _header_sub = str(n["path"])
         text(img, _header_sub, (px1 + 32, py1 + 86), 0.42, C["muted"])
         sel_count = len(self.drill_selected)
-        hint = ("point + dwell on a row = select   |   pinch a row = drag"
+        # Iter 370: surface "V = peek" in the drill hint (Iter 356
+        # added V-key support inside drill modal — was undiscoverable
+        # since the existing legend only listed the FILES-mode peek
+        # shortcut). Compact "| V = peek" suffix on both empty and
+        # selected hint variants.
+        hint = ("point + dwell on a row = select   |   pinch a row = drag   |   V = peek"
                 if sel_count == 0
-                else f"{sel_count} selected   drag onto TRASH to delete")
-        text(img, hint, (px2 - 600, py1 + 56), 0.45,
+                else f"{sel_count} selected   drag onto TRASH to delete   |   V = peek")
+        text(img, hint, (px2 - 700, py1 + 56), 0.45,
              C["muted"] if sel_count == 0 else C["fg"])
 
         # Fingertip dwell ring (while pointing inside drill)
