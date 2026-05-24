@@ -5929,7 +5929,13 @@ const Files = {
 // 3D, point + dwell to drill in. Drop a carried file on TRASH for 2-hand
 // confirm. Identity-tracked grab (label flips don't drop the file).
 const Orbit = {
-  yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
+  // Iter 339: restore last-known camera from localStorage so re-entering
+  // ORBIT keeps the user's preferred angle/zoom across sessions. Clamped
+  // to the same ranges enforced by the pan/zoom code. Parity w/ cv2 338.
+  yaw:   (() => { const v = parseFloat(Prefs.get("orbitYaw", "0"));   return Number.isFinite(v) ? v : 0; })(),
+  pitch: (() => { const v = parseFloat(Prefs.get("orbitPitch", "0")); return Math.max(-1.3, Math.min(1.3, Number.isFinite(v) ? v : 0)); })(),
+  zoom:  (() => { const v = parseFloat(Prefs.get("orbitZoom", "1"));  return Math.max(0.3, Math.min(4.0, Number.isFinite(v) ? v : 1)); })(),
+  focal: 700,
   prevPalm: null, prevPalmHand: null, prevTwoDist: null,
   fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
   // Idle attractor: if neither hand is visible for >3s, yaw drifts slowly.
@@ -6450,6 +6456,27 @@ const Orbit = {
     const { prog, fired } = this.drillDwell.update(pt, id);
     this.rowDwellPt = pt; this.rowDwellProg = id ? prog : 0;
     if (fired && id) this.drillIndex = parseInt(id.slice(2));
+
+    // Iter 339: persist camera yaw/pitch/zoom to localStorage so the
+    // next ORBIT session restores the user's last view. Skipped during
+    // idle_spin (would dirty localStorage every frame for drift the
+    // user didn't ask to persist) and throttled to 3s so an active
+    // pan doesn't thrash storage. Only writes when delta is meaningful.
+    if (!idle) {
+      const ls = this._camLastSaved || { y: 0, p: 0, z: 1 };
+      if (Math.abs(this.yaw - ls.y) > 0.009
+          || Math.abs(this.pitch - ls.p) > 0.009
+          || Math.abs(this.zoom - ls.z) > 0.02) {
+        const t = performance.now();
+        if (t - (this._camLastSaveT || 0) > 3000) {
+          Prefs.set("orbitYaw", this.yaw.toFixed(4));
+          Prefs.set("orbitPitch", this.pitch.toFixed(4));
+          Prefs.set("orbitZoom", this.zoom.toFixed(4));
+          this._camLastSaved = { y: this.yaw, p: this.pitch, z: this.zoom };
+          this._camLastSaveT = t;
+        }
+      }
+    }
   },
 
   // ---- render ----
@@ -6782,8 +6809,13 @@ const Orbit = {
 // project every cluster + node to screen, and write the result into _x/_y so
 // the existing 2D hit tests + render code keep working unchanged.
 const Topo = {
-  // 3D camera state
-  yaw: 0, pitch: 0, zoom: 1.0, focal: 700,
+  // 3D camera state. Iter 339: restored from localStorage on boot so
+  // TOPO retains the last orientation/zoom across reloads (independent
+  // of ORBIT's saved cam). Clamped to the same ranges as pan/zoom.
+  yaw:   (() => { const v = parseFloat(Prefs.get("topoYaw", "0"));   return Number.isFinite(v) ? v : 0; })(),
+  pitch: (() => { const v = parseFloat(Prefs.get("topoPitch", "0")); return Math.max(-1.3, Math.min(1.3, Number.isFinite(v) ? v : 0)); })(),
+  zoom:  (() => { const v = parseFloat(Prefs.get("topoZoom", "1"));  return Math.max(0.3, Math.min(4.0, Number.isFinite(v) ? v : 1)); })(),
+  focal: 700,
   prevPalm: null, prevPalmHand: null, prevTwoDist: null,
   fistSince: { L: 0, R: 0 }, fistFired: { L: false, R: false },
   // Idle attractor (mirror of Orbit's; same threshold + rate).
@@ -7231,6 +7263,26 @@ const Topo = {
     this.updateCamera(hands, pinch);
 
     this.physics(dt);
+
+    // Iter 339: persist camera yaw/pitch/zoom to localStorage so the
+    // next TOPO session restores the user's last view. Same throttle
+    // policy as Orbit (idle excluded, 3s, meaningful-delta gate). Keys
+    // are independent of Orbit's so each 3D mode remembers its own.
+    if (!idle) {
+      const ls = this._camLastSaved || { y: 0, p: 0, z: 1 };
+      if (Math.abs(this.yaw - ls.y) > 0.009
+          || Math.abs(this.pitch - ls.p) > 0.009
+          || Math.abs(this.zoom - ls.z) > 0.02) {
+        const t = performance.now();
+        if (t - (this._camLastSaveT || 0) > 3000) {
+          Prefs.set("topoYaw", this.yaw.toFixed(4));
+          Prefs.set("topoPitch", this.pitch.toFixed(4));
+          Prefs.set("topoZoom", this.zoom.toFixed(4));
+          this._camLastSaved = { y: this.yaw, p: this.pitch, z: this.zoom };
+          this._camLastSaveT = t;
+        }
+      }
+    }
   },
 
   render() {
