@@ -3014,11 +3014,15 @@ function _beamPeerCount() {
     if (now - t > _BEAM_PEER_TTL_MS) {
       _BEAM_PEERS.delete(id);
       // Iter 270: surface peer disconnect so the user knows their
-      // mesh of receivers shrank. Toast only — the peer chip count
-      // already updates via setBeamPeersBadge.
+      // mesh of receivers shrank.
+      // Iter 323: also red-pulse the chip (parallel to Iter 318's
+      // green join flash). Schedule before the chip count refresh
+      // below so the alert fires while the chip is still visible
+      // (single-peer disconnect → chip would hide otherwise).
       try {
         Toasts.push("peer " + _peerShort(id) + " disconnected",
                     "#ffd07c", 1400);
+        _pulseBeamPeersBadgeAlert();
       } catch (_) {}
     }
   }
@@ -3069,6 +3073,30 @@ function _pulseBeamPeersBadgeJoin() {
     }, 1200);
   } catch (_) { /* DOM unavailable; toast already fired */ }
 }
+// Iter 323: red counterpart, for peer disconnect (TTL expiry) and
+// ack-fail (Iter 311 inline). Pulses 2s (longer than join's 1.2s)
+// since failures deserve more visibility. The chip may already be
+// hidden if disconnect dropped count to 0 — fall back to flashing
+// via inline styles set BEFORE hidden takes effect (browsers still
+// apply box-shadow on display:none, but visible feedback requires
+// the chip be shown). Skip silently when hidden.
+function _pulseBeamPeersBadgeAlert() {
+  try {
+    const el = document.getElementById("beam-peers-badge");
+    if (!el || el.hidden) return;
+    const prevB = el.style.borderColor;
+    const prevC = el.style.color;
+    const prevS = el.style.boxShadow;
+    el.style.borderColor = "rgba(255, 124, 138, 0.95)";
+    el.style.color = "#ff7c8a";
+    el.style.boxShadow = "0 0 12px rgba(255, 124, 138, 0.7)";
+    setTimeout(() => {
+      el.style.borderColor = prevB;
+      el.style.color = prevC;
+      el.style.boxShadow = prevS;
+    }, 2000);
+  } catch (_) { /* DOM unavailable */ }
+}
 
 // Iter 231: in-flight beam tracker. Each outbound beam registers a
 // pending entry keyed by name+sentAt; receivers post a 'beam-ack'
@@ -3101,25 +3129,9 @@ function _registerBeamInflight(name, expected) {
     } else {
       Toasts.push("beam: no acks for " + e.name.slice(0, 24),
                   "#ff7c8a", 1700);
-      // Iter 311: also pulse the peer-count chip red so the failure
-      // is visible at the HUD level, not just in the toast. Reverts
-      // to default styling after 2s.
-      try {
-        const el = document.getElementById("beam-peers-badge");
-        if (el && !el.hidden) {
-          const prevB = el.style.borderColor;
-          const prevC = el.style.color;
-          const prevS = el.style.boxShadow;
-          el.style.borderColor = "rgba(255, 124, 138, 0.95)";
-          el.style.color = "#ff7c8a";
-          el.style.boxShadow = "0 0 12px rgba(255, 124, 138, 0.7)";
-          setTimeout(() => {
-            el.style.borderColor = prevB;
-            el.style.color = prevC;
-            el.style.boxShadow = prevS;
-          }, 2000);
-        }
-      } catch (_) { /* DOM unavailable; toast already fired */ }
+      // Iter 311 / 323: pulse the peer-count chip red so the failure
+      // is visible at the HUD level (shared helper with disconnect).
+      _pulseBeamPeersBadgeAlert();
     }
   }, _BEAM_ACK_SETTLE_MS + 50);
   return key;
