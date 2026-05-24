@@ -3016,6 +3016,21 @@ def cluster_count_subtitle(files):
         s = f"{_format_bytes(tot)}  *  {s}"
     if mt is not None:
         s = f"{s}  *  {_format_age(mt)}"
+    # Iter 342: append cross-cluster dup count when any file in this
+    # cluster has a byte-equal twin elsewhere on the workspace. Cheap
+    # — _dup_sha_set_lazy() is throttled to 0.5s and the per-file
+    # lookup is O(1) against _LAN_SHARE.file_shas. Surfaces dup state
+    # at zone aggregate level so the user sees "12 files * 3 dup"
+    # without drilling per-row.
+    try:
+        dups = _dup_sha_set_lazy()
+        if dups and files:
+            dn = sum(1 for p in files
+                     if _LAN_SHARE.file_shas.get(p.name) in dups)
+            if dn:
+                s = f"{s}  *  {dn} dup"
+    except Exception:
+        pass
     return s
 
 
