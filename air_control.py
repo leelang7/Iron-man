@@ -6435,6 +6435,11 @@ class PaintMode:
                 self._rebuild()
             except Exception:
                 self.canvas[:] = 0
+        # Iter 386: one-shot toast on first PaintMode entry per session
+        # when strokes were restored from disk — makes Iter 325 paint
+        # persistence discoverable without needing a draw to verify.
+        self._restored_count = len(self.strokes)
+        self._restored_announced = False
         self._last_persist_t = 0.0
         self.PERSIST_INTERVAL_SEC = 2.0
         self._last_persist_hash = -1
@@ -6528,6 +6533,17 @@ class PaintMode:
             prev = (x, y)
 
     def update(self, hands, pinch_state):
+        # Iter 386: one-shot announce on first update after restoring
+        # paint strokes from disk (Iter 325). Surfaces the persistence
+        # feature so a user reopening the app sees "restored N strokes"
+        # the moment they enter PaintMode, without needing to draw.
+        if (not self._restored_announced
+                and self._restored_count > 0):
+            _n = self._restored_count
+            _set_undo_toast(
+                f"restored {_n} paint stroke"
+                + ("" if _n == 1 else "s"))
+            self._restored_announced = True
         # Iter 325: throttled persist to the sidecar so a relaunch
         # restores in-progress strokes. Runs every tick (self-gates
         # by time + change-hash), even on no-hand frames so a

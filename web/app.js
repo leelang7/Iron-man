@@ -7917,6 +7917,20 @@ const Paint = {
   },
 
   update(hands) {
+    // Iter 387: one-shot toast on first PaintMode entry per session
+    // when strokes were restored from localStorage (Iter 324). Makes
+    // the paint-persistence feature discoverable without needing a
+    // draw to verify. Parity w/ cv2 386. Counts the strokes that
+    // came back (not the trailing empty slot _paintRestore appends).
+    if (!this._restoredAnnounced) {
+      const _rn = this._restoredCount || 0;
+      if (_rn > 0) {
+        Toasts.push("restored " + _rn + " paint stroke"
+                    + (_rn === 1 ? "" : "s"),
+                    "#a0ff7c", 1800);
+      }
+      this._restoredAnnounced = true;
+    }
     Pinch.update("L", hands.L); Pinch.update("R", hands.R);
     // Pick whichever hand is active (right priority)
     let lms = hands.R || hands.L;
@@ -10788,6 +10802,10 @@ function _paintRestore() {
     // the restored stroke would get extended instead of a new one
     // starting on the next pen-down).
     Paint.strokes = obj.strokes.concat([[]]);
+    // Iter 387: stash the restored count for the first-update toast
+    // (announcement is gated until Paint.update sees them).
+    Paint._restoredCount = obj.strokes.length;
+    Paint._restoredAnnounced = false;
     _paintLastSavedHash = raw;
   } catch (_) { /* corrupt data; skip */ }
 }
