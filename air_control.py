@@ -6556,6 +6556,10 @@ class PaintMode:
                 popped = self.strokes.pop()
                 self._push_ghost(popped)
                 self._rebuild()
+                # Iter 373: count paint-stroke undos in the UN stats
+                # cell. Previously only file-op undos bumped UN, so a
+                # session of paint-undos read as zero undo activity.
+                stats_bump("undo")
                 SFX.click()
             self._last_fist = True
             self.current = None
@@ -9159,6 +9163,9 @@ class App:
                         popped = mode.strokes.pop()
                         mode._push_ghost(popped)
                         mode._rebuild()
+                        # Iter 373: count Z-undos in PaintMode in UN
+                        # stats (same pattern as fist-undo above).
+                        stats_bump("undo")
                     else:
                         _set_undo_toast("nothing to undo")
                     # Iter 162: fire SFX.click in both branches so the
