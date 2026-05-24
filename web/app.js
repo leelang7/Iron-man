@@ -6618,12 +6618,23 @@ const Orbit = {
       }
     }
 
-    // Status row
+    // Status row. Iter 340: when camera is offset from default (e.g.,
+    // restored via Iter 339 or actively panned/zoomed), append a faint
+    // cyan hint that fist/R resets it so the restored view doesn't
+    // feel mysterious. Skipped at default.
     ctx.fillStyle = "#666";
     ctx.font = "10px 'JetBrains Mono', monospace";
-    ctx.fillText(
-      `yaw ${(this.yaw * 180 / Math.PI | 0)}°  pitch ${(this.pitch * 180 / Math.PI | 0)}°  zoom ${this.zoom.toFixed(2)}x`,
-      W / 2 - 140, H - 60);
+    const _orbStatus = `yaw ${(this.yaw * 180 / Math.PI | 0)}°  pitch ${(this.pitch * 180 / Math.PI | 0)}°  zoom ${this.zoom.toFixed(2)}x`;
+    const _orbX = W / 2 - 140;
+    ctx.fillText(_orbStatus, _orbX, H - 60);
+    const _orbOffset = Math.abs(this.yaw) > 0.01
+                    || Math.abs(this.pitch) > 0.01
+                    || Math.abs(this.zoom - 1.0) > 0.01;
+    if (_orbOffset) {
+      const _orbW = ctx.measureText(_orbStatus).width;
+      ctx.fillStyle = "#ffd07c";
+      ctx.fillText("(fist / R to reset)", _orbX + _orbW + 16, H - 60);
+    }
 
     // Legend (left)
     // Iter 168: shifted down from y=100 to y=132 so it no longer overlaps
@@ -7425,6 +7436,26 @@ const Topo = {
       ctx.arc(p.x, p.y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.rowDwellProg);
       ctx.stroke();
     }
+
+    // Iter 340: bottom-center status line + reset hint (parity w/
+    // Orbit). Shows the current yaw/pitch/zoom so the user can see
+    // their camera state in TOPO too; when offset from default,
+    // appends a faint hint that fist/R resets it — which makes the
+    // restored view from Iter 339 discoverable.
+    ctx.fillStyle = "#666";
+    ctx.font = "10px 'JetBrains Mono', monospace";
+    const _topStatus = `yaw ${(this.yaw * 180 / Math.PI | 0)}°  pitch ${(this.pitch * 180 / Math.PI | 0)}°  zoom ${this.zoom.toFixed(2)}x`;
+    const _topX = W / 2 - 140;
+    ctx.fillText(_topStatus, _topX, H - 60);
+    const _topOffset = Math.abs(this.yaw) > 0.01
+                    || Math.abs(this.pitch) > 0.01
+                    || Math.abs(this.zoom - 1.0) > 0.01;
+    if (_topOffset) {
+      const _topW = ctx.measureText(_topStatus).width;
+      ctx.fillStyle = "#ffd07c";
+      ctx.fillText("(fist / R to reset)", _topX + _topW + 16, H - 60);
+    }
+
     // Drill modal
     if (this.drillIndex != null) this._renderDrill();
   },
