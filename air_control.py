@@ -7898,6 +7898,26 @@ class OrbitMode:
             text(img, (f.suffix[1:] or "?").upper(), (px1 + 76, y + 24),
                  0.45, (20, 20, 20), 2, shadow=False)
             text(img, f.name, (px1 + 130, y + 26), 0.55, C["fg"])
+            # Iter 354: dup + verified glyphs on drill rows (parity
+            # w/ FILES source-row markers from Iter 283 / Iter 293).
+            # Sit to the right of the size readout so a row reads
+            # "filename                              4 KB  =  ✓".
+            badge_x = px2 - 200
+            try:
+                sh = _LAN_SHARE.file_shas.get(f.name)
+                if sh and sh in _dup_sha_set_lazy():
+                    text(img, "=", (badge_x - 18, y + 26),
+                         0.55, (124, 214, 255), 1, shadow=False)
+                    badge_x -= 22
+            except Exception:
+                pass
+            try:
+                if f.name in _LAN_SHARE.verified_names:
+                    text(img, "v", (badge_x - 16, y + 26),
+                         0.55, (124, 255, 160), 1, shadow=False)
+                    badge_x -= 20
+            except Exception:
+                pass
             text(img, file_size_str(f), (px2 - 150, y + 26), 0.45, C["muted"])
             y += row_h
         # Scrollbar (only when there is overflow). Sits on the right edge.
