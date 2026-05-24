@@ -5880,13 +5880,35 @@ const Files = {
       // (batch carries already surface the "+ N more" suffix). Pulled
       // from the cached _META entry; falls back silently when no sha
       // walk has populated size yet. Parity w/ cv2 366.
-      if (batchN === 1 && this.grab.from && this.grab.from.name) {
-        const _cm = _META.get(this.grab.from.name + "/" + this.grab.file);
-        if (_cm && _cm.size != null) {
-          ctx.fillStyle = "#888";
-          ctx.font = "9px 'JetBrains Mono', monospace";
-          ctx.fillText(formatSize(_cm.size),
-                       x - bw / 2 + 6 + badgeW + 8, y + 16);
+      // Iter 372: when carrying a tag-batch, sum the per-file sizes
+      // and show "X total" so the user sees how much disk this whole
+      // dispatch will move. Parity w/ cv2 371. Falls back silently
+      // when any meta entry is missing rather than under-reporting.
+      if (this.grab.from && this.grab.from.name) {
+        if (batchN === 1) {
+          const _cm = _META.get(this.grab.from.name + "/" + this.grab.file);
+          if (_cm && _cm.size != null) {
+            ctx.fillStyle = "#888";
+            ctx.font = "9px 'JetBrains Mono', monospace";
+            ctx.fillText(formatSize(_cm.size),
+                         x - bw / 2 + 6 + badgeW + 8, y + 16);
+          }
+        } else {
+          let _btotal = 0;
+          let _bok = true;
+          const _bfiles = [this.grab.file,
+                           ...(this.grab.bonusFiles || [])];
+          for (const _bf of _bfiles) {
+            const _bm = _META.get(this.grab.from.name + "/" + _bf);
+            if (_bm && _bm.size != null) _btotal += _bm.size;
+            else { _bok = false; break; }
+          }
+          if (_bok && _btotal > 0) {
+            ctx.fillStyle = "#888";
+            ctx.font = "9px 'JetBrains Mono', monospace";
+            ctx.fillText(formatSize(_btotal) + " total",
+                         x - bw / 2 + 6 + badgeW + 8, y + 16);
+          }
         }
       }
 
