@@ -8018,8 +8018,15 @@ const Paint = {
     ctx.fillText("two fingers     new stroke", 32, 190);
     ctx.fillText("fist / Z        undo",      32, 208);
     ctx.fillText("palm / Shift+Z  clear all", 32, 226);
+    // Iter 369: live "brush Xpx" readout in the current paint color
+    // so the user sees WHERE in the 2-10px range their pinch sits
+    // without having to draw a test stroke. Parity w/ cv2 368.
     ctx.fillStyle = "#666";
-    ctx.fillText("pinch tighter = thinner brush", 32, 244);
+    ctx.fillText("brush", 32, 244);
+    ctx.fillStyle = this.COLORS[this.colorIdx] || "#dcdcdc";
+    ctx.fillText(Math.round(this.cursorW) + "px", 78, 244);
+    ctx.fillStyle = "#666";
+    ctx.fillText("(pinch = thinner)", 120, 244);
   },
 };
 
