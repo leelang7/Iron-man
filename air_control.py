@@ -2369,7 +2369,8 @@ def render_fps_chart(img):
 # Session stats: live counters of dispatches/trashes/undos since launch.
 # Tucked under the top HUD bar as an ambient situational-awareness display.
 # Mirrors the web Iter 36 panel.
-_STATS = {"moves": 0, "trash": 0, "undos": 0, "start_t": time.time()}
+_STATS = {"moves": 0, "trash": 0, "undos": 0, "paint": 0,
+          "start_t": time.time()}
 
 
 # Idle "standing by" hint. After 8s with no hand detected, a faint centered
@@ -2552,6 +2553,9 @@ def stats_bump(kind, n=1):
         _STATS[key] = _STATS.get(key, 0) + n
     elif kind == "undo":
         _STATS["undos"] = _STATS.get("undos", 0) + n
+    elif kind == "paint":
+        # Iter 348: PT cell — counts new strokes drawn this session.
+        _STATS["paint"] = _STATS.get("paint", 0) + n
 
 
 def render_stats(img):
@@ -2571,6 +2575,12 @@ def render_stats(img):
     depth = len(_UNDO_STACK)
     if depth > 0:
         cells.append(("Z", str(depth), (160, 255, 124)))
+    # Iter 348: PT (paint stroke count) — only shown when the user
+    # has actually drawn something this session so the pill stays
+    # compact for non-paint workflows.
+    paint_n = _STATS.get("paint", 0)
+    if paint_n > 0:
+        cells.append(("PT", str(paint_n), (250, 200, 90)))
     cells.append(("UP", uptime, (255, 214, 124)))
     # Lay out left-to-right with a single rounded pill behind.
     x0, y0 = 32, 102
@@ -6497,6 +6507,9 @@ class PaintMode:
                 self.current = [(p, self.color, self.thickness,
                                  self.cursor_a)]
                 self.strokes.append(self.current)
+                # Iter 348: bump PT stats cell on rising edge of a
+                # new stroke (parity w/ MV / TR / UN counters).
+                stats_bump("paint")
             else:
                 last = self.current[-1][0]
                 if dist(last, p) > 2:
