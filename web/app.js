@@ -5876,6 +5876,19 @@ const Files = {
         ? this.grab.file
         : (this.grab.file + "  + " + (batchN - 1) + " more");
       ctx.fillText(titleTxt, x - bw / 2 + 6 + badgeW + 8, y + 4);
+      // Iter 367: size readout under the title for single-file carries
+      // (batch carries already surface the "+ N more" suffix). Pulled
+      // from the cached _META entry; falls back silently when no sha
+      // walk has populated size yet. Parity w/ cv2 366.
+      if (batchN === 1 && this.grab.from && this.grab.from.name) {
+        const _cm = _META.get(this.grab.from.name + "/" + this.grab.file);
+        if (_cm && _cm.size != null) {
+          ctx.fillStyle = "#888";
+          ctx.font = "9px 'JetBrains Mono', monospace";
+          ctx.fillText(formatSize(_cm.size),
+                       x - bw / 2 + 6 + badgeW + 8, y + 16);
+        }
+      }
 
       // Iter 245: HAND-OFF arming indicator. Dashed accent ring around
       // the chip + caption "HAND-OFF -> L/R". Fades as the window
