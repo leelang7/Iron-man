@@ -7869,7 +7869,16 @@ class OrbitMode:
 
         # Header
         text(img, n["name"].upper(), (px1 + 32, py1 + 56), 1.05, n["color"], 2)
-        text(img, str(n["path"]), (px1 + 32, py1 + 86), 0.42, C["muted"])
+        # Iter 359: append the cluster_count_subtitle (Iter 120 / 342 /
+        # 346 — bytes, count, mtime, dup, verified) inline after the
+        # cluster path so the drill header surfaces the same zone-
+        # aggregate state visible in FILES + ORBIT cluster zones.
+        try:
+            _drill_sub = cluster_count_subtitle(n["files"])
+            _header_sub = f"{n['path']}  *  {_drill_sub}"
+        except Exception:
+            _header_sub = str(n["path"])
+        text(img, _header_sub, (px1 + 32, py1 + 86), 0.42, C["muted"])
         sel_count = len(self.drill_selected)
         hint = ("point + dwell on a row = select   |   pinch a row = drag"
                 if sel_count == 0
