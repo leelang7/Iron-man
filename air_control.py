@@ -9143,6 +9143,41 @@ class App:
                         _set_undo_toast(
                             "peek: source is empty (or tag with T)")
                         SFX.click()
+                # Iter 356: V also peeks inside the ORBIT drill modal
+                # so the user can preview a file before pinch-dragging
+                # it back out. Falls back through hover -> first selected
+                # -> first visible, matching FilesMode's resolver style.
+                elif (isinstance(mode, OrbitMode)
+                        and mode.drill_index is not None):
+                    target = None
+                    for lab in ("Left", "Right"):
+                        h = hands.get(lab) if hands else None
+                        tip = getattr(h, "tip", None) if h else None
+                        if tip is None:
+                            continue
+                        for (f, rect) in mode._drill_row_rects():
+                            if (rect[0] <= tip[0] <= rect[2]
+                                    and rect[1] <= tip[1] <= rect[3]):
+                                target = f
+                                break
+                        if target is not None:
+                            break
+                    if target is None and mode.drill_selected:
+                        target = next(iter(mode.drill_selected))
+                    if target is None:
+                        try:
+                            vis, _mr, _tp = mode._drill_visible_window()
+                            if vis:
+                                target = vis[0]
+                        except Exception:
+                            pass
+                    if target is not None:
+                        origin = mode.nodes[mode.drill_index]["name"]
+                        _PREVIEW.open(target, origin)
+                        SFX.click()
+                    else:
+                        _set_undo_toast("peek: drill is empty")
+                        SFX.click()
                 else:
                     _set_undo_toast("peek: switch to FILES mode first")
             elif k in (ord(','), ord('<')):
