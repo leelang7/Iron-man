@@ -1067,6 +1067,37 @@ const Preview = {
   // Pop a preview for the file currently under the cursor / fingertip.
   async tryPeekAtCursor() {
     if (modeIdx !== 0) {
+      // Iter 357: also accept peek inside ORBIT / TOPO drill modal so
+      // files in zones can be previewed without dragging them back to
+      // source first. Falls back through hover -> first selected ->
+      // first visible row, matching cv2 356's resolver style.
+      const dmode = (modeIdx === 1) ? Orbit
+                  : (modeIdx === 2) ? Topo
+                  : null;
+      if (dmode && dmode.drillIndex != null) {
+        const cluster = CLUSTER_DEFS[dmode.drillIndex];
+        const rows = dmode.drillRows();
+        let target = null;
+        for (const p of _LAST_HAND_PTRS) {
+          for (const row of rows) {
+            if (p.x >= row.x1 && p.x <= row.x2
+                && p.y >= row.y1 && p.y <= row.y2) {
+              target = row.file; break;
+            }
+          }
+          if (target) break;
+        }
+        if (!target && dmode.drillSelected && dmode.drillSelected.size) {
+          target = dmode.drillSelected.values().next().value;
+        }
+        if (!target && rows.length) target = rows[0].file;
+        if (target && cluster) {
+          await this.open(cluster, target);
+          return;
+        }
+        Toasts.push("peek: drill is empty", "#888", 1100);
+        return;
+      }
       // Only FILES mode has hitTest on file rows.
       Toasts.push("peek: switch to FILES mode first", "#888", 1100);
       return;
