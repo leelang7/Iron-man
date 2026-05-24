@@ -1814,6 +1814,12 @@ const Stats = {
       ["TR",  this.trashed, "#ff7c8a"],
       ["UN",  this.undos,   "#ffd07c"],
     ];
+    // Iter 350: Z (pending undo depth) — only when stack is non-
+    // empty, matching cv2's Z cell. Tells the user how many more
+    // undo presses are queued up so they can plan a bulk Shift+Z.
+    if (UndoStack && UndoStack.items && UndoStack.items.length > 0) {
+      cells.push(["Z", UndoStack.items.length, "#a0ff7c"]);
+    }
     // Iter 349: PT cell only when the user has drawn this session
     // so the pill stays compact for non-paint workflows.
     if (this.paintStrokes > 0) {
