@@ -8016,8 +8016,19 @@ class OrbitMode:
 
         # File rows
         if not n["files"]:
-            text_center(img, "(empty folder)", ((px1 + px2) // 2, (py1 + py2) // 2),
+            mid_x = (px1 + px2) // 2
+            mid_y = (py1 + py2) // 2
+            text_center(img, "(empty folder)", (mid_x, mid_y),
                         0.7, C["muted"])
+            # Iter 385: when an empty drill modal is for a user-drawn
+            # cluster, surface the '-' shortcut directly so the user
+            # discovers the delete path from the empty state.
+            _is_user = any(uc["name"] == n.get("name")
+                           for uc in _USER_CLUSTERS)
+            if _is_user:
+                text_center(img, "press '-' to delete this cluster",
+                            (mid_x, mid_y + 32),
+                            0.42, (124, 208, 255))
             return
         files, max_rows, top = self._drill_visible_window()
         y = py1 + 120

@@ -7012,6 +7012,26 @@ const Orbit = {
       ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
       : `point + dwell to select   ·   pinch to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
+    // Iter 385: empty-folder placeholder + user-cluster delete hint
+    // (parity w/ cv2; previously the drill modal just rendered no
+    // rows when the cluster was empty, leaving the user staring at
+    // an apparently-broken panel).
+    if (!c.files || !c.files.length) {
+      ctx.save();
+      ctx.fillStyle = "#888";
+      ctx.font = "14px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      const _midX = (m.x1 + m.x2) / 2;
+      const _midY = (m.y1 + m.y2) / 2;
+      ctx.fillText("(empty folder)", _midX, _midY);
+      if (c._customRect) {
+        ctx.fillStyle = "#7cd6ff";
+        ctx.font = "11px 'JetBrains Mono', monospace";
+        ctx.fillText("press '-' to delete this cluster",
+                     _midX, _midY + 24);
+      }
+      ctx.restore();
+    }
     for (const row of this.drillRows()) {
       const sel = this.drillSelected.has(row.file);
       ctx.fillStyle = sel ? "rgba(124,214,255,0.18)" : "rgba(255,255,255,0.04)";
@@ -7766,6 +7786,24 @@ const Topo = {
       ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
       : `point + dwell to select   ·   pinch a row to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
+    // Iter 385: empty-folder placeholder + user-cluster delete hint
+    // (parity w/ Orbit's drill modal above and cv2).
+    if (!c.files || !c.files.length) {
+      ctx.save();
+      ctx.fillStyle = "#888";
+      ctx.font = "14px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      const _midX = (m.x1 + m.x2) / 2;
+      const _midY = (m.y1 + m.y2) / 2;
+      ctx.fillText("(empty folder)", _midX, _midY);
+      if (c._customRect) {
+        ctx.fillStyle = "#7cd6ff";
+        ctx.font = "11px 'JetBrains Mono', monospace";
+        ctx.fillText("press '-' to delete this cluster",
+                     _midX, _midY + 24);
+      }
+      ctx.restore();
+    }
     // Rows
     for (const row of this.drillRows()) {
       const sel = this.drillSelected.has(row.file);
