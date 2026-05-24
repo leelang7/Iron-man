@@ -4135,6 +4135,28 @@ class FilesMode:
             push_delta_badge(src.parent.name, -len(moved))
             push_delta_badge(dst_name, +len(moved))
             self.refresh()
+            # Iter 333: warn on single-file dup-on-arrival. Look up
+            # the moved file's sha in _LAN_SHARE.file_shas (basename
+            # keyed) and check if another file in dst has the same
+            # sha. Single-file only — multi-file batch toasts would
+            # balloon. Parity w/ web Iter 332.
+            if len(moved) == 1:
+                _dst_path, _orig = moved[0]
+                try:
+                    carry_sha = _LAN_SHARE.file_shas.get(_orig.name)
+                    if carry_sha:
+                        dst_files = self.target_files.get(dst_name, [])
+                        for p in dst_files:
+                            if p.name == _orig.name:
+                                continue
+                            if (_LAN_SHARE.file_shas.get(p.name)
+                                    == carry_sha):
+                                _set_undo_toast(
+                                    f"{_orig.name} -> {dst_name}  "
+                                    f"(dup of {p.name[:22]})")
+                                break
+                except Exception:
+                    pass
             # Clear tagged set after a successful batch dispatch — the
             # selection is consumed (mirrors web Iter 175 tagged.clear()).
             if len(moved) > 1:
