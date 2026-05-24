@@ -10126,8 +10126,74 @@ async function loop() {
   // files that arrived after the verification system landed. Fire
   // and forget — _tickIdleHashBackfill self-throttles + self-gates.
   _tickIdleHashBackfill();
+  // Iter 324: persist PAINT strokes to localStorage so a refresh /
+  // accidental close doesn't blow away in-progress work. Self-throttled
+  // (only writes when strokes actually changed AND not more than once
+  // every 2s). Restore happens once at boot below.
+  _paintSaveLazy();
 
   requestAnimationFrame(loop);
+}
+
+// Iter 324: PAINT strokes persistence (localStorage). Key holds a v1
+// JSON snapshot {v, strokes}; size-capped at 200KB to stay well under
+// the per-origin localStorage budget. Restore is a single-shot at
+// boot; saves are lazy (only when the serialized blob actually
+// changes), throttled to once every 2s.
+const _PAINT_SAVE_KEY = "aircontrol.paint.strokes";
+const _PAINT_SAVE_INTERVAL_MS = 2000;
+const _PAINT_SAVE_MAX_BYTES = 200 * 1024;
+let _paintLastSavedHash = "";
+let _paintLastSavedAt = 0;
+function _paintSerialize() {
+  // Skip the trailing empty stroke buffer (current in-progress slot
+  // with zero samples) — restoring it would just look like a fresh
+  // empty pen so it's noise.
+  const out = [];
+  for (const s of Paint.strokes) {
+    if (s && s.length) out.push(s);
+  }
+  return JSON.stringify({ v: 1, strokes: out });
+}
+function _paintSaveLazy() {
+  if (typeof Paint === "undefined" || !Paint.strokes) return;
+  const now = performance.now();
+  if (now - _paintLastSavedAt < _PAINT_SAVE_INTERVAL_MS) return;
+  let s;
+  try { s = _paintSerialize(); } catch (_) { return; }
+  if (s === _paintLastSavedHash) {
+    _paintLastSavedAt = now;
+    return;
+  }
+  if (s.length > _PAINT_SAVE_MAX_BYTES) {
+    // Too big to safely round-trip; skip but don't update hash so
+    // we retry once strokes shrink (palm-clear, fist-undo, etc.).
+    _paintLastSavedAt = now;
+    return;
+  }
+  try {
+    localStorage.setItem(_PAINT_SAVE_KEY, s);
+    _paintLastSavedHash = s;
+    _paintLastSavedAt = now;
+  } catch (_) {
+    // Quota exceeded or storage unavailable; back off until next tick.
+    _paintLastSavedAt = now;
+  }
+}
+function _paintRestore() {
+  if (typeof Paint === "undefined" || !Paint.strokes) return;
+  try {
+    const raw = localStorage.getItem(_PAINT_SAVE_KEY);
+    if (!raw) return;
+    const obj = JSON.parse(raw);
+    if (!obj || obj.v !== 1 || !Array.isArray(obj.strokes)) return;
+    // Append a fresh empty stroke buffer at the end (Paint.update
+    // appends samples to strokes[strokes.length - 1]; without this
+    // the restored stroke would get extended instead of a new one
+    // starting on the next pen-down).
+    Paint.strokes = obj.strokes.concat([[]]);
+    _paintLastSavedHash = raw;
+  } catch (_) { /* corrupt data; skip */ }
 }
 
 // Iter 290: idle SHA backfill state.
@@ -10203,6 +10269,9 @@ async function _tickIdleHashBackfill() {
     Topo.layoutClusters(true);
     Orbit.layout(true);
     ActivityLog.init();
+    // Iter 324: restore persisted PAINT strokes (if any) so a reload
+    // doesn't wipe in-progress work. Quiet on missing/empty/corrupt.
+    _paintRestore();
     // Restore last camera opacity (Iter 71). Default matches CSS 0.20.
     {
       const saved = parseFloat(Prefs.get("camOpacity", "0.20"));
