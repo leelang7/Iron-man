@@ -1791,10 +1791,14 @@ const Stats = {
   moves: 0,
   trashed: 0,
   undos: 0,
+  // Iter 349: paint stroke count — bumped on the rising edge of a
+  // new stroke in PaintMode.update so PT can sit alongside MV/TR/UN.
+  paintStrokes: 0,
   bump(kind, n = 1) {
-    if (kind === "move")  this.moves   += n;
-    if (kind === "trash") this.trashed += n;
-    if (kind === "undo")  this.undos   += n;
+    if (kind === "move")  this.moves        += n;
+    if (kind === "trash") this.trashed      += n;
+    if (kind === "undo")  this.undos        += n;
+    if (kind === "paint") this.paintStrokes += n;
   },
   _uptime() {
     const s = Math.floor((performance.now() - this.startT) / 1000);
@@ -1809,8 +1813,13 @@ const Stats = {
       ["MV",  this.moves,   "#a0ff7c"],
       ["TR",  this.trashed, "#ff7c8a"],
       ["UN",  this.undos,   "#ffd07c"],
-      ["⌚",  this._uptime(),"#7cd6ff"],
     ];
+    // Iter 349: PT cell only when the user has drawn this session
+    // so the pill stays compact for non-paint workflows.
+    if (this.paintStrokes > 0) {
+      cells.push(["PT", this.paintStrokes, "#fac85a"]);
+    }
+    cells.push(["⌚", this._uptime(), "#7cd6ff"]);
     ctx.save();
     ctx.font = "10px 'JetBrains Mono', monospace";
     // Measure width
@@ -7712,6 +7721,9 @@ const Paint = {
     this.lastIsFist = false;
     if (onlyIndex) {
       const cur = this.strokes[this.strokes.length - 1];
+      // Iter 349: bump PT stats cell on the rising edge of a new
+      // stroke (cur was empty, this dot starts it). Parity w/ cv2.
+      if (cur.length === 0) Stats.bump("paint");
       cur.push({ x: tip.x, y: tip.y, c: this.COLORS[this.colorIdx],
                  w: this.cursorW, a: this.cursorA });
       // Iter 261: subtle particle trail along the brush tip while
