@@ -393,6 +393,19 @@ const ClusterDraw = {
     // global Help overlay. Bumped duration to 2200ms for readability.
     Toasts.push("created cluster-" + n + " (drop files here · - deletes)",
                 color, 2200);
+    // Iter 382: brief cluster-color burst + shockwave at the rect
+    // center so the "born" event reads visually as well as via the
+    // toast. Parity w/ cv2; same FX vocabulary as cluster receives
+    // a drop, so creation feels like a first-class event.
+    try {
+      const _cx = (rx1 + rx2) / 2;
+      const _cy = (ry1 + ry2) / 2;
+      const _r1 = Math.max(60, Math.min(180,
+        Math.max(rx2 - rx1, ry2 - ry1) / 2));
+      Particles.burst(_cx, _cy, color, 24);
+      Shockwave.push(_cx, _cy, color,
+        { r1: _r1, life: 560, width: 2.5 });
+    } catch (_) { /* never block creation on FX failure */ }
     SFX.click();
   },
 

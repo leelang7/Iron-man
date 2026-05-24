@@ -4450,7 +4450,22 @@ class FilesMode:
                     _CLUSTER_DRAW["end"] = (int(p[0]), int(p[1]))
                 else:
                     # Pinch released → finalize.
+                    # Iter 382: when finalize actually creates a new
+                    # cluster (not a too-small reject), burst at its
+                    # center so the "born" event reads visually as
+                    # well as via the toast.
+                    _before = len(_USER_CLUSTERS)
                     _cluster_draw_finalize()
+                    if len(_USER_CLUSTERS) > _before:
+                        _new = _USER_CLUSTERS[-1]
+                        _r = _new["rect"]
+                        try:
+                            self.parts.burst(
+                                ((_r[0] + _r[2]) // 2,
+                                 (_r[1] + _r[3]) // 2),
+                                _new["color"], n=30, speed=6)
+                        except Exception:
+                            pass
             # While actively drawing, swallow this update so the grab
             # logic below doesn't ALSO try to interpret the pinch.
             if _CLUSTER_DRAW["drawing"]:
