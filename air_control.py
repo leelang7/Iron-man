@@ -6817,6 +6817,25 @@ class OrbitMode:
                                               float(p3[2])]
         except Exception:
             saved_pos = {}
+        # Iter 358: honor the FILES sort mode persisted in _PREFS so
+        # ORBIT drill rows match the ordering the user sees in FILES.
+        # Previously cluster files were always alphabetical, which
+        # was disorienting after switching from a size/mtime sort.
+        # Reading _PREFS keeps OrbitMode independent of FilesMode's
+        # construction order (it may not exist yet at first refresh).
+        sort_mode = str(_PREFS.get("sort_mode", "name"))
+        def _sort_key(_p):
+            if sort_mode == "size":
+                try:
+                    return (-_p.stat().st_size, _p.name)
+                except OSError:
+                    return (0, _p.name)
+            elif sort_mode == "mtime":
+                try:
+                    return (-_p.stat().st_mtime, _p.name)
+                except OSError:
+                    return (0, _p.name)
+            return (0, _p.name)
         self.nodes = []
         for name, _, col, kind in self.FOLDER_SPECS:
             default_pos = list(self.DEFAULT_POSITIONS[name])
@@ -6827,7 +6846,8 @@ class OrbitMode:
             if kind == "trash":
                 files = []  # recycle bin contents not enumerated
             else:
-                files = sorted([f for f in p.iterdir() if f.is_file()]) if p.exists() else []
+                files = sorted([f for f in p.iterdir() if f.is_file()],
+                               key=_sort_key) if p.exists() else []
             self.nodes.append({"name": name, "path": p, "color": col, "kind": kind,
                                "pos": pos, "files": files})
         # Iter 317: user-drawn custom clusters (Iter 301) also appear
@@ -6844,7 +6864,8 @@ class OrbitMode:
                    or saved_pos.get(nm)
                    or default_pos)
             p = FILES_WORKSPACE / nm
-            files = (sorted([f for f in p.iterdir() if f.is_file()])
+            files = (sorted([f for f in p.iterdir() if f.is_file()],
+                            key=_sort_key)
                      if p.exists() else [])
             self.nodes.append({"name": nm, "path": p,
                                "color": uc["color"], "kind": "move",
