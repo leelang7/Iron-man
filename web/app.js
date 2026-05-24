@@ -7908,6 +7908,10 @@ const Paint = {
         const popped = this.strokes.pop();
         this.strokes.push([]);
         this._pushGhost(popped);
+        // Iter 374: count paint-stroke undos in the UN stats cell
+        // (parity w/ cv2 373). Was previously invisible — a paint-
+        // only session read as zero undo activity.
+        Stats.bump("undo");
         SFX.click();
       }
       this.lastIsFist = true; return;
@@ -9998,6 +10002,8 @@ addEventListener("keydown", async (e) => {
         Paint._pushGhost(popped);
         // Keep the trailing "current stroke" slot for incoming dots.
         Paint.strokes.push([]);
+        // Iter 374: count Z-key paint undos in UN (same as fist).
+        Stats.bump("undo");
       } else {
         Toasts.push("nothing to undo", "#888", 1200);
       }
