@@ -365,7 +365,14 @@ const ClusterDraw = {
     let rx2 = Math.max(0, Math.min(W - 1, Math.max(s.x, ep.x)));
     let ry2 = Math.max(0, Math.min(H - 1, Math.max(s.y, ep.y)));
     if (rx2 - rx1 < 60 || ry2 - ry1 < 60) {
-      Toasts.push("cluster-draw: too small (min 60x60)", "#888", 1200);
+      // Iter 380: include the actual drawn dimensions so the user
+      // knows how much they missed the 60x60 minimum (parity w/ cv2;
+      // previously a blind "too small" with no calibration).
+      const _w = rx2 - rx1;
+      const _h = ry2 - ry1;
+      Toasts.push(
+        `cluster-draw: too small (drew ${_w}x${_h}, min 60x60)`,
+        "#888", 1400);
       SFX.click();
       return;
     }

@@ -267,7 +267,13 @@ def _cluster_draw_finalize():
     rx2 = max(0, min(W - 1, max(s[0], e[0])))
     ry2 = max(0, min(H - 1, max(s[1], e[1])))
     if rx2 - rx1 < 60 or ry2 - ry1 < 60:
-        _set_undo_toast("cluster-draw: too small (min 60x60)")
+        # Iter 380: include the actual drawn dimensions so the user
+        # knows by how much they missed the 60x60 minimum (previously
+        # they just saw "too small" and had to retry blind).
+        _w = rx2 - rx1
+        _h = ry2 - ry1
+        _set_undo_toast(
+            f"cluster-draw: too small (drew {_w}x{_h}, min 60x60)")
         SFX.click()
         return
     # Auto-name "cluster-N" finding the lowest free index. Skip names
