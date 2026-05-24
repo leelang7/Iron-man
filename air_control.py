@@ -6718,7 +6718,15 @@ class PaintMode:
             y = 174 + i * 18
             text(img, g, (gx, y), 0.42, C["fg"])
             text(img, v, (vx, y), 0.42, C["fg"])
-        text(img, "pinch tighter = thinner", (32, 246), 0.40, C["muted"])
+        # Iter 368: replace the static "pinch = thinner" hint with a
+        # live brush-thickness readout in the current paint color so
+        # the user can see WHERE in the 2-12px range their pinch sits
+        # without having to draw a test stroke first.
+        text(img, f"brush", (32, 246), 0.40, C["muted"])
+        text(img, f"{self.cursor_w}px",
+             (78, 246), 0.42, self.color, 1, shadow=False)
+        text(img, "(pinch = thinner)",
+             (120, 246), 0.36, C["muted"])
 
 
 # ============================================================
