@@ -5867,9 +5867,23 @@ const Files = {
           if (!center) continue;
           const fromX = sr.x2 - 10;
           const fromY = sr.y1 + padTop + i * (w.rowH + w.gap) + w.rowH / 2;
-          ctx.strokeStyle = dst.color;
+          // Iter 336: would this move land on a cluster that already
+          // holds a byte-equal copy? If so, drop a small amber dot at
+          // mid-line so the user can spot dup-creating routes before
+          // committing the plan with `a`. Cheap O(dst.files) lookup;
+          // dry-run is brief so the per-frame cost is negligible.
+          let dupWarn = false;
+          const srcMeta = _META.get("source/" + file);
+          const srcSha = srcMeta && srcMeta.sha;
+          if (srcSha) {
+            for (const f of dst.files) {
+              const m = _META.get(dst.name + "/" + f);
+              if (m && m.sha === srcSha) { dupWarn = true; break; }
+            }
+          }
+          ctx.strokeStyle = dupWarn ? "#ffd07c" : dst.color;
           ctx.globalAlpha = (0.45 + 0.35 * fade);
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = dupWarn ? 2 : 1.5;
           ctx.setLineDash([6, 6]);
           ctx.lineDashOffset = dashOff;
           ctx.beginPath();
@@ -5877,6 +5891,16 @@ const Files = {
           ctx.lineTo(center.x, center.y);
           ctx.stroke();
           ctx.setLineDash([]);
+          if (dupWarn) {
+            const mx = (fromX + center.x) / 2;
+            const my = (fromY + center.y) / 2;
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = "#ffd07c";
+            ctx.font = "600 11px 'JetBrains Mono', monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("⚠", mx, my + 4);
+            ctx.textAlign = "left";
+          }
         }
         // Per-destination "+N" badge above the zone center.
         ctx.font = "600 11px 'JetBrains Mono', monospace";
