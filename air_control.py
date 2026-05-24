@@ -260,8 +260,12 @@ def _cluster_draw_finalize():
     _CLUSTER_DRAW["drawing_hand"] = None
     if not s or not e:
         return
-    rx1, rx2 = min(s[0], e[0]), max(s[0], e[0])
-    ry1, ry2 = min(s[1], e[1]), max(s[1], e[1])
+    # Iter 327: clamp to viewport so a hand jump past the camera edge
+    # can't create an unreachable cluster. Same logic as web Iter 326.
+    rx1 = max(0, min(W - 1, min(s[0], e[0])))
+    ry1 = max(0, min(H - 1, min(s[1], e[1])))
+    rx2 = max(0, min(W - 1, max(s[0], e[0])))
+    ry2 = max(0, min(H - 1, max(s[1], e[1])))
     if rx2 - rx1 < 60 or ry2 - ry1 < 60:
         _set_undo_toast("cluster-draw: too small (min 60x60)")
         SFX.click()
