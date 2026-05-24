@@ -5521,7 +5521,15 @@ class FilesMode:
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["panelHi"], radius=12, thickness=-1)
             rounded_rect(img, (x - 100, y - 30), (x + 100, y + 30), C["accent"], radius=12, thickness=2)
             text(img, self.grabbed_path.name[:18], (x - 95, y - 4), 0.5, C["fg"])
-            text(img, f"by {self.grabbed_by}", (x - 95, y + 16), 0.4, C["muted"])
+            # Iter 366: append file size to the "by hand" line so the
+            # carry bubble surfaces how much data is in flight. Useful
+            # before dropping on trash (size = bytes reclaimed) and
+            # before dispatching to a small/large cluster.
+            try:
+                _sub = f"by {self.grabbed_by}  *  {file_size_str(self.grabbed_path)}"
+            except Exception:
+                _sub = f"by {self.grabbed_by}"
+            text(img, _sub, (x - 95, y + 16), 0.4, C["muted"])
             # Iter 235: HAND-OFF arming indicator. While the other hand
             # is staged within the handoff window, render a dashed
             # accent line between the two pinch points + a 'HAND-OFF'
