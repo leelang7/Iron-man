@@ -6741,7 +6741,10 @@ class PaintMode:
         # Iter 137: split each row into two text() calls with absolute x
         # for the verb column so cv2's proportional font (FONT_HERSHEY_DUPLEX)
         # doesn't smear the columns out of alignment.
-        panel(img, (20, 130), (260, 252), alpha=0.72)
+        # Iter 377: panel grew 18px taller to fit the new "K save"
+        # row. Rendering order is identical; only the bottom-anchored
+        # brush readout shifts down with the panel.
+        panel(img, (20, 130), (260, 270), alpha=0.72)
         text(img, "PAINT", (32, 152), 0.4, C["muted"])
         gx, vx = 32, 160                   # gesture column / verb column
         rows = [
@@ -6749,6 +6752,11 @@ class PaintMode:
             ("two fingers",    "new stroke"),
             ("fist / Z",       "undo"),
             ("palm / Shift+Z", "clear all"),
+            # Iter 377: surface K (global screenshot key) in the
+            # PaintMode legend — in PAINT it saves the bare paint
+            # canvas as paint_<ts>.png in source, which was findable
+            # only in the global Help overlay.
+            ("K",              "save as PNG"),
         ]
         for i, (g, v) in enumerate(rows):
             y = 174 + i * 18
@@ -6758,11 +6766,11 @@ class PaintMode:
         # live brush-thickness readout in the current paint color so
         # the user can see WHERE in the 2-12px range their pinch sits
         # without having to draw a test stroke first.
-        text(img, f"brush", (32, 246), 0.40, C["muted"])
+        text(img, f"brush", (32, 264), 0.40, C["muted"])
         text(img, f"{self.cursor_w}px",
-             (78, 246), 0.42, self.color, 1, shadow=False)
+             (78, 264), 0.42, self.color, 1, shadow=False)
         text(img, "(pinch = thinner)",
-             (120, 246), 0.36, C["muted"])
+             (120, 264), 0.36, C["muted"])
 
 
 # ============================================================
