@@ -9695,7 +9695,13 @@ class App:
                             if is_sensitive:
                                 mode.manually_unlocked.add(name)
                             mode.locked.discard(hit_path)
-                            _set_undo_toast(f"unlocked '{name}'")
+                            # Iter 392: include current locked-total
+                            # so batch-locking surfaces the running
+                            # count (parity w/ Iter 391 pin pattern).
+                            _tot = len(mode.locked)
+                            _set_undo_toast(
+                                f"unlocked '{name}' ({_tot} total)"
+                                if _tot else f"unlocked '{name}'")
                         else:
                             # Goal: lock. Drop from manually_unlocked; if
                             # the heuristic wouldn't auto-lock, add to
@@ -9704,7 +9710,9 @@ class App:
                             if not is_sensitive:
                                 mode.manually_locked.add(name)
                             mode.locked.add(hit_path)
-                            _set_undo_toast(f"locked '{name}'")
+                            _tot = len(mode.locked)
+                            _set_undo_toast(
+                                f"locked '{name}' ({_tot} total)")
                         # Persist the override sets so the next launch
                         # honours this Y press.
                         _PREFS["manually_locked"] = sorted(

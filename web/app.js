@@ -9699,12 +9699,20 @@ addEventListener("keydown", async (e) => {
       Files.manuallyLocked.delete(name);
       if (sens) Files.manuallyUnlocked.add(name);
       Files.locked.delete(name);
-      Toasts.push("unlocked '" + name + "'", "#7cd6ff", 1200);
+      // Iter 392: include current locked-total so batch-locking
+      // surfaces the running count (parity w/ Iter 391 pin pattern).
+      const _t = Files.locked.size;
+      Toasts.push(_t
+        ? "unlocked '" + name + "' (" + _t + " total)"
+        : "unlocked '" + name + "'",
+        "#7cd6ff", 1200);
     } else {
       Files.manuallyUnlocked.delete(name);
       if (!sens) Files.manuallyLocked.add(name);
       Files.locked.add(name);
-      Toasts.push("locked '" + name + "'", "#ffd07c", 1200);
+      Toasts.push("locked '" + name + "' ("
+                  + Files.locked.size + " total)",
+                  "#ffd07c", 1200);
     }
     // Persist so the next page load honours this Y press.
     Prefs.set("manually_locked",   [...Files.manuallyLocked].sort());
