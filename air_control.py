@@ -7582,9 +7582,26 @@ class OrbitMode:
             text(img, g, (gx, y), 0.45, C["fg"])
             text(img, v, (vx, y), 0.45, C["fg"])
 
-        # Status line (bottom-center)
-        text(img, f"yaw {math.degrees(self.yaw):+5.0f} deg    pitch {math.degrees(self.pitch):+5.0f} deg    zoom {self.zoom:.2f}x",
+        # Status line (bottom-center). Iter 340: when the camera is
+        # offset from the default view (e.g., restored from _PREFS via
+        # Iter 338, or actively panned/zoomed), append a faint hint
+        # that fist/R resets it. Skipped at default so the hint doesn't
+        # nag when nothing's offset to undo.
+        cam_offset = (abs(self.yaw) > 0.01
+                      or abs(self.pitch) > 0.01
+                      or abs(self.zoom - 1.0) > 0.01)
+        status = (f"yaw {math.degrees(self.yaw):+5.0f} deg"
+                  f"    pitch {math.degrees(self.pitch):+5.0f} deg"
+                  f"    zoom {self.zoom:.2f}x")
+        text(img, status,
              (W // 2 - 200, H - 48), 0.45, C["muted"])
+        if cam_offset:
+            (sw, _), _ = cv2.getTextSize(
+                status, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
+            hint = "(fist / R to reset)"
+            text(img, hint,
+                 (W // 2 - 200 + sw + 18, H - 48),
+                 0.40, (124, 208, 255))
 
         # Aim beam + ghost target pings while carrying file(s)
         if self.drag_files and self.drag_file_pos is not None:
