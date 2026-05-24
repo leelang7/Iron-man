@@ -8470,7 +8470,7 @@ class App:
             ("R", "reset current mode"),
             ("X", "Files sort: name -> size -> mtime"),
             ("F", "Files filter (type to narrow, Esc clears)"),
-            ("V", "peek file under fingertip (text / image)"),
+            ("V", "peek file under fingertip (FILES + ORBIT drill)"),
             ("A", "auto-sort source by extension affinity"),
             ("T", "tag source file under fingertip for batch dispatch"),
             ("Shift+T", "tag all currently visible source files"),

@@ -8634,7 +8634,7 @@ const Help = {
         ["R", "reset / re-scatter current mode"],
         ["X", "cycle Files sort (name / size / mtime)"],
         ["F", "filter source files by name (Files mode)"],
-        ["V", "peek file content (text / image) under cursor"],
+        ["V", "peek file content (text / image) under cursor — also works inside ORBIT/TOPO drill"],
         ["A", "auto-sort source by extension affinity (Shift+Z undoes all)"],
         ["Q", "lasso: drag a freeform polygon over source rows to tag them"],
         ["Y", "lock / unlock hovered source file (blocks accidental grab)"],
