@@ -6676,6 +6676,12 @@ class OrbitMode:
         # Throttle state for the periodic save below.
         self._orbit_pref_last_save_t = 0.0
         self._orbit_pref_last_saved = (self.yaw, self.pitch, self.zoom)
+        # Iter 344: one-shot toast announcement when the persisted
+        # camera (Iter 338) is restored on first entry to ORBIT this
+        # session. Only fires when the loaded view is non-default
+        # (i.e., user actually had a saved view) so users who haven't
+        # used persistence aren't nagged. Flipped on first update().
+        self._cam_restored_announced = False
         self.focal = 700.0
         self.prev_palm = None
         self.prev_palm_hand = None
@@ -7205,6 +7211,20 @@ class OrbitMode:
     def update(self, hands, pinch_state):
         pinch = {"Left": pinch_state.update(hands["Left"]),
                  "Right": pinch_state.update(hands["Right"])}
+
+        # Iter 344: one-shot toast on first ORBIT entry per session when
+        # the camera was restored from _PREFS (Iter 338) to a non-default
+        # view. Tells the user "your last camera angle is back, fist /
+        # R to reset" without them needing to remember the persistence
+        # feature. update() runs once per frame while ORBIT is active,
+        # so the rising edge here is exactly first-frame-of-ORBIT.
+        if not self._cam_restored_announced:
+            cam_offset = (abs(self.yaw) > 0.01
+                          or abs(self.pitch) > 0.01
+                          or abs(self.zoom - 1.0) > 0.01)
+            if cam_offset:
+                _set_undo_toast("ORBIT camera restored (fist / R to reset)")
+            self._cam_restored_announced = True
 
         # Idle attractor: if neither hand has been visible for >IDLE_AFTER_SEC,
         # let the camera drift slowly so the system feels alive instead of
