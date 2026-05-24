@@ -3031,6 +3031,19 @@ def cluster_count_subtitle(files):
                 s = f"{s}  *  {dn} dup"
     except Exception:
         pass
+    # Iter 346: append verified-arrival count — files whose bytes
+    # matched the sender's X-Content-SHA256 on the way in via LAN
+    # POST (Iter 284). Tells the user how much of a cluster came
+    # over the air with end-to-end integrity, vs. dropped from the
+    # OS / hand-typed. O(files_in_cluster) against a small set.
+    try:
+        verified = _LAN_SHARE.verified_names
+        if verified and files:
+            vn = sum(1 for p in files if p.name in verified)
+            if vn:
+                s = f"{s}  *  {vn} verified"
+    except Exception:
+        pass
     return s
 
 
