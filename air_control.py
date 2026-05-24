@@ -3066,6 +3066,10 @@ class _Preview:
         # glyph on a card (Iter 293) can peek and identify the
         # sibling. Parity w/ web Iter 294.
         self.dup_of = None
+        # Iter 329: total count of OTHER files (any cluster, basename-
+        # keyed) whose sha matches. Header surfaces "(+N more)" when
+        # the equivalence class has > 1 sibling. Parity w/ web 328.
+        self.dup_count = 0
 
     def close(self):
         self.visible = False
@@ -3078,6 +3082,7 @@ class _Preview:
         self.error = None
         self.sha = None
         self.dup_of = None
+        self.dup_count = 0
 
     def open(self, path, cluster_name):
         # Same file already showing -> toggle off (parity w/ web Preview.open).
@@ -3112,14 +3117,19 @@ class _Preview:
                 self.sha = None
         # Iter 295: resolve a dup-of sibling. Walk the LAN-share sha
         # cache for any other filename with matching full hex; the
-        # cache covers both /upload arrivals and the idle backfill
-        # daemon's scan of FILES_SOURCE.
+        # cache covers /upload arrivals + the idle backfill daemon
+        # (Iter 291) which now scans all non-trash folders (Iter 313).
+        # Iter 329: also count total siblings so the header can show
+        # "(+N more)" — parity w/ web Iter 328.
         if full_sha:
             try:
+                count = 0
                 for nm, sh in _LAN_SHARE.file_shas.items():
                     if sh == full_sha and nm != path.name:
-                        self.dup_of = nm
-                        break
+                        count += 1
+                        if self.dup_of is None:
+                            self.dup_of = nm
+                self.dup_count = count
             except Exception:
                 pass
         ext = path.suffix.lower()
@@ -3178,8 +3188,14 @@ class _Preview:
             sub_bits.append(f"sha {self.sha}")
         # Iter 295: also surface the dup-sibling name when this file's
         # sha matches another source file's cached sha.
+        # Iter 329: append "(+N more)" when the equivalence class has
+        # > 1 sibling so the user knows the cluster is larger than
+        # just the named one. Parity w/ web Iter 328.
         if self.dup_of:
-            sub_bits.append(f"dup of {self.dup_of[:28]}")
+            seg = f"dup of {self.dup_of[:28]}"
+            if self.dup_count and self.dup_count > 1:
+                seg += f"  (+{self.dup_count - 1} more)"
+            sub_bits.append(seg)
         text(img, "  *  ".join(sub_bits), (x0 + 22, y0 + 50), 0.42, C["muted"])
         hint = "press Esc / V to close"
         (hw, _), _ = cv2.getTextSize(hint, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
