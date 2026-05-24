@@ -388,8 +388,11 @@ const ClusterDraw = {
     CLUSTER_DEFS.push(newCluster);
     _persistUserClusters();
     _ensureClusterSub(newCluster.name).catch(() => {});
-    Toasts.push("created cluster-" + n + " (drop files here)",
-                color, 1800);
+    // Iter 381: surface the '-' shortcut alongside the drop hint so
+    // first-time users discover the delete path without hunting the
+    // global Help overlay. Bumped duration to 2200ms for readability.
+    Toasts.push("created cluster-" + n + " (drop files here · - deletes)",
+                color, 2200);
     SFX.click();
   },
 

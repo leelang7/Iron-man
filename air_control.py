@@ -297,7 +297,9 @@ def _cluster_draw_finalize():
         (FILES_WORKSPACE / name).mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    _set_undo_toast(f"created {name} (drop files here)")
+    # Iter 381: surface the '-' shortcut alongside the drop hint so
+    # first-time users discover the delete path without hunting Help.
+    _set_undo_toast(f"created {name} (drop files here · - deletes)")
     SFX.click()
 TRASH_CONFIRM_SEC = 3.0  # window for left-hand fist after dropping on trash
 
