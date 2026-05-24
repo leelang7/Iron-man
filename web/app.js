@@ -2603,6 +2603,22 @@ function clusterCountSubtitle(cluster) {
   let s = base;
   if (tot != null) s = formatSize(tot) + " · " + s;
   if (mt != null) s = s + " · " + formatTimeAgo(mt);
+  // Iter 343: append cross-cluster dup count when files in this
+  // cluster have byte-equal twins elsewhere on disk. Cheap because
+  // _dupShaSetLazy is throttled to 500ms and per-file _META lookup
+  // is O(1). Surfaces dup state at zone-aggregate level (parity w/
+  // cv2 342) so the user can spot dup-heavy clusters at a glance.
+  try {
+    const dups = _dupShaSetLazy();
+    if (dups.size > 0 && cluster.files && cluster.files.length) {
+      let dn = 0;
+      for (const f of cluster.files) {
+        const m = _META.get(cluster.name + "/" + f);
+        if (m && m.sha && dups.has(m.sha)) dn++;
+      }
+      if (dn) s = s + " · " + dn + " dup";
+    }
+  } catch (_) { /* never block subtitle render */ }
   return s;
 }
 // Iter 276: bounce a cluster's subtitle when its file count changes.
