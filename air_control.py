@@ -2883,8 +2883,17 @@ def render_activity(img):
         fg = (170, 150, 255) if is_trash else (220, 220, 220)
         fg = tuple(int(c * alpha) for c in fg)
         text(img, flabel, (x2 - width + 10, y + 16), 0.40, fg, 1, shadow=False)
-        # Right: "-> dst   12s"
-        arrow = "-> trash" if is_trash else f"-> {a['to']}"
+        # Right: "src -> dst   12s". Iter 364: include source cluster
+        # so the user can read "archive -> trash" vs "source -> trash"
+        # at a glance. Previously the row only showed the destination,
+        # which lost context for cross-cluster cleanup operations.
+        # Truncate long cluster names so the segment doesn't crowd
+        # the filename label on the left.
+        _from = a.get('from', '?')
+        if len(_from) > 9:
+            _from = _from[:8] + '~'
+        arrow = (f"{_from} -> trash" if is_trash
+                 else f"{_from} -> {a['to']}")
         age_s = f"{int(now - a['ts'])}s"
         right_label = f"{arrow}   {age_s}"
         # Manually right-align by measuring with cv2 (no PIL needed here).
