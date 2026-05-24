@@ -9644,10 +9644,19 @@ class App:
                         n = hit_path.name
                         if n in mode.pinned:
                             mode.pinned.discard(n)
-                            _set_undo_toast(f"unpinned '{n}'")
+                            # Iter 391: include the new total in the
+                            # pin/unpin toast so a user batch-pinning
+                            # sees the count climb without scanning the
+                            # source header pin chip.
+                            _tot = len(mode.pinned)
+                            _set_undo_toast(
+                                f"unpinned '{n}' ({_tot} total)"
+                                if _tot else f"unpinned '{n}'")
                         else:
                             mode.pinned.add(n)
-                            _set_undo_toast(f"pinned '{n}' to top")
+                            _tot = len(mode.pinned)
+                            _set_undo_toast(
+                                f"pinned '{n}' to top ({_tot} total)")
                         _PREFS["pinned"] = sorted(mode.pinned)
                         prefs_save(_PREFS)
                         # Re-sort so the pin takes visible effect now.

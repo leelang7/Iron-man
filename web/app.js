@@ -9648,10 +9648,19 @@ addEventListener("keydown", async (e) => {
     }
     if (Files.pinned.has(hit.file)) {
       Files.pinned.delete(hit.file);
-      Toasts.push("unpinned '" + hit.file + "'", "#888", 1200);
+      // Iter 391: include total-pinned count so a user batch-pinning
+      // sees the count climb (or drop) without scanning the source
+      // header pin chip. Parity w/ cv2 391.
+      const _t = Files.pinned.size;
+      Toasts.push(_t
+        ? "unpinned '" + hit.file + "' (" + _t + " total)"
+        : "unpinned '" + hit.file + "'",
+        "#888", 1200);
     } else {
       Files.pinned.add(hit.file);
-      Toasts.push("pinned '" + hit.file + "' to top", "#ffd07c", 1200);
+      Toasts.push("pinned '" + hit.file + "' to top ("
+                  + Files.pinned.size + " total)",
+                  "#ffd07c", 1200);
     }
     Prefs.set("pinned", [...Files.pinned]);
     Files.applySort();
