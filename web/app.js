@@ -9506,6 +9506,23 @@ addEventListener("keydown", async (e) => {
         SFX.click(); return;
       }
     }
+    // Iter 383: burst + shockwave at the victim's rect center before
+    // splicing — mirrors the Iter 382 creation FX so the cluster's
+    // lifecycle bookends visually. Cluster color for empty delete,
+    // red for force-delete to telegraph the destructive intent.
+    try {
+      const _rc = victim._customRect;
+      if (_rc) {
+        const _cx = (_rc.x1 + _rc.x2) / 2;
+        const _cy = (_rc.y1 + _rc.y2) / 2;
+        const _r1 = Math.max(60, Math.min(180,
+          Math.max(_rc.x2 - _rc.x1, _rc.y2 - _rc.y1) / 2));
+        const _delCol = (e.key === "_") ? "#ff7c8a" : victim.color;
+        Particles.burst(_cx, _cy, _delCol, 24);
+        Shockwave.push(_cx, _cy, _delCol,
+          { r1: _r1, life: 560, width: 2.5 });
+      }
+    } catch (_) { /* never block delete on FX failure */ }
     const idx = CLUSTER_DEFS.indexOf(victim);
     if (idx >= 0) CLUSTER_DEFS.splice(idx, 1);
     _persistUserClusters();

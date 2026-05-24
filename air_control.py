@@ -9499,6 +9499,19 @@ class App:
                                         [f.name for f in files], "trash")
                                 except Exception:
                                     pass
+                                # Iter 383: red burst at the victim's
+                                # center to telegraph destruction —
+                                # mirrors the Iter 382 creation FX so
+                                # cluster lifecycle bookends visually.
+                                try:
+                                    _r = victim["rect"]
+                                    self.particles.burst(
+                                        ((_r[0] + _r[2]) // 2,
+                                         (_r[1] + _r[3]) // 2),
+                                        (138, 124, 255),
+                                        n=30, speed=6)
+                                except Exception:
+                                    pass
                                 _USER_CLUSTERS.remove(victim)
                                 mode.target_files.pop(
                                     victim["name"], None)
@@ -9516,6 +9529,20 @@ class App:
                                     "file(s) - Shift+- to force-delete")
                                 SFX.click()
                         else:
+                            # Iter 383: cluster-color burst at the
+                            # victim's center to mirror Iter 382
+                            # creation FX. Empty-delete uses the
+                            # cluster's own color (vs red for the
+                            # force-delete path above).
+                            try:
+                                _r = victim["rect"]
+                                self.particles.burst(
+                                    ((_r[0] + _r[2]) // 2,
+                                     (_r[1] + _r[3]) // 2),
+                                    victim["color"],
+                                    n=30, speed=6)
+                            except Exception:
+                                pass
                             _USER_CLUSTERS.remove(victim)
                             mode.target_files.pop(victim["name"], None)
                             mode.target_counts.pop(victim["name"], None)
