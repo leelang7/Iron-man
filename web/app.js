@@ -2619,6 +2619,21 @@ function clusterCountSubtitle(cluster) {
       if (dn) s = s + " · " + dn + " dup";
     }
   } catch (_) { /* never block subtitle render */ }
+  // Iter 347: append verified-arrival count — files whose bytes
+  // matched the sender's SHA-256 on the way in via BEAM/LAN POST
+  // (Iter 283). Persisted in _META.verified per file, so the count
+  // survives moves between clusters and reloads. Tells the user
+  // how much of a cluster came over the air end-to-end-intact.
+  try {
+    if (cluster.files && cluster.files.length) {
+      let vn = 0;
+      for (const f of cluster.files) {
+        const m = _META.get(cluster.name + "/" + f);
+        if (m && m.verified) vn++;
+      }
+      if (vn) s = s + " · " + vn + " verified";
+    }
+  } catch (_) { /* never block subtitle render */ }
   return s;
 }
 // Iter 276: bounce a cluster's subtitle when its file count changes.
