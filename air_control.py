@@ -2853,9 +2853,27 @@ def render_activity(img):
         rounded_rect(overlay, (x2 - width, y), (x2, y + row_h),
                      bg, radius=5, thickness=-1)
         cv2.addWeighted(overlay, 0.78 * alpha, img, 1 - 0.78 * alpha, 0, img)
-        # Thin rim — red for trash, faint white for moves
-        rim = (138, 124, 255) if is_trash else (90, 90, 90)
-        rim = tuple(int(c * alpha) for c in rim)
+        # Thin rim — Iter 362: tint with the destination cluster
+        # color so the activity row reads as "this went to archive"
+        # vs "this went to keep" at a glance (previously a generic
+        # gray for all non-trash). Trash stays red, unknown dests
+        # fall back to the original muted gray.
+        if is_trash:
+            rim_full = (138, 124, 255)
+        else:
+            rim_full = None
+            for _zn, _zc, _zk in FILES_TARGETS_DEF:
+                if _zn == a.get("to"):
+                    rim_full = _zc
+                    break
+            if rim_full is None:
+                for _uc in _USER_CLUSTERS:
+                    if _uc["name"] == a.get("to"):
+                        rim_full = _uc["color"]
+                        break
+            if rim_full is None:
+                rim_full = (90, 90, 90)
+        rim = tuple(int(c * alpha) for c in rim_full)
         cv2.rectangle(img, (x2 - width, y), (x2, y + row_h), rim, 1)
         # Left: file label (truncated)
         flabel = (f"{len(a['files'])} files" if len(a['files']) > 1
