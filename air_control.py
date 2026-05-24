@@ -5278,7 +5278,12 @@ class FilesMode:
                      0.42, (160, 160, 180), 1)
             n_files = self.target_files.get(name, [])
             if kind == "trash":
-                sub = "recycle bin"
+                # Iter 384: append session-trashed count so the trash
+                # zone surfaces "how much have I sent here this run"
+                # without the user having to read the TR stats cell.
+                _ts = _STATS.get("trash", 0)
+                sub = (f"recycle bin  *  {_ts} sent"
+                       if _ts > 0 else "recycle bin")
                 _zbs = 1.0
             else:
                 sub = cluster_count_subtitle(n_files) + "  (move)"

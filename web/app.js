@@ -5533,8 +5533,14 @@ const Files = {
       // skip — their subtitle is a static "drop -> ..." hint, not a
       // count).
       if (c.kind === "trash") {
-        ctx.fillText("drop -> two-hand confirm",
-                     z.x1 + 18, z.y1 + 46);
+        // Iter 384: append session-trashed count so trash surfaces
+        // "how much I've sent here this run" without the user having
+        // to scan the TR stats cell. Parity w/ cv2.
+        const _tsent = (Stats && Stats.trashed) || 0;
+        const _txt = _tsent > 0
+          ? "drop -> two-hand confirm  ·  " + _tsent + " sent"
+          : "drop -> two-hand confirm";
+        ctx.fillText(_txt, z.x1 + 18, z.y1 + 46);
       } else {
         const _bs = clusterBounceScale(c);
         if (_bs !== 1.0) {
