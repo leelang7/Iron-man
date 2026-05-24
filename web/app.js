@@ -5225,6 +5225,24 @@ const Files = {
       const yLine = r.y1 + (this.tagged.size > 0 ? 56 : 42);
       ctx.fillText(lkLabel, r.x2 - 14, yLine);
     }
+    // Iter 353: PIN count badge — cascades below tagged / locked so
+    // all three "selection state" counts stack on the right header.
+    // Computed from src.files (not Files.pinned.size) so a stale pin
+    // entry pointing at a moved file doesn't inflate the count.
+    // Parity w/ cv2 352.
+    if (this.pinned && this.pinned.size > 0) {
+      let pinN = 0;
+      for (const f of src.files) if (this.pinned.has(f)) pinN++;
+      if (pinN > 0) {
+        ctx.fillStyle = "#7cd6ff";
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        const pnLabel = "★ " + pinN + " pinned";
+        let pnY = r.y1 + 42;
+        if (this.tagged.size > 0) pnY += 14;
+        if (this.locked.size > 0) pnY += 14;
+        ctx.fillText(pnLabel, r.x2 - 14, pnY);
+      }
+    }
     ctx.textAlign = "left";
     ctx.fillStyle = "#888";
     // Iter 276: scale-around-anchor bounce so the subtitle springs
