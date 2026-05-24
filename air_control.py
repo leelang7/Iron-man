@@ -3889,6 +3889,25 @@ class FilesMode:
             self._sort_files(self.source_files)
             for k, files in self.target_files.items():
                 self._sort_files(files)
+        # Iter 335: prune _LAN_SHARE.file_shas entries whose basename
+        # no longer appears in any current cluster. Otherwise stale
+        # entries from trashed / renamed / externally-deleted files
+        # pollute the dup-sibling detection (_dup_sha_set_lazy walks
+        # this dict). Cheap: O(n + m) once per refresh. Parity
+        # spirit w/ web Iter 334 (web stores per-cluster; cv2 stores
+        # per-basename so the cleanup shape differs).
+        try:
+            live_names = {p.name for p in self.source_files}
+            for files in self.target_files.values():
+                for p in files:
+                    live_names.add(p.name)
+            stale = [n for n in _LAN_SHARE.file_shas
+                     if n not in live_names]
+            for n in stale:
+                _LAN_SHARE.file_shas.pop(n, None)
+                _LAN_SHARE.verified_names.discard(n)
+        except Exception:
+            pass
         # Clamp source scroll to valid range (the file list may have shrunk).
         # _source_visible_window does this lazily on next use too, but doing
         # it here keeps the scrollbar accurate on the very next render.
