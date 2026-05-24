@@ -5157,13 +5157,23 @@ class FilesMode:
                      0.40, pin_col, 1)
         # Iter 119: empty-state placeholder so an emptied source doesn't
         # look broken. Z restores any trashed files; R refreshes from disk.
+        # Iter 375: distinct filter-zero-match placeholder (parity w/
+        # web Iter 170) so a non-empty source filtered to nothing
+        # reads as "(no matches)" instead of looking broken.
+        sx_mid = (self.SOURCE_RECT[0] + self.SOURCE_RECT[2]) // 2
+        sy = 156
         if not self.source_files:
-            sx_mid = (self.SOURCE_RECT[0] + self.SOURCE_RECT[2]) // 2
-            sy = 156
             empty = "(source is empty)"
             (sw1, _), _ = cv2.getTextSize(empty, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
             text(img, empty, (sx_mid - sw1 // 2, sy), 0.45, (130, 130, 130))
             tip = "press Z to undo, R to refresh"
+            (sw2, _), _ = cv2.getTextSize(tip, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
+            text(img, tip, (sx_mid - sw2 // 2, sy + 22), 0.40, (90, 90, 90))
+        elif self.filter and not self.visible_source_files():
+            empty = f"(no matches for '{self.filter}')"
+            (sw1, _), _ = cv2.getTextSize(empty, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
+            text(img, empty, (sx_mid - sw1 // 2, sy), 0.45, (130, 130, 130))
+            tip = "press Esc to clear filter"
             (sw2, _), _ = cv2.getTextSize(tip, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
             text(img, tip, (sx_mid - sw2 // 2, sy + 22), 0.40, (90, 90, 90))
 
