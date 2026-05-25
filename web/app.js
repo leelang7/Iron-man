@@ -2061,6 +2061,17 @@ async function undoLast() {
   if (op.kind === "trash") {
     // Visual: put back into source cluster. Disk: move from trash subdir back.
     const trashCluster = CLUSTER_DEFS.find(c => c.kind === "trash");
+    // Iter 411: pre-sum bytes from trash before meta-transfer rekeys
+    // entries. Same byte-context as the move-undo path below.
+    let _trBytes = 0;
+    let _trBytesOK = true;
+    for (const _f of op.files) {
+      const _m = trashCluster
+        ? _META.get(trashCluster.name + "/" + _f)
+        : null;
+      if (_m && _m.size != null) _trBytes += _m.size;
+      else { _trBytesOK = false; break; }
+    }
     for (const f of op.files) {
       if (!op.from.files.includes(f)) op.from.files.push(f);
       // Iter 285: flash the restored row blue so the user sees WHICH
@@ -2072,7 +2083,11 @@ async function undoLast() {
       if (trashCluster) _metaTransferOnMove(trashCluster, op.from, f);
     }
     flashCluster(op.from);
-    Toasts.push("undo: restored " + op.files.length + " from trash",
+    const _trSuffix = (_trBytesOK && _trBytes > 0)
+      ? " (" + formatSize(_trBytes) + ")"
+      : "";
+    Toasts.push("undo: restored " + op.files.length + " from trash"
+                + _trSuffix,
                 op.from.color);
     ActivityLog.push("trash", op.from.name, op.files, "move");
     if (WS.handle) enqueueOp("undo-trash", async () => {
@@ -2083,6 +2098,17 @@ async function undoLast() {
     });
   } else {
     // Reverse a move: dst -> src
+    // Iter 411: pre-sum bytes BEFORE _metaTransferOnMove rekeys
+    // entries from op.to → op.from. Matches the rest of the
+    // destructive/move-action byte-context arc (401, 402, 405,
+    // 406, 410). Skipped (no suffix) on any missing meta entry.
+    let _restoreBytes = 0;
+    let _restoreBytesOK = true;
+    for (const _f of op.files) {
+      const _m = _META.get(op.to.name + "/" + _f);
+      if (_m && _m.size != null) _restoreBytes += _m.size;
+      else { _restoreBytesOK = false; break; }
+    }
     for (const f of op.files) {
       op.to.files = op.to.files.filter(x => x !== f);
       if (!op.from.files.includes(f)) op.from.files.push(f);
@@ -2094,8 +2120,11 @@ async function undoLast() {
       _metaTransferOnMove(op.to, op.from, f);
     }
     flashCluster(op.from);
+    const _rbSuffix = (_restoreBytesOK && _restoreBytes > 0)
+      ? " (" + formatSize(_restoreBytes) + ")"
+      : "";
     Toasts.push("undo: " + (op.files.length > 1 ? op.files.length + " files" : op.files[0]) +
-                "  ->  " + op.from.name, op.from.color);
+                "  ->  " + op.from.name + _rbSuffix, op.from.color);
     ActivityLog.push(op.to.name, op.from.name, op.files, "move");
     if (WS.handle) enqueueOp("undo-move", async () => {
       for (const f of op.files) {

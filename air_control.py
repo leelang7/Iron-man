@@ -2782,6 +2782,18 @@ def undo_last_move():
     last_err = None
     from_names = set()
     to_names = set()
+    # Iter 411: pre-sum the size of each new_p BEFORE moving so the
+    # toast can report bytes restored too — matches the rest of the
+    # destructive/move-action byte-context arc (401, 402, 405, 406,
+    # 410). new_p must be statted now since shutil.move invalidates
+    # the source path immediately after.
+    restored_bytes = 0
+    for new_p, _orig_p in pairs:
+        try:
+            if new_p.exists():
+                restored_bytes += new_p.stat().st_size
+        except OSError:
+            pass
     for new_p, orig_p in pairs:
         try:
             if not new_p.exists():
@@ -2810,7 +2822,10 @@ def undo_last_move():
         # Iter 396: include direction so the toast reads "undo:
         # restored 3 (archive -> source)" instead of just count.
         # Tells the user WHICH move was reversed at a glance.
-        return (f"undo: restored {restored} "
+        # Iter 411: also report bytes restored when known.
+        _bsz = (f", {_format_bytes(restored_bytes)}"
+                if restored_bytes > 0 else "")
+        return (f"undo: restored {restored}{_bsz} "
                 f"({_fname} -> {_tname})")
     return f"undo failed: {last_err or 'no files left'}"
 
