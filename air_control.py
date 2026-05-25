@@ -4821,6 +4821,20 @@ class FilesMode:
                                             SFX.click()  # Iter 133: arm cue
                                         elif name != self.grabbed_from:
                                             self._execute_move(self.grabbed_path, name, col, zone_rect)
+                                        else:
+                                            # Iter 403: direct drop on
+                                            # the same cluster the file
+                                            # came from — surface a
+                                            # toast so the no-op isn't
+                                            # silent (Iter 395's
+                                            # _execute_move guard never
+                                            # fires here since the
+                                            # elif gates _execute_move
+                                            # out entirely). Parity w/
+                                            # web 395 same-cluster path.
+                                            _set_undo_toast(
+                                                f"already in {name}")
+                                            SFX.click()
                                         handled = True
                                         break
                                 if (not handled and self._hit(self.SOURCE_RECT, drop)
