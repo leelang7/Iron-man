@@ -3120,11 +3120,14 @@ function _flashSourceRow(fileName) {
 const _RECV_BURST = {
   files: [],
   senders: [],
+  // Iter 416: per-arrival bytes so the flush toast can report the
+  // burst's total payload alongside file count + sender peers.
+  sizes: [],
   windowEnd: 0,
   flushTimer: null,
   WINDOW_MS: 1500,
 };
-function _recordRecvForBurst(name, fromId) {
+function _recordRecvForBurst(name, fromId, size) {
   const now = performance.now();
   if (_RECV_BURST.files.length === 0) {
     _RECV_BURST.windowEnd = now + _RECV_BURST.WINDOW_MS;
@@ -3133,6 +3136,7 @@ function _recordRecvForBurst(name, fromId) {
   }
   _RECV_BURST.files.push(name);
   _RECV_BURST.senders.push(fromId || null);
+  _RECV_BURST.sizes.push(typeof size === "number" ? size : 0);
 }
 function _flushRecvBurst() {
   const n = _RECV_BURST.files.length;
@@ -3146,16 +3150,30 @@ function _flushRecvBurst() {
   let suffix = "";
   if (uniq.size === 1) suffix = " from " + [...uniq][0];
   else if (uniq.size > 1) suffix = " from " + uniq.size + " peers";
+  // Iter 416: sum payload bytes so the rollup toast can report
+  // total size alongside count + senders. Skipped (no suffix) when
+  // any arrival arrived with size==0 (would under-report).
+  let _bsumOK = true;
+  let _bsum = 0;
+  for (const s of _RECV_BURST.sizes) {
+    if (s > 0) _bsum += s;
+    else { _bsumOK = false; break; }
+  }
+  const _bsuffix = (_bsumOK && _bsum > 0)
+    ? "  ·  " + formatSize(_bsum)
+    : "";
   if (n === 1) {
-    Toasts.push("beam in: " + _RECV_BURST.files[0] + suffix,
+    Toasts.push("beam in: " + _RECV_BURST.files[0] + suffix + _bsuffix,
                 "#a0ff7c", 1800);
   } else {
     const latest = _RECV_BURST.files[n - 1];
-    Toasts.push("beam in: " + n + " files (" + latest + " latest)" + suffix,
+    Toasts.push("beam in: " + n + " files (" + latest + " latest)"
+                + suffix + _bsuffix,
                 "#a0ff7c", 2200);
   }
   _RECV_BURST.files = [];
   _RECV_BURST.senders = [];
+  _RECV_BURST.sizes = [];
 }
 
 // Iter 285: blue halo on a row that was just restored via undo. Keyed
@@ -3641,7 +3659,10 @@ if (_BEAM_CH) {
       // still fire immediately for per-arrival feedback.
       // Iter 274: pass sender id through so the rollup toast can
       // attribute the burst ("from 4f2a" / "from 2 peers").
-      _recordRecvForBurst(finalName, m.from || null);
+      // Iter 416: pass byte size through so the burst flush can sum
+      // payload across the window.
+      _recordRecvForBurst(finalName, m.from || null,
+                          (blob && blob.size) || 0);
       // Iter 361: also cyan-pulse the peer chip so the user can
       // visually attribute the source-row arrival flash to the
       // peer mesh (vs. an OS drag-import or LAN POST, which both
