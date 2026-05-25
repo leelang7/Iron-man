@@ -5876,6 +5876,19 @@ class FilesMode:
                                 [px + 5, sy2 + 2],
                                 [px,     sy2 + 10]], dtype=np.int32)
                 cv2.fillPoly(img, [tri], C["accent"])
+                # Iter 429: render the cutoff time above the playhead
+                # so the user sees WHAT date their , / . / ; nudges
+                # are scrubbing past (the strip endpoints already show
+                # oldest/newest but not the playhead's own value).
+                if scrub_thr is not None:
+                    _alabel = _format_age(scrub_thr)
+                    (_alw, _), _ = cv2.getTextSize(
+                        _alabel, cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
+                    # Clamp to strip bounds so the caption never
+                    # bleeds off-canvas on the edges.
+                    _ax = max(sx1, min(sx2 - _alw, px - _alw // 2))
+                    text(img, _alabel, (_ax, sy1 - 6),
+                         0.36, C["accent"], 1)
             # Endpoint labels: oldest left, newest right, caption center.
             text(img, _format_age(min_t), (sx1, sy2 + 12),
                  0.36, (140, 140, 140), 1)
