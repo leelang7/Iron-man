@@ -1955,9 +1955,8 @@ const ActivityLog = {
     const now = Date.now();
     // Cap the on-screen rows so a deep persisted history doesn't paint
     // dozens of items at once.
-    const live = this.items
-      .filter(it => (now - it.ts) < 30000)
-      .slice(0, this.RENDER_CAP);
+    const allLive = this.items.filter(it => (now - it.ts) < 30000);
+    const live = allLive.slice(0, this.RENDER_CAP);
     const x2 = W - 28, y0 = 78, rowH = 22, gap = 4, width = 280;
     for (let i = 0; i < live.length; i++) {
       const it = live[i];
@@ -2018,6 +2017,21 @@ const ActivityLog = {
       ctx.fillText(arrow + "  " + ageStr, x2 - 10, y + 15);
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
+    }
+    // Iter 407: '+N more' caption when the live feed has more recent
+    // ops than the on-screen RENDER_CAP. Tells the user activity is
+    // genuinely busy rather than letting the cap silently hide the
+    // tail. Skipped when nothing's hidden so the panel stays tight.
+    if (allLive.length > this.RENDER_CAP) {
+      const hidden = allLive.length - this.RENDER_CAP;
+      const yMore = y0 + this.RENDER_CAP * (rowH + gap) + 4;
+      ctx.fillStyle = "#666";
+      ctx.font = "9px 'JetBrains Mono', monospace";
+      ctx.textAlign = "right";
+      ctx.fillText("+ " + hidden + " more recent op"
+                   + (hidden === 1 ? "" : "s"),
+                   x2 - 10, yMore + 8);
+      ctx.textAlign = "left";
     }
   },
 };
