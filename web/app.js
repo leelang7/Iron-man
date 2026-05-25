@@ -9623,7 +9623,16 @@ addEventListener("keydown", async (e) => {
         const peerSuffix = peers > 0
           ? " (-> " + peers + " tab" + (peers === 1 ? "" : "s") + ")"
           : " (no other tabs heard)";
-        Toasts.push("beam out: " + name + peerSuffix,
+        // Iter 415: also surface payload size in the beam-out toast so
+        // the user sees how much they just pushed (parity w/ dispatch
+        // / trash / undo / import byte-context toasts).
+        const _beamBytes = (blob && blob.size)
+          || (buf && buf.byteLength)
+          || 0;
+        const _beamBsz = _beamBytes > 0
+          ? "  ·  " + formatSize(_beamBytes)
+          : "";
+        Toasts.push("beam out: " + name + peerSuffix + _beamBsz,
                     peers > 0 ? "#7cd6ff" : "#ffd07c", 1700);
         SFX.click();
         // Iter 213: also log the outbound beam to ActivityLog so 'sent
