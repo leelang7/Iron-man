@@ -4970,7 +4970,18 @@ class FilesMode:
             chip_y2 = chip_y1 + 22
             rounded_rect(img, (chip_x1, chip_y1), (chip_x2, chip_y2),
                          (30, 28, 44), radius=6, thickness=-1)
-            chip_col = C["accent"] if self.filter_active else (124, 208, 255)
+            # Iter 412: turn the chip amber when the filter matches
+            # nothing so typing-into-emptiness reads as a state
+            # rather than ambiguous silence. Parity-ready w/ web's
+            # filter-zero "no matches for X" placeholder (Iter 170).
+            _zero_match = (self.filter
+                           and len(self.visible_source_files()) == 0)
+            if _zero_match:
+                chip_col = (60, 200, 240)   # amber (BGR), warn-tone
+            elif self.filter_active:
+                chip_col = C["accent"]
+            else:
+                chip_col = (124, 208, 255)
             rounded_rect(img, (chip_x1, chip_y1), (chip_x2, chip_y2),
                          chip_col, radius=6, thickness=1)
             text(img, chip_text, (chip_x1 + chip_pad, chip_y1 + 16),

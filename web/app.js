@@ -5412,14 +5412,29 @@ const Files = {
     // a blinking caret while active.
     if (this.filterActive || this.filter) {
       const cx = r.x1 + 78, cy = r.y1 + 12, cw = r.x2 - cx - 90, ch = 22;
-      ctx.fillStyle = this.filterActive ? "rgba(124,214,255,0.18)"
-                                        : "rgba(124,214,255,0.10)";
+      // Iter 412: amber-tint the chip when filter matches nothing so
+      // typing-into-emptiness reads as a state (parity w/ cv2). The
+      // per-row "no match" placeholder already exists from Iter 170
+      // but doesn't draw attention until user scans the panel.
+      const _zeroMatch = this.filter
+        && this.visibleSourceFiles(src).length === 0;
+      const _accent = _zeroMatch ? "#ffd07c" : "#7cd6ff";
+      const _accentDim = _zeroMatch
+        ? "rgba(255,208,124,0.35)"
+        : "rgba(124,214,255,0.35)";
+      const _fillActive = _zeroMatch
+        ? "rgba(255,208,124,0.18)"
+        : "rgba(124,214,255,0.18)";
+      const _fillIdle = _zeroMatch
+        ? "rgba(255,208,124,0.10)"
+        : "rgba(124,214,255,0.10)";
+      ctx.fillStyle = this.filterActive ? _fillActive : _fillIdle;
       fillRound(cx, cy, cw, ch, 4);
-      ctx.strokeStyle = this.filterActive ? "#7cd6ff" : "rgba(124,214,255,0.35)";
+      ctx.strokeStyle = this.filterActive ? _accent : _accentDim;
       ctx.lineWidth = 1;
       strokeRound(cx + 0.5, cy + 0.5, cw - 1, ch - 1, 4);
       ctx.font = "11px 'JetBrains Mono', monospace";
-      ctx.fillStyle = "#7cd6ff";
+      ctx.fillStyle = _accent;
       ctx.fillText("/", cx + 6, cy + 15);
       ctx.fillStyle = "#dcdcdc";
       const txt = this.filter || "type to filter";
@@ -5427,7 +5442,7 @@ const Files = {
       ctx.fillText(txt, cx + 18, cy + 15);
       if (this.filterActive && Math.floor(performance.now() / 500) % 2 === 0) {
         const tw = ctx.measureText(this.filter || "").width;
-        ctx.fillStyle = "#7cd6ff";
+        ctx.fillStyle = _accent;
         ctx.fillRect(cx + 18 + tw + 1, cy + 4, 1, 14);
       }
     }
