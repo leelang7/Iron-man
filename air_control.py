@@ -4837,11 +4837,21 @@ class FilesMode:
                                             SFX.click()
                                         handled = True
                                         break
-                                if (not handled and self._hit(self.SOURCE_RECT, drop)
-                                        and self.grabbed_from not in (None, "source")):
-                                    self._execute_move(self.grabbed_path, "source",
-                                                       C["accent"], self.SOURCE_RECT)
-                                    handled = True
+                                if not handled and self._hit(self.SOURCE_RECT, drop):
+                                    if self.grabbed_from not in (None, "source"):
+                                        self._execute_move(self.grabbed_path, "source",
+                                                           C["accent"], self.SOURCE_RECT)
+                                        handled = True
+                                    elif self.grabbed_from == "source":
+                                        # Iter 404: source-grab released on
+                                        # source rect — toast for symmetry
+                                        # with Iter 403 same-cluster zone
+                                        # handling so a self-drop never
+                                        # falls through to a silent grab
+                                        # cancel.
+                                        _set_undo_toast("already in source")
+                                        SFX.click()
+                                        handled = True
                                 # Flick fallback: ONLY when the release landed
                                 # in dead space (no zone hit). Releasing on the
                                 # source-of-grab cancels the dispatch cleanly
