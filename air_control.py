@@ -9224,7 +9224,16 @@ class App:
                 if fm is not None:
                     try: fm.flash_recv(saved.name)
                     except Exception: pass
-                _set_undo_toast(f"paint auto-saved {saved.name}")
+                # Iter 431: byte size for paint auto-save toast so the
+                # palm-clear destructive gesture confirms how much
+                # canvas state was preserved before wipe. Parity w/
+                # Iter 394's manual K-save toast.
+                try:
+                    _ssz = file_size_str(saved)
+                    _set_undo_toast(
+                        f"paint auto-saved {saved.name} ({_ssz})")
+                except Exception:
+                    _set_undo_toast(f"paint auto-saved {saved.name}")
             mode.draw(img, hands, pinch_pos)
 
             if self.style:
