@@ -10658,6 +10658,11 @@ addEventListener("keydown", async (e) => {
   else if (k === "3") { if (modeIdx !== 2) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(2); }
   else if (k === "4") { if (modeIdx !== 3) { SFX.modeSwitch(); ModeWipe.fire(); } setModeIdx(3); }
   else if (k === "/") {
+    // Iter 436: play click both before and after the toggle so EITHER
+    // direction gets one audible click — pre-click sounds when
+    // going-to-mute (last sound you'll hear), post-click sounds when
+    // going-to-unmute (confirms audio is back). Parity w/ cv2.
+    SFX.click();
     SFX.muted = !SFX.muted;
     Prefs.set("muted", SFX.muted);
     refreshMutedBadge();

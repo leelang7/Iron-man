@@ -9484,6 +9484,13 @@ class App:
                     self._set_mode_i(idx)
             elif k in (ord('\\'), ord('|')):
                 # Mute toggle. '/' is already taken for help on cv2.
+                # Iter 436: play click both before and after the toggle
+                # so EITHER direction gets one audible click — pre-
+                # click sounds when going-to-mute (it's the last sound
+                # you'll hear), post-click sounds when going-to-unmute
+                # (it confirms audio is back). Previously only the
+                # unmute direction got a click.
+                SFX.click()
                 SFX.muted = not SFX.muted
                 _PREFS["muted"] = SFX.muted
                 prefs_save(_PREFS)
