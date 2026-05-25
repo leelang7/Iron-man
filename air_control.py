@@ -8412,7 +8412,14 @@ class App:
         # Iter 210: also paints a QR code panel below the chip so the
         # phone can scan instead of typing.
         if _LAN_SHARE.is_on():
-            ls_label = "LAN " + _LAN_SHARE.url
+            # Iter 397: live upload count next to the URL so a glance
+            # tells "N files received over LAN this session" — saves a
+            # trip to the activity panel. Skipped when count is 0 so
+            # the chip stays compact on fresh servers.
+            _ul_n = _LAN_SHARE.upload_seq
+            ls_label = ("LAN " + _LAN_SHARE.url + f"   up {_ul_n}"
+                        if _ul_n > 0
+                        else "LAN " + _LAN_SHARE.url)
             (lw, _), _ = cv2.getTextSize(ls_label, cv2.FONT_HERSHEY_DUPLEX,
                                           0.42, 1)
             ls_bw = lw + 20
