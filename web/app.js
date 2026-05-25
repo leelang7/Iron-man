@@ -4956,9 +4956,23 @@ const Files = {
                 }
               }
             }
+            // Iter 405: append total bytes to multi-file dispatch
+            // toast so a "3 files → archive (4.2 MB)" reads with
+            // size context (single-file already carries it via the
+            // carry chip; this surfaces it post-dispatch for batches).
+            let _szSuffix = "";
+            if (batch.length > 1) {
+              let _b = 0, _ok = true;
+              for (const _f of batch) {
+                const _m = _META.get(from.name + "/" + _f);
+                if (_m && _m.size != null) _b += _m.size;
+                else { _ok = false; break; }
+              }
+              if (_ok && _b > 0) _szSuffix = " (" + formatSize(_b) + ")";
+            }
             const label = batch.length === 1
               ? (batch[0] + "  ->  " + dst.name + dupNote)
-              : (batch.length + " files  ->  " + dst.name);
+              : (batch.length + " files  ->  " + dst.name + _szSuffix);
             Toasts.push(label, dupNote ? "#ffd07c" : dst.color);
             if (WS.handle) {
               enqueueOp("move", async () => {
@@ -6546,7 +6560,21 @@ const Orbit = {
               x: this.grab.x, y: this.grab.y, tx: dp.x, ty: dp.y,
             });
             flashCluster(dst);
-            Toasts.push((files.length > 1 ? files.length + " files" : files[0]) + "  ->  " + dst.name, dst.color);
+            // Iter 405: total bytes on multi-file ORBIT dispatch toast.
+            let _szSuffix6549 = "";
+            if (files.length > 1) {
+              let _b = 0, _ok = true;
+              for (const _f of files) {
+                const _m = _META.get(from.name + "/" + _f);
+                if (_m && _m.size != null) _b += _m.size;
+                else { _ok = false; break; }
+              }
+              if (_ok && _b > 0) _szSuffix6549 = " (" + formatSize(_b) + ")";
+            }
+            Toasts.push((files.length > 1
+                         ? files.length + " files" + _szSuffix6549
+                         : files[0])
+                        + "  ->  " + dst.name, dst.color);
             ActivityLog.push(from.name, dst.name, files, "move");
             UndoStack.push(from, dst, files, "move");
             Pulses.push(from, dst);
