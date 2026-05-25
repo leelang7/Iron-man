@@ -2586,20 +2586,23 @@ def render_stats(img):
     # Iter 134: stitch the Z (pending undo depth) cell next to UN (undo
     # count) so the two undo-related cells read as a pair; UP stays last
     # so the right-edge of the pill is always uptime.
+    # Iter 435: thousand-separator on large counts so "1,234 moves"
+    # reads at a glance instead of "1234". A power-user session can
+    # easily push MV past 1000 in a single sort+trash+undo cycle.
     cells = [
-        ("MV", str(_STATS["moves"]),  (124, 255, 160)),  # accent green-ish BGR
-        ("TR", str(_STATS["trash"]),  (138, 124, 255)),
-        ("UN", str(_STATS["undos"]),  (124, 208, 255)),
+        ("MV", f"{_STATS['moves']:,}",  (124, 255, 160)),  # accent green-ish BGR
+        ("TR", f"{_STATS['trash']:,}",  (138, 124, 255)),
+        ("UN", f"{_STATS['undos']:,}",  (124, 208, 255)),
     ]
     depth = len(_UNDO_STACK)
     if depth > 0:
-        cells.append(("Z", str(depth), (160, 255, 124)))
+        cells.append(("Z", f"{depth:,}", (160, 255, 124)))
     # Iter 348: PT (paint stroke count) — only shown when the user
     # has actually drawn something this session so the pill stays
     # compact for non-paint workflows.
     paint_n = _STATS.get("paint", 0)
     if paint_n > 0:
-        cells.append(("PT", str(paint_n), (250, 200, 90)))
+        cells.append(("PT", f"{paint_n:,}", (250, 200, 90)))
     cells.append(("UP", uptime, (255, 214, 124)))
     # Lay out left-to-right with a single rounded pill behind.
     x0, y0 = 32, 102

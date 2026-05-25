@@ -1897,21 +1897,27 @@ const Stats = {
   render() {
     // Sit just below the top tactical bracket, inside it.
     const x = 32, y = 102, h = 22;
+    // Iter 435: thousand-separator on large counts so "1,234 moves"
+    // reads at a glance (parity w/ cv2). toLocaleString() handles
+    // the user's locale separator (comma vs period) for free.
+    const _fmt = (n) => (typeof n === "number"
+      ? n.toLocaleString()
+      : n);
     const cells = [
-      ["MV",  this.moves,   "#a0ff7c"],
-      ["TR",  this.trashed, "#ff7c8a"],
-      ["UN",  this.undos,   "#ffd07c"],
+      ["MV",  _fmt(this.moves),   "#a0ff7c"],
+      ["TR",  _fmt(this.trashed), "#ff7c8a"],
+      ["UN",  _fmt(this.undos),   "#ffd07c"],
     ];
     // Iter 350: Z (pending undo depth) — only when stack is non-
     // empty, matching cv2's Z cell. Tells the user how many more
     // undo presses are queued up so they can plan a bulk Shift+Z.
     if (UndoStack && UndoStack.items && UndoStack.items.length > 0) {
-      cells.push(["Z", UndoStack.items.length, "#a0ff7c"]);
+      cells.push(["Z", _fmt(UndoStack.items.length), "#a0ff7c"]);
     }
     // Iter 349: PT cell only when the user has drawn this session
     // so the pill stays compact for non-paint workflows.
     if (this.paintStrokes > 0) {
-      cells.push(["PT", this.paintStrokes, "#fac85a"]);
+      cells.push(["PT", _fmt(this.paintStrokes), "#fac85a"]);
     }
     cells.push(["⌚", this._uptime(), "#7cd6ff"]);
     ctx.save();
