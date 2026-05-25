@@ -4984,8 +4984,18 @@ const Files = {
               }
               if (_ok && _b > 0) _szSuffix = " (" + formatSize(_b) + ")";
             }
+            // Iter 409: append "(verified)" tag for single-file
+            // dispatches when the source file came via a verified
+            // BEAM/LAN transfer (its _META.verified flag is true).
+            // Tells the user "this file's bytes are trusted" right
+            // at dispatch — useful for sensitive-handling decisions.
+            let _verTag = "";
+            if (batch.length === 1) {
+              const _vm = _META.get(from.name + "/" + batch[0]);
+              if (_vm && _vm.verified) _verTag = "  ✓";
+            }
             const label = batch.length === 1
-              ? (batch[0] + "  ->  " + dst.name + dupNote)
+              ? (batch[0] + "  ->  " + dst.name + dupNote + _verTag)
               : (batch.length + " files  ->  " + dst.name + _szSuffix);
             Toasts.push(label, dupNote ? "#ffd07c" : dst.color);
             if (WS.handle) {
