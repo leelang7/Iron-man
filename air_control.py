@@ -9481,7 +9481,12 @@ class App:
                     if not mode.nodes and before_n:
                         _set_undo_toast(f"graph wiped ({before_n} nodes)")
                     else:
-                        _set_undo_toast("graph reset")
+                        # Iter 432: surface the double-press-to-wipe
+                        # affordance directly on the first R since
+                        # reset_or_wipe's two-stage semantics were
+                        # invisible until you stumbled into it.
+                        _set_undo_toast(
+                            "graph reset  (R again within 1s to wipe)")
                 elif isinstance(mode, PaintMode):
                     n = len(mode.strokes)
                     # Iter 393: push ghosts before clearing so an R
