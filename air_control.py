@@ -5222,7 +5222,18 @@ class FilesMode:
             empty = "(source is empty)"
             (sw1, _), _ = cv2.getTextSize(empty, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
             text(img, empty, (sx_mid - sw1 // 2, sy), 0.45, (130, 130, 130))
-            tip = "press Z to undo, R to refresh"
+            # Iter 399: surface live undo-stack depth when non-empty
+            # ("Z restores 3 ops") so the empty-source state tells
+            # the user exactly how much work is recoverable. Drops
+            # the Z hint entirely when nothing's queued — previously
+            # "press Z to undo" was misleading on a fresh launch.
+            _udepth = len(_UNDO_STACK)
+            if _udepth > 0:
+                tip = (f"press Z to undo ({_udepth} op"
+                       + ("" if _udepth == 1 else "s")
+                       + "), R to refresh")
+            else:
+                tip = "press R to refresh"
             (sw2, _), _ = cv2.getTextSize(tip, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
             text(img, tip, (sx_mid - sw2 // 2, sy + 22), 0.40, (90, 90, 90))
         elif self.filter and not self.visible_source_files():

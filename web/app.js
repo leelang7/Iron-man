@@ -5461,7 +5461,23 @@ const Files = {
         ctx.fillStyle = "#444";
         // In demo mode R restores the original files (Iter 67); in a real
         // workspace there's nothing for R to bring back, so suggest Z instead.
-        const tip = WS.handle ? "press Z to undo" : "press R to restore demo files";
+        // Iter 399: surface live undo-stack depth in the tip when the
+        // user actually has undoable ops queued — saves them guessing
+        // whether Z will do anything (parity w/ cv2 399).
+        const _ud = (UndoStack && UndoStack.size) ? UndoStack.size() : 0;
+        let tip;
+        if (WS.handle) {
+          tip = _ud > 0
+            ? "press Z to undo (" + _ud + " op"
+              + (_ud === 1 ? "" : "s") + ")"
+            : "drag a file in to get started";
+        } else {
+          tip = _ud > 0
+            ? "press Z to undo (" + _ud + " op"
+              + (_ud === 1 ? "" : "s")
+              + ") or R to restore demo files"
+            : "press R to restore demo files";
+        }
         ctx.fillText(tip, (r.x1 + r.x2) / 2, r.y1 + padTop + 44);
       }
       ctx.textAlign = "left";
