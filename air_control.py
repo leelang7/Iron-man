@@ -9474,7 +9474,16 @@ class App:
                 try:
                     ok = cv2.imwrite(str(snap_path), img_to_save)
                     if ok:
-                        _set_undo_toast(f"saved {snap_path.name}")
+                        # Iter 394: include written byte size so the
+                        # confirmation tells the user how big the
+                        # capture turned out (PAINT canvases trend
+                        # tiny vs full-viewport screenshots).
+                        try:
+                            _sz = file_size_str(snap_path)
+                            _msg = f"saved {snap_path.name} ({_sz})"
+                        except Exception:
+                            _msg = f"saved {snap_path.name}"
+                        _set_undo_toast(_msg)
                         # Iter 234: PAINT save also logs to ActivityLog
                         # so the L-history overlay shows the provenance.
                         try:

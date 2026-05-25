@@ -8903,7 +8903,11 @@ function _savePaintLayerToSource(reason) {
                   { size: blob.size, mtime: Date.now() });
       }
       Files.applySort();
-      Toasts.push(prefix + "(demo) " + name, "#a0ff7c", 1500);
+      // Iter 394: include the written byte size so the confirmation
+      // tells the user how big the capture turned out. Parity w/ cv2.
+      Toasts.push(prefix + "(demo) " + name
+                  + " (" + formatSize(blob.size) + ")",
+                  "#a0ff7c", 1500);
       // Iter 262: same green-row flash + autoscroll as BEAM-in
       // (Iter 248) so the user sees WHERE the saved file landed in
       // the source list. Without this, PAINT auto-save / K save
@@ -8919,7 +8923,9 @@ function _savePaintLayerToSource(reason) {
       Files.applySort();
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
-      Toasts.push(prefix + final, "#a0ff7c", 1500);
+      Toasts.push(prefix + final
+                  + " (" + formatSize(blob.size) + ")",
+                  "#a0ff7c", 1500);
       try { _flashRecvRow(final); } catch (_) {}
       try { _autoScrollSourceTo(final); } catch (_) {}
     } else {
@@ -9486,7 +9492,10 @@ addEventListener("keydown", async (e) => {
                     { size: blob.size, mtime: Date.now() });
         }
         Files.applySort();
-        Toasts.push("saved (demo) " + name, "#a0ff7c", 1500);
+        // Iter 394: include the written byte size in K-save toast.
+        Toasts.push("saved (demo) " + name
+                    + " (" + formatSize(blob.size) + ")",
+                    "#a0ff7c", 1500);
         SFX.click();
         // Iter 262: BEAM-in-style arrival flash + autoscroll so the
         // user sees WHERE the screenshot landed in source instead of
@@ -9502,7 +9511,9 @@ addEventListener("keydown", async (e) => {
         Files.applySort();
         if (Orbit.initialized) Orbit.rebuildNodes();
         if (Topo.initialized)  Topo.rebuildNodes();
-        Toasts.push("saved " + final, "#a0ff7c", 1500);
+        Toasts.push("saved " + final
+                    + " (" + formatSize(blob.size) + ")",
+                    "#a0ff7c", 1500);
         SFX.click();
         try { _flashRecvRow(final); } catch (_) {}
         try { _autoScrollSourceTo(final); } catch (_) {}
