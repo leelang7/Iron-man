@@ -8109,6 +8109,24 @@ class OrbitMode:
         except Exception:
             _header_sub = str(n["path"])
         text(img, _header_sub, (px1 + 32, py1 + 86), 0.42, C["muted"])
+        # Iter 408: extension breakdown — top 3 by count + "(+N more)"
+        # tail. Tells the user at a glance whether a cluster is
+        # png-dominant, mixed, etc., without scrolling the row list.
+        try:
+            from collections import Counter as _Counter
+            _ext_counts = _Counter(
+                (f.suffix.lower() or "(none)") for f in n["files"])
+            if _ext_counts:
+                _top = sorted(_ext_counts.items(),
+                              key=lambda x: -x[1])[:3]
+                _ext_sum = ", ".join(
+                    f"{ext} x{cnt}" for ext, cnt in _top)
+                if len(_ext_counts) > 3:
+                    _ext_sum += f"  + {len(_ext_counts) - 3} more"
+                text(img, _ext_sum,
+                     (px1 + 32, py1 + 106), 0.40, C["muted"])
+        except Exception:
+            pass
         sel_count = len(self.drill_selected)
         # Iter 370: surface "V = peek" in the drill hint (Iter 356
         # added V-key support inside drill modal — was undiscoverable

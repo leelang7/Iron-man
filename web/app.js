@@ -7094,8 +7094,29 @@ const Orbit = {
     // cluster zones. Parity w/ cv2 359.
     ctx.fillStyle = "#aaa";
     ctx.font = "10px 'JetBrains Mono', monospace";
+    // Iter 408: extension breakdown appended to the subtitle on the
+    // same line so layout/padTop stays unchanged. Top 3 by count +
+    // "+N more" tail tells the user whether a cluster is png-
+    // dominant, mixed, etc., without scrolling the row list.
     try {
-      ctx.fillText(clusterCountSubtitle(c), m.x1 + 24, m.y1 + 60);
+      let _sub = clusterCountSubtitle(c);
+      if (c.files && c.files.length) {
+        const _ec = new Map();
+        for (const _f of c.files) {
+          const _i = _f.lastIndexOf(".");
+          const _ext = (_i > 0 ? _f.slice(_i).toLowerCase() : "(none)");
+          _ec.set(_ext, (_ec.get(_ext) || 0) + 1);
+        }
+        const _sorted = [..._ec.entries()].sort((a, b) => b[1] - a[1]);
+        const _top = _sorted.slice(0, 3)
+          .map(([e, n]) => e + " ×" + n);
+        let _es = _top.join(", ");
+        if (_sorted.length > 3) {
+          _es += "  + " + (_sorted.length - 3) + " more";
+        }
+        if (_es) _sub = _sub + "   ·   " + _es;
+      }
+      ctx.fillText(_sub, m.x1 + 24, m.y1 + 60);
     } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
@@ -7868,8 +7889,27 @@ const Topo = {
     // that the user sees in the FILES + TOPO cluster zones.
     ctx.fillStyle = "#aaa";
     ctx.font = "10px 'JetBrains Mono', monospace";
+    // Iter 408: extension breakdown appended inline (parity w/ Orbit
+    // drill above).
     try {
-      ctx.fillText(clusterCountSubtitle(c), m.x1 + 24, m.y1 + 60);
+      let _sub = clusterCountSubtitle(c);
+      if (c.files && c.files.length) {
+        const _ec = new Map();
+        for (const _f of c.files) {
+          const _i = _f.lastIndexOf(".");
+          const _ext = (_i > 0 ? _f.slice(_i).toLowerCase() : "(none)");
+          _ec.set(_ext, (_ec.get(_ext) || 0) + 1);
+        }
+        const _sorted = [..._ec.entries()].sort((a, b) => b[1] - a[1]);
+        const _top = _sorted.slice(0, 3)
+          .map(([e, n]) => e + " ×" + n);
+        let _es = _top.join(", ");
+        if (_sorted.length > 3) {
+          _es += "  + " + (_sorted.length - 3) + " more";
+        }
+        if (_es) _sub = _sub + "   ·   " + _es;
+      }
+      ctx.fillText(_sub, m.x1 + 24, m.y1 + 60);
     } catch (_) { /* never block drill header */ }
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
