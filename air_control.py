@@ -10160,6 +10160,12 @@ class App:
                         _set_undo_toast(
                             f"{verb} '{hit_path.name}' (total {len(mode.tagged)})")
                         SFX.click()
+                else:
+                    # Iter 439: helpful guard in non-FILES (matches
+                    # the existing V/lasso/pin/lock guards instead of
+                    # silently no-op'ing on a tag press in ORBIT/etc).
+                    _set_undo_toast("tag: switch to FILES mode first")
+                    SFX.click()
             elif k == ord('T'):
                 # Iter 185: Shift+T tags every currently visible source file
                 # (honors the F filter). If they're all already tagged, the
@@ -10197,6 +10203,10 @@ class App:
                                 f"tagged {len(visible)} visible{_tbs} "
                                 f"(total {len(mode.tagged)})")
                         SFX.click()
+                else:
+                    # Iter 439: matching guard for Shift+T in non-FILES.
+                    _set_undo_toast("tag-all: switch to FILES mode first")
+                    SFX.click()
             elif k in (ord('a'), ord('A')):
                 # Iter 183: AUTO-SORT. One keystroke flows every source file
                 # to its highest-affinity target (suggest_target) in a
