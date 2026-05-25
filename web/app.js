@@ -2423,11 +2423,13 @@ let modeIdx = (() => {
 // cyan glow bar from old to new over ~280ms.
 const TabSlide = { fromIdx: modeIdx, toIdx: modeIdx, t0: -1, dur: 280 };
 function setModeIdx(i) {
-  if (i !== modeIdx) {
-    TabSlide.fromIdx = modeIdx;
-    TabSlide.toIdx = i;
-    TabSlide.t0 = performance.now();
-  }
+  // Iter 442: skip the persisted-write + refresh when target == current
+  // (dwell-on-current-tab and rapid auto-jumps were re-entering this
+  // and thrashing localStorage with identical writes). Parity w/ cv2.
+  if (i === modeIdx) return;
+  TabSlide.fromIdx = modeIdx;
+  TabSlide.toIdx = i;
+  TabSlide.t0 = performance.now();
   modeIdx = i;
   Prefs.set("modeIdx", i);
   refreshModeHint();

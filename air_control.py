@@ -8524,10 +8524,14 @@ class App:
         new for the cyan rail animation, and persist the new index. Callers
         that need the change to fire a wipe / sound still do that themselves
         (those happen only when the index actually changed)."""
-        if i != self.mode_i:
-            self._tab_slide_from = self.mode_i
-            self._tab_slide_to = i
-            self._tab_slide_t0 = time.time()
+        # Iter 442: skip the prefs_save when mode is unchanged (dwell on
+        # current tab path re-entered this every frame the dwell ring
+        # was complete, thrashing the prefs file with identical writes).
+        if i == self.mode_i:
+            return
+        self._tab_slide_from = self.mode_i
+        self._tab_slide_to = i
+        self._tab_slide_t0 = time.time()
         self.mode_i = i
         _PREFS["mode_i"] = i
         prefs_save(_PREFS)
