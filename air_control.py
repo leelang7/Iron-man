@@ -5433,6 +5433,13 @@ class FilesMode:
                 _zbs = 1.0
             else:
                 sub = cluster_count_subtitle(n_files) + "  (move)"
+                # Iter 426: when an empty user-drawn cluster is on
+                # screen, append a "'-' to delete" hint so users
+                # discover the delete path without hunting Help. Only
+                # fires for user-drawn (stock clusters never delete).
+                if not n_files and any(
+                        uc["name"] == name for uc in _USER_CLUSTERS):
+                    sub = "(empty - drop here or '-' to delete)"
                 # Iter 277: bounce target-zone subtitle on count change.
                 _zbs = _cluster_bounce_scale(name, len(n_files))
             text(img, sub, (x1 + 18, y1 + 60), 0.5 * _zbs, C["muted"])

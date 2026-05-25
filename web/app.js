@@ -5830,16 +5830,22 @@ const Files = {
           : "drop -> two-hand confirm";
         ctx.fillText(_txt, z.x1 + 18, z.y1 + 46);
       } else {
+        // Iter 426: empty user-drawn cluster gets a delete-hint
+        // subtitle so users discover '-' without hunting Help (parity
+        // w/ cv2). Stock empty clusters keep the plain "(empty)".
+        const _zoneSub = (c.files && c.files.length === 0
+                          && c._customRect)
+          ? "(empty - drop here or '-' to delete)"
+          : clusterCountSubtitle(c);
         const _bs = clusterBounceScale(c);
         if (_bs !== 1.0) {
           ctx.save();
           ctx.translate(z.x1 + 18, z.y1 + 46);
           ctx.scale(_bs, _bs);
-          ctx.fillText(clusterCountSubtitle(c), 0, 0);
+          ctx.fillText(_zoneSub, 0, 0);
           ctx.restore();
         } else {
-          ctx.fillText(clusterCountSubtitle(c),
-                       z.x1 + 18, z.y1 + 46);
+          ctx.fillText(_zoneSub, z.x1 + 18, z.y1 + 46);
         }
       }
 
