@@ -3944,6 +3944,10 @@ const Lasso = {
     }
     const { src, r, visible, padTop, sw: w } = Files._sourceLayout();
     let tagged = 0;
+    // Iter 420: track rows already tagged so we can distinguish
+    // "no rows captured" (user missed them all) from "all N already
+    // tagged" (user re-lassoed the same selection). Parity w/ cv2.
+    let alreadyInside = 0;
     for (let i = 0; i < w.maxRows; i++) {
       const idx = w.top + i;
       if (idx >= visible.length) break;
@@ -3951,14 +3955,22 @@ const Lasso = {
       const cx = (r.x1 + r.x2) / 2;
       const cy = y1 + w.rowH / 2;
       if (this.contains(cx, cy)) {
-        Files.tagged.add(visible[idx]);
-        tagged++;
+        if (Files.tagged.has(visible[idx])) {
+          alreadyInside++;
+        } else {
+          Files.tagged.add(visible[idx]);
+          tagged++;
+        }
       }
     }
     if (tagged) {
       Toasts.push("lasso tagged " + tagged + " (total " + Files.tagged.size + ")",
                   "#7cd6ff", 1500);
       SFX.drop(tagged);
+    } else if (alreadyInside) {
+      Toasts.push("lasso: " + alreadyInside + " already tagged (no change)",
+                  "#888", 1400);
+      SFX.click();
     } else {
       Toasts.push("lasso: no rows captured", "#888", 1100);
       SFX.click();
