@@ -9045,12 +9045,20 @@ class App:
                     # burst state was created pre-275 without an ips
                     # companion list.
                     self._lan_burst_ips = []
+                # Iter 428: per-arrival byte tracking so the flush
+                # toast can roll up "LAN upload x3 ... · 12.4 MB"
+                # (recent_uploads entries already carry `size`).
+                if not hasattr(self, "_lan_burst_bytes"):
+                    self._lan_burst_bytes = []
                 for entry in tail:
                     n = entry.get("name")
                     ip = entry.get("ip")
+                    sz = entry.get("size")
                     if n:
                         self._lan_burst_files.append(n)
                         self._lan_burst_ips.append(ip or "")
+                        self._lan_burst_bytes.append(
+                            sz if isinstance(sz, int) else 0)
                 if self._lan_burst_first_t == 0.0:
                     self._lan_burst_first_t = time.time()
                 SFX.drop() if hasattr(SFX, "drop") else None
@@ -9164,13 +9172,24 @@ class App:
                         suffix = f" from {len(unique_ips)} peers"
                     else:
                         suffix = ""
+                    # Iter 428: byte total of the burst (parity w/ web
+                    # _flushRecvBurst Iter 416). Suppressed silently
+                    # when any arrival had size==0 (would under-report).
+                    _bytes_list = getattr(self, "_lan_burst_bytes", [])
+                    if _bytes_list and all(b > 0 for b in _bytes_list):
+                        _bsuf = f"  *  {_format_bytes(sum(_bytes_list))}"
+                    else:
+                        _bsuf = ""
                     if n == 1:
-                        _set_undo_toast(f"LAN upload: {burst[0]}{suffix}")
+                        _set_undo_toast(
+                            f"LAN upload: {burst[0]}{suffix}{_bsuf}")
                     else:
                         _set_undo_toast(
-                            f"LAN upload x{n} (latest: {burst[-1]}){suffix}")
+                            f"LAN upload x{n} (latest: {burst[-1]})"
+                            f"{suffix}{_bsuf}")
                     self._lan_burst_files = []
                     self._lan_burst_ips = []
+                    self._lan_burst_bytes = []
                     self._lan_burst_first_t = 0.0
             mode = self.modes[self.mode_i]
             pinch_pos = mode.update(hands, self.pinch)
