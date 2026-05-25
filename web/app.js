@@ -9888,6 +9888,20 @@ addEventListener("keydown", async (e) => {
     const zones = Files.zoneRects();
     let i = 0;
     let totalMoved = 0;
+    // Iter 406: sum bytes across the whole auto-sort pass so the
+    // summary toast can report the total volume that just flew. Pre-
+    // loop accumulation since _metaTransferOnMove rekeys the entry
+    // mid-iteration.
+    let totalBytes = 0;
+    let totalBytesOK = true;
+    for (const [, batch] of byDst) {
+      for (const f of batch) {
+        const m = _META.get(src.name + "/" + f);
+        if (m && m.size != null) totalBytes += m.size;
+        else { totalBytesOK = false; break; }
+      }
+      if (!totalBytesOK) break;
+    }
     for (const [dst, batch] of byDst) {
       // Visual move + UndoStack push (matches the regular dispatch path)
       for (const f of batch) {
@@ -9933,8 +9947,15 @@ addEventListener("keydown", async (e) => {
     const tailParts = [];
     if (skipped) tailParts.push(skipped + " kept");
     if (lockedN) tailParts.push(lockedN + " locked");
+    // Iter 406: include total bytes when the pre-loop scan got a
+    // complete size for every moved file. Skipped on partial coverage
+    // (rather than under-reporting) since auto-sort is high-volume
+    // and a wrong number reads worse than no number.
+    const _byteSuffix = (totalBytesOK && totalBytes > 0)
+      ? " (" + formatSize(totalBytes) + ")"
+      : "";
     Toasts.push(
-      "auto-sort: " + totalMoved + " moved" +
+      "auto-sort: " + totalMoved + " moved" + _byteSuffix +
       (tailParts.length ? ", " + tailParts.join(", ") : "") +
       "  (Z = undo group, Shift+Z = undo all)",
       "#7cd6ff", 2000);

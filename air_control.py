@@ -10016,7 +10016,21 @@ class App:
                         if skipped: tail_bits.append(f"{skipped} kept")
                         if locked_n: tail_bits.append(f"{locked_n} locked")
                         tail = ", " + ", ".join(tail_bits) if tail_bits else ""
-                        _set_undo_toast(f"auto-sort: {len(moved)} moved{tail}")
+                        # Iter 406: total bytes auto-sorted — sum dst
+                        # sizes (files just landed there). Skipped on
+                        # any stat error since auto-sort is high-volume
+                        # and a partial number reads worse than none.
+                        try:
+                            _total_bytes = sum(
+                                _dst.stat().st_size
+                                for (_dst, *_r) in moved
+                                if _dst.exists())
+                        except Exception:
+                            _total_bytes = 0
+                        _byte_suffix = (f" ({_format_bytes(_total_bytes)})"
+                                        if _total_bytes > 0 else "")
+                        _set_undo_toast(
+                            f"auto-sort: {len(moved)} moved{_byte_suffix}{tail}")
                         mode.refresh()
                     else:
                         if skipped or locked_n:
