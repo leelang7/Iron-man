@@ -9650,6 +9650,17 @@ class App:
                 # key (Esc clears, Enter commits, Backspace pops). The
                 # filtered list drives both render + hit-tests via
                 # FilesMode.visible_source_files / _source_visible_window.
+                # Iter 437: if not in FILES, auto-jump there first so F
+                # always opens a working filter instead of silently no-
+                # op'ing in non-FILES modes (parity w/ web Iter 170).
+                if not isinstance(mode, FilesMode):
+                    for _i, _m in enumerate(self.modes):
+                        if isinstance(_m, FilesMode):
+                            fire_mode_wipe()
+                            SFX.mode_switch()
+                            self._set_mode_i(_i)
+                            mode = self.modes[_i]
+                            break
                 if isinstance(mode, FilesMode):
                     mode.filter_active = True
                     SFX.click()
