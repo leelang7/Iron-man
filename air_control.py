@@ -9631,8 +9631,15 @@ class App:
                 # before the help backdrop fades in.
                 SFX.click()
             elif k in (ord('x'), ord('X')):
-                if isinstance(mode, FilesMode):
-                    new_mode = mode.cycle_sort()
+                # Iter 438: X works from any mode (parity w/ web). Find
+                # the FilesMode instance and cycle its sort; _PREFS
+                # persists so other modes pick it up on next refresh.
+                # Previously silently no-op'd in non-FILES.
+                _fmode = (mode if isinstance(mode, FilesMode) else
+                          next((_m for _m in self.modes
+                                if isinstance(_m, FilesMode)), None))
+                if _fmode is not None:
+                    new_mode = _fmode.cycle_sort()
                     # Iter 390: include the implicit direction so the
                     # toast actually tells the user what changed
                     # (previously "sort: mtime" left users guessing
