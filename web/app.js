@@ -9580,6 +9580,15 @@ addEventListener("keydown", async (e) => {
         }
         // Normalise: trailing slash so we can append '/upload' cleanly.
         const endpoint = txt.endsWith("/") ? txt : (txt + "/");
+        // Iter 444: skip the persisted re-pair when the clipboard
+        // URL already matches the saved endpoint — tells the user
+        // it's a no-op instead of silently rewriting localStorage.
+        if (endpoint === existing) {
+          Toasts.push("already paired with " + endpoint,
+                      "#888", 1500);
+          SFX.click();
+          return;
+        }
         Prefs.set("lan_endpoint", endpoint);
         setLanPairBadge(endpoint);
         Toasts.push("paired with " + endpoint, "#a0ff7c", 1800);
