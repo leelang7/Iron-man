@@ -3892,9 +3892,28 @@ function drawTrashModal() {
   // 520px modal (16px monospace ≈ 9.6 px/char → ~50 chars fit max).
   const n = pendingTrash.files.length;
   const truncName = (s) => s.length > 38 ? s.slice(0, 35) + "…" : s;
+  // Iter 441: append byte total to the trash confirm title so the
+  // user sees how much is about to leave before fist-committing.
+  // Pre-summed from _META; falls back silently when missing.
+  let _ttBytes = 0;
+  let _ttBytesOK = true;
+  const _fromName = pendingTrash.target && pendingTrash.target.from
+                  && pendingTrash.target.from.name;
+  if (_fromName) {
+    for (const _f of pendingTrash.files) {
+      const _m = _META.get(_fromName + "/" + _f);
+      if (_m && _m.size != null) _ttBytes += _m.size;
+      else { _ttBytesOK = false; break; }
+    }
+  } else {
+    _ttBytesOK = false;
+  }
+  const _ttBsz = (_ttBytesOK && _ttBytes > 0)
+    ? "  (" + formatSize(_ttBytes) + ")"
+    : "";
   const title = n === 1
-    ? `TRASH  ${truncName(pendingTrash.files[0])}`
-    : `TRASH ${n} FILES`;
+    ? `TRASH  ${truncName(pendingTrash.files[0])}${_ttBsz}`
+    : `TRASH ${n} FILES${_ttBsz}`;
   ctx.fillText(title, W / 2, my + 50);
   ctx.fillStyle = "#bbb";
   ctx.font = "12px 'JetBrains Mono', monospace";

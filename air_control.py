@@ -5720,6 +5720,13 @@ class FilesMode:
             # Iter 148: clamp the file-name line so a long path doesn't
             # overflow the 580px modal panel.
             fname = path.name if len(path.name) <= 38 else path.name[:37] + "…"
+            # Iter 441: append size so the trash confirm modal tells
+            # the user what they're about to destroy — useful for
+            # "is this a 4 GB file?" decisions before the fist commit.
+            try:
+                fname = f"{fname}  ({file_size_str(path)})"
+            except Exception:
+                pass
             text(img, fname, (W // 2 - 270, cyc + 50), 0.55, C["fg"])
 
         # Error toast
@@ -8210,10 +8217,19 @@ class OrbitMode:
             n = len(files)
             def _short(s, lim=38):
                 return s if len(s) <= lim else s[:lim - 1] + "…"
+            # Iter 441: include byte total in the TRASH title so the
+            # user sees impact before fist-committing (parity w/ the
+            # FilesMode trash modal above).
+            try:
+                _tbytes = sum(p.stat().st_size for p in files
+                              if p.exists())
+                _tbsz = f"  ({_format_bytes(_tbytes)})" if _tbytes > 0 else ""
+            except Exception:
+                _tbsz = ""
             if n == 1:
-                title = f"TRASH  {_short(files[0].name)}"
+                title = f"TRASH  {_short(files[0].name)}{_tbsz}"
             else:
-                title = f"TRASH  {n} FILES"
+                title = f"TRASH  {n} FILES{_tbsz}"
             text(img, title,
                  (W // 2 - 300, cyc - 38), 0.8, (90, 90, 250), 2)
             if 1 < n <= 3:
