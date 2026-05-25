@@ -3840,11 +3840,14 @@ class FilesMode:
         x1, x2 = 30, 320
         y1 = 130
         gap, row = 8, 60
-        tagged_now = 0
         # Iter 420: track rows already in the tagged set but inside the
         # polygon so the toast can distinguish "you missed the rows"
         # from "you re-lassoed already-tagged rows" (the old toast
         # blamed both on the user identically).
+        # Iter 421: also collect newly-tagged paths so the toast can
+        # report byte total of the lasso selection (parity w/ rest of
+        # the byte-context arc — dispatch, trash, undo, import, beam).
+        newly_tagged = []
         already_inside = 0
         for i, p in enumerate(_vfiles):
             cy = y1 + i * (row + gap) + row // 2
@@ -3854,14 +3857,23 @@ class FilesMode:
                     already_inside += 1
                 else:
                     self.tagged.add(p)
-                    tagged_now += 1
+                    newly_tagged.append(p)
+        tagged_now = len(newly_tagged)
         self.lasso_active = False
         self.lasso_drawing = False
         self.lasso_points = []
         self.lasso_hand = None
         if tagged_now:
+            try:
+                _lsb = sum(p.stat().st_size for p in newly_tagged
+                           if p.exists())
+            except Exception:
+                _lsb = 0
+            _lsb_sfx = (f", {_format_bytes(_lsb)}"
+                        if _lsb > 0 else "")
             _set_undo_toast(
-                f"lasso tagged {tagged_now} (total {len(self.tagged)})")
+                f"lasso tagged {tagged_now}{_lsb_sfx} "
+                f"(total {len(self.tagged)})")
             SFX.drop()
         elif already_inside:
             _set_undo_toast(

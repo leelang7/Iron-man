@@ -3947,7 +3947,11 @@ const Lasso = {
     // Iter 420: track rows already tagged so we can distinguish
     // "no rows captured" (user missed them all) from "all N already
     // tagged" (user re-lassoed the same selection). Parity w/ cv2.
+    // Iter 421: collect newly-tagged names so the toast can report
+    // byte total of the new selection (parity w/ broader byte-
+    // context arc — dispatch, trash, undo, import, beam, dry-run).
     let alreadyInside = 0;
+    const newlyTagged = [];
     for (let i = 0; i < w.maxRows; i++) {
       const idx = w.top + i;
       if (idx >= visible.length) break;
@@ -3959,12 +3963,24 @@ const Lasso = {
           alreadyInside++;
         } else {
           Files.tagged.add(visible[idx]);
+          newlyTagged.push(visible[idx]);
           tagged++;
         }
       }
     }
     if (tagged) {
-      Toasts.push("lasso tagged " + tagged + " (total " + Files.tagged.size + ")",
+      let _lsb = 0;
+      let _lsbOK = true;
+      for (const _nf of newlyTagged) {
+        const _m = _META.get(src.name + "/" + _nf);
+        if (_m && _m.size != null) _lsb += _m.size;
+        else { _lsbOK = false; break; }
+      }
+      const _lsbSfx = (_lsbOK && _lsb > 0)
+        ? ", " + formatSize(_lsb)
+        : "";
+      Toasts.push("lasso tagged " + tagged + _lsbSfx
+                  + " (total " + Files.tagged.size + ")",
                   "#7cd6ff", 1500);
       SFX.drop(tagged);
     } else if (alreadyInside) {
