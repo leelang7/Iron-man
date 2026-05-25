@@ -6907,6 +6907,12 @@ class OrbitMode:
         # (i.e., user actually had a saved view) so users who haven't
         # used persistence aren't nagged. Flipped on first update().
         self._cam_restored_announced = False
+        # Iter 400: companion announcement for restored 3D folder
+        # positions (Iter 351). Counted during refresh — see below —
+        # and surfaced once on first update if any nodes came back
+        # from a persisted arrangement rather than the default layout.
+        self._nodes_restored_count = 0
+        self._nodes_restored_announced = False
         self.focal = 700.0
         self.prev_palm = None
         self.prev_palm_hand = None
@@ -7011,12 +7017,20 @@ class OrbitMode:
                 except OSError:
                     return (0, _p.name)
             return (0, _p.name)
+        # Iter 400: count nodes that pulled their pos from saved_pos
+        # rather than the default layout — only when prev_pos is
+        # empty (the very first refresh). Drives the one-shot
+        # "restored N node positions" toast in update() below.
+        _first_refresh = not prev_pos
+        _nodes_from_saved = 0
         self.nodes = []
         for name, _, col, kind in self.FOLDER_SPECS:
             default_pos = list(self.DEFAULT_POSITIONS[name])
             pos = (prev_pos.get(name)
                    or saved_pos.get(name)
                    or default_pos)
+            if _first_refresh and name in saved_pos and name not in prev_pos:
+                _nodes_from_saved += 1
             p = paths[name]
             if kind == "trash":
                 files = []  # recycle bin contents not enumerated
@@ -7038,6 +7052,8 @@ class OrbitMode:
             pos = (prev_pos.get(nm)
                    or saved_pos.get(nm)
                    or default_pos)
+            if _first_refresh and nm in saved_pos and nm not in prev_pos:
+                _nodes_from_saved += 1
             p = FILES_WORKSPACE / nm
             files = (sorted([f for f in p.iterdir() if f.is_file()],
                             key=_sort_key)
@@ -7045,6 +7061,8 @@ class OrbitMode:
             self.nodes.append({"name": nm, "path": p,
                                "color": uc["color"], "kind": "move",
                                "pos": pos, "files": files})
+        if _first_refresh:
+            self._nodes_restored_count = _nodes_from_saved
         if self.drill_index is not None and self.drill_index >= len(self.nodes):
             self.drill_index = None
 
@@ -7493,6 +7511,19 @@ class OrbitMode:
             if cam_offset:
                 _set_undo_toast("ORBIT camera restored (fist / R to reset)")
             self._cam_restored_announced = True
+        # Iter 400: companion announcement for restored 3D folder
+        # positions (Iter 351). Fires on first ORBIT entry when
+        # one or more nodes came back from a persisted arrangement
+        # rather than the default layout. Completes the "self-
+        # announcing persistence" arc (cam / strokes / clusters /
+        # nodes).
+        if not self._nodes_restored_announced:
+            _nr = self._nodes_restored_count
+            if _nr > 0:
+                _set_undo_toast(
+                    f"ORBIT restored {_nr} node position"
+                    + ("" if _nr == 1 else "s"))
+            self._nodes_restored_announced = True
 
         # Idle attractor: if neither hand has been visible for >IDLE_AFTER_SEC,
         # let the camera drift slowly so the system feels alive instead of
