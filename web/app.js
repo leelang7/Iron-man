@@ -10417,7 +10417,11 @@ addEventListener("keydown", async (e) => {
       if (IMG_EXT.has(ext) && navigator.clipboard && window.ClipboardItem) {
         const item = new ClipboardItem({ [f.type || "image/png"]: f });
         await navigator.clipboard.write([item]);
-        Toasts.push("copied image: " + file, "#a0ff7c", 1500);
+        // Iter 424: byte size on the image copy toast for consistency
+        // with the text-copy branch above (which already reports size).
+        Toasts.push("copied image: " + file
+                    + "  ·  " + formatSize(f.size),
+                    "#a0ff7c", 1500);
       } else if (TEXT_EXT.has(ext) || (f.type && f.type.startsWith("text/"))) {
         // Cap at 1 MB so we don't try to flush a multi-meg log into the
         // OS clipboard.
