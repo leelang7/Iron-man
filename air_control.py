@@ -5852,9 +5852,28 @@ class FilesMode:
         # in-progress polygon overlays the source panel cleanly.
         if self.lasso_active or self.lasso_drawing:
             # Status pill at top so the user knows lasso is armed.
-            label = ("LASSO drawing - release pinch to commit"
-                     if self.lasso_drawing
-                     else "LASSO armed - pinch to start, Esc cancels")
+            # Iter 419: while drawing, count source rows whose center
+            # is currently inside the in-flight polygon so the user
+            # sees "10 in" climb before releasing (saves a redraw if
+            # they miscount the enclosure).
+            if self.lasso_drawing and len(self.lasso_points) >= 3:
+                try:
+                    _np = np.array(self.lasso_points, dtype=np.int32)
+                    _inside = 0
+                    for _p, (_x1, _y1, _x2, _y2) in self._card_rects():
+                        _cx = (_x1 + _x2) // 2
+                        _cy = (_y1 + _y2) // 2
+                        if cv2.pointPolygonTest(
+                                _np, (_cx, _cy), False) >= 0:
+                            _inside += 1
+                    label = (f"LASSO drawing - {_inside} in - "
+                             "release pinch to commit")
+                except Exception:
+                    label = "LASSO drawing - release pinch to commit"
+            elif self.lasso_drawing:
+                label = "LASSO drawing - release pinch to commit"
+            else:
+                label = "LASSO armed - pinch to start, Esc cancels"
             (lw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX,
                                          0.45, 1)
             pill_x1 = (W - lw) // 2 - 14

@@ -4005,6 +4005,40 @@ const Lasso = {
     }
     ctx.stroke();
     ctx.restore();
+    // Iter 419: realtime "N in" caption while drawing — counts source
+    // rows whose center currently sits inside the in-flight polygon
+    // so the user sees the selection grow without releasing. Parity
+    // w/ cv2; saves a redraw when the count is off.
+    if (this.drawing && this.points.length >= 3) {
+      try {
+        const { src, r, padTop, sw: w } = Files._sourceLayout();
+        const visible = Files.visibleSourceFiles(src);
+        let inside = 0;
+        for (let i = 0; i < w.maxRows; i++) {
+          const idx = w.top + i;
+          if (idx >= visible.length) break;
+          const y1 = r.y1 + padTop + i * (w.rowH + w.gap);
+          const cx = (r.x1 + r.x2) / 2;
+          const cy = y1 + w.rowH / 2;
+          if (this.contains(cx, cy)) inside++;
+        }
+        ctx.save();
+        ctx.fillStyle = "rgba(8, 14, 22, 0.86)";
+        const _txt = "LASSO drawing  ·  " + inside
+                   + " in  ·  release to commit";
+        ctx.font = "11px 'JetBrains Mono', monospace";
+        const _tw = ctx.measureText(_txt).width;
+        const _lx = (W - _tw) / 2 - 14;
+        const _ly = H - 70;
+        fillRound(_lx, _ly, _tw + 28, 28, 8);
+        ctx.strokeStyle = "#7cd6ff";
+        ctx.lineWidth = 1;
+        strokeRound(_lx + 0.5, _ly + 0.5, _tw + 27, 27, 8);
+        ctx.fillStyle = "#7cd6ff";
+        ctx.fillText(_txt, _lx + 14, _ly + 18);
+        ctx.restore();
+      } catch (_) { /* layout query may fail mid-init */ }
+    }
   },
 };
 
