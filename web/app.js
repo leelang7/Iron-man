@@ -11045,18 +11045,31 @@ async function loop() {
       const rx1 = Math.min(s.x, ep.x), ry1 = Math.min(s.y, ep.y);
       const rx2 = Math.max(s.x, ep.x), ry2 = Math.max(s.y, ep.y);
       ctx.save();
-      ctx.fillStyle = "rgba(255, 124, 214, 0.12)";
-      fillRound(rx1, ry1, rx2 - rx1, ry2 - ry1, 10);
-      ctx.strokeStyle = "#ff7cd6";
+      // Iter 418: real-time min-size warning so user knows whether
+      // the in-flight rect would pass the 60x60 gate before release
+      // (parity w/ cv2; previously the only signal was the rejection
+      // toast after they let go).
+      const _cwD = rx2 - rx1;
+      const _chD = ry2 - ry1;
+      const _tooSmall = _cwD < 60 || _chD < 60;
+      const _rectCol = _tooSmall ? "#ffd07c" : "#ff7cd6";
+      const _rectFill = _tooSmall
+        ? "rgba(255, 208, 124, 0.12)"
+        : "rgba(255, 124, 214, 0.12)";
+      ctx.fillStyle = _rectFill;
+      fillRound(rx1, ry1, _cwD, _chD, 10);
+      ctx.strokeStyle = _rectCol;
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 6]);
       ctx.lineDashOffset = -((performance.now() / 32) % 12);
-      strokeRound(rx1 + 0.5, ry1 + 0.5, rx2 - rx1 - 1, ry2 - ry1 - 1, 10);
+      strokeRound(rx1 + 0.5, ry1 + 0.5, _cwD - 1, _chD - 1, 10);
       ctx.setLineDash([]);
-      ctx.fillStyle = "#ff7cd6";
+      ctx.fillStyle = _rectCol;
       ctx.font = "600 11px 'JetBrains Mono', monospace";
-      ctx.fillText(`new cluster  ${rx2 - rx1}x${ry2 - ry1}`,
-                   rx1 + 10, ry1 + 22);
+      const _cap = _tooSmall
+        ? `new cluster  ${_cwD}x${_chD}  (too small - min 60x60)`
+        : `new cluster  ${_cwD}x${_chD}`;
+      ctx.fillText(_cap, rx1 + 10, ry1 + 22);
       ctx.restore();
     } else if (ClusterDraw.armed) {
       ctx.save();

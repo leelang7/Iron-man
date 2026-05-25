@@ -6061,8 +6061,22 @@ class FilesMode:
                              cv2.LINE_AA)
                     cv2.line(img, (rx2, a), (rx2, b), mag, 2,
                              cv2.LINE_AA)
-            cap = f"new cluster  {rx2 - rx1}x{ry2 - ry1}"
-            text(img, cap, (rx1 + 10, ry1 + 22), 0.5, mag, 2)
+            # Iter 418: real-time min-size warning so the user can
+            # see whether the in-flight rectangle would pass the
+            # 60x60 gate before they release. Amber + "(too small)"
+            # if either dimension is below; otherwise reads as the
+            # normal magenta size readout.
+            _cw_d = rx2 - rx1
+            _ch_d = ry2 - ry1
+            _too_small = _cw_d < 60 or _ch_d < 60
+            if _too_small:
+                cap = (f"new cluster  {_cw_d}x{_ch_d}  "
+                       f"(too small - min 60x60)")
+                cap_col = (60, 200, 240)
+            else:
+                cap = f"new cluster  {_cw_d}x{_ch_d}"
+                cap_col = mag
+            text(img, cap, (rx1 + 10, ry1 + 22), 0.5, cap_col, 2)
         elif _CLUSTER_DRAW["armed"]:
             cap = "CLUSTER-DRAW armed - pinch + drag in empty space (ESC cancels)"
             (cw_, _h_), _ = cv2.getTextSize(
