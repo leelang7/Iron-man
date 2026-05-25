@@ -2921,11 +2921,15 @@ setInterval(autoRefreshTick, 3000);
 // Iter 174: pull a file from the FSA workspace to the user's OS Downloads
 // folder. Works for any cluster — text, image, binary all funnel through
 // the same blob → object URL → synthetic <a download> click path.
-async function downloadFile(cluster, fileName) {
-  if (!cluster || !fileName) return;
+async function downloadFile(cluster, fileName, opts) {
+  // Iter 423: opts.quiet suppresses the per-file toast — caller can
+  // accumulate bytes + fire one summary toast for batch downloads.
+  // Returns the file size on success so the caller can sum totals
+  // without re-statting.
+  if (!cluster || !fileName) return null;
   if (!WS.handle || !WS.subs[cluster.name]) {
     Toasts.push("download: open a workspace first (press O)", "#ffd07c", 1800);
-    return;
+    return null;
   }
   try {
     const fh = await WS.subs[cluster.name].getFileHandle(fileName);
@@ -2939,11 +2943,15 @@ async function downloadFile(cluster, fileName) {
     document.body.removeChild(a);
     // Give the browser a tick to consume the URL before revoking.
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 4000);
-    Toasts.push("downloaded: " + fileName + "  ·  " + formatSize(f.size),
-                "#a0ff7c", 1800);
+    if (!(opts && opts.quiet)) {
+      Toasts.push("downloaded: " + fileName + "  ·  " + formatSize(f.size),
+                  "#a0ff7c", 1800);
+    }
     SFX.drop();
+    return f.size;
   } catch (err) {
     Toasts.push("download failed: " + (err.message || err), "#ff7c8a", 2200);
+    return null;
   }
 }
 
@@ -4999,8 +5007,26 @@ const Files = {
         // doesn't get hijacked by a target cluster.
         if (this.grab.y > H - 40 && (this.grab._vy || 0) > 4) {
           // Iter 175: download the whole batch when tags are present.
+          // Iter 423: suppress per-file toasts for batches and fire a
+          // single summary (parity w/ N-key batch path).
           const batch = [this.grab.file, ...(this.grab.bonusFiles || [])];
-          for (const f of batch) downloadFile(this.grab.from, f).catch(() => {});
+          if (batch.length > 1) {
+            const _grabFrom = this.grab.from;
+            (async () => {
+              let _t = 0, _ok = 0;
+              for (const f of batch) {
+                const sz = await downloadFile(_grabFrom, f, { quiet: true });
+                if (sz != null) { _t += sz; _ok++; }
+              }
+              if (_ok > 0) {
+                Toasts.push("downloaded " + _ok + " of " + batch.length
+                            + "  ·  " + formatSize(_t),
+                            "#a0ff7c", 1800);
+              }
+            })().catch(() => {});
+          } else {
+            downloadFile(this.grab.from, batch[0]).catch(() => {});
+          }
           this.tagged.clear();
           this.grab = null;
           return;
@@ -10333,7 +10359,22 @@ addEventListener("keydown", async (e) => {
       SFX.click();
       return;
     }
-    for (const f of batch) await downloadFile(fromCluster, f);
+    // Iter 423: when downloading a batch, suppress per-file toasts
+    // and fire a single summary instead (per-file would stack into
+    // an unreadable 5-toast column on a tagged batch download).
+    const _isBatch = batch.length > 1;
+    let _dlTotal = 0;
+    let _dlOK = 0;
+    for (const f of batch) {
+      const sz = await downloadFile(fromCluster, f,
+                                    _isBatch ? { quiet: true } : undefined);
+      if (sz != null) { _dlTotal += sz; _dlOK++; }
+    }
+    if (_isBatch && _dlOK > 0) {
+      Toasts.push("downloaded " + _dlOK + " of " + batch.length
+                  + "  ·  " + formatSize(_dlTotal),
+                  "#a0ff7c", 1800);
+    }
     SFX.click();
   }
   else if (k === "c") {
