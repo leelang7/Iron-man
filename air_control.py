@@ -2802,14 +2802,16 @@ def undo_last_move():
     if restored:
         # Log the reversed direction in the activity feed.
         files = [op.name for (_n, op) in pairs[:restored]]
-        push_activity(
-            next(iter(from_names), "?"),
-            next(iter(to_names), "?"),
-            files, "move",
-        )
+        _fname = next(iter(from_names), "?")
+        _tname = next(iter(to_names), "?")
+        push_activity(_fname, _tname, files, "move")
         stats_bump("undo")
         SFX.undo()
-        return f"undo: restored {restored}"
+        # Iter 396: include direction so the toast reads "undo:
+        # restored 3 (archive -> source)" instead of just count.
+        # Tells the user WHICH move was reversed at a glance.
+        return (f"undo: restored {restored} "
+                f"({_fname} -> {_tname})")
     return f"undo failed: {last_err or 'no files left'}"
 
 
