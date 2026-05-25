@@ -4343,7 +4343,15 @@ class FilesMode:
             self._dup_flash = (candidate, time.time())
             push_activity("source", "source-copy",
                           [candidate.name], "move")
-            _set_undo_toast(f"duplicated -> {candidate.name}")
+            # Iter 425: include byte size in duplicate toast (parity
+            # w/ rest of byte-context arc). shutil.copy2 just landed
+            # the new file so stat() should resolve.
+            try:
+                _dsz = candidate.stat().st_size
+                _dbsz = f"  ({_format_bytes(_dsz)})" if _dsz > 0 else ""
+            except OSError:
+                _dbsz = ""
+            _set_undo_toast(f"duplicated -> {candidate.name}{_dbsz}")
             SFX.drop()
         except OSError as e:
             _set_undo_toast(f"duplicate failed: {e}")

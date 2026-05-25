@@ -3078,7 +3078,14 @@ async function duplicateInSource(cluster, fileName) {
       await _writeBlob(WS.subs.source, finalName, f);
       if (!cluster.files.includes(finalName)) cluster.files.push(finalName);
       Files.applySort();
-      Toasts.push("duplicated -> " + finalName, "#ffd07c", 1500);
+      // Iter 425: include byte size in the duplicate toast (f.size is
+      // already available from the FSA fetch above) so the user sees
+      // how much disk just got cloned. Parity w/ rest of byte-context.
+      const _dupBsz = (f && f.size > 0)
+        ? "  (" + formatSize(f.size) + ")"
+        : "";
+      Toasts.push("duplicated -> " + finalName + _dupBsz,
+                  "#ffd07c", 1500);
       SFX.drop();
       try {
         ActivityLog.push("source", "source-copy", [finalName], "move");
@@ -3094,11 +3101,17 @@ async function duplicateInSource(cluster, fileName) {
         SFX.click(); return;
       }
       cluster.files.push(finalName);
+      const _srcSize = (_META.get("source/" + fileName) || {}).size || 0;
       _META.set("source/" + finalName,
-                { size: (_META.get("source/" + fileName) || {}).size || 0,
-                  mtime: Date.now() });
+                { size: _srcSize, mtime: Date.now() });
       Files.applySort();
-      Toasts.push("duplicated -> " + finalName, "#ffd07c", 1500);
+      // Iter 425: byte size in demo-path duplicate toast (mirrors the
+      // FSA path above). Falls back silently when meta size is 0.
+      const _dupBsz2 = _srcSize > 0
+        ? "  (" + formatSize(_srcSize) + ")"
+        : "";
+      Toasts.push("duplicated -> " + finalName + _dupBsz2,
+                  "#ffd07c", 1500);
       SFX.drop();
       try {
         ActivityLog.push("source", "source-copy", [finalName], "move");
