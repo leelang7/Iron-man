@@ -10377,8 +10377,13 @@ class App:
                 # the user knows further presses won't darken further.
                 before = self.cam_brightness
                 self.cam_brightness = max(0.05, self.cam_brightness - 0.10)
-                _PREFS["cam_brightness"] = self.cam_brightness
-                prefs_save(_PREFS)
+                # Iter 443: skip the prefs_save when the value didn't
+                # actually move (clamp held at 0.05 floor); a held key
+                # at min was thrashing the prefs file with identical
+                # writes every keyrepeat.
+                if self.cam_brightness != before:
+                    _PREFS["cam_brightness"] = self.cam_brightness
+                    prefs_save(_PREFS)
                 pct = int(self.cam_brightness * 100)
                 tag = "  (min)" if self.cam_brightness == 0.05 and before == 0.05 else ""
                 _set_undo_toast(f"cam: {pct}%{tag}")
@@ -10386,8 +10391,10 @@ class App:
             elif k == ord(']'):
                 before = self.cam_brightness
                 self.cam_brightness = min(1.00, self.cam_brightness + 0.10)
-                _PREFS["cam_brightness"] = self.cam_brightness
-                prefs_save(_PREFS)
+                # Iter 443: same skip-when-clamped guard as '[' above.
+                if self.cam_brightness != before:
+                    _PREFS["cam_brightness"] = self.cam_brightness
+                    prefs_save(_PREFS)
                 pct = int(self.cam_brightness * 100)
                 tag = "  (max)" if self.cam_brightness == 1.00 and before == 1.00 else ""
                 _set_undo_toast(f"cam: {pct}%{tag}")
