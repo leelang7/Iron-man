@@ -9596,8 +9596,21 @@ class App:
                 # BROADCAST BEAM. The URL is also shown as a HUD chip
                 # while the server is up.
                 if _LAN_SHARE.is_on():
+                    # Iter 413: capture upload + unique-client counts
+                    # BEFORE stop() so the off-toast can summarize what
+                    # the server saw this session. Saves the user a
+                    # trip to the activity panel after taking it down.
+                    _n_up = _LAN_SHARE.upload_seq
+                    _n_cl = len(_LAN_SHARE.clients)
                     _LAN_SHARE.stop()
-                    _set_undo_toast("LAN share: off")
+                    if _n_up > 0:
+                        _set_undo_toast(
+                            f"LAN share: off ({_n_up} upload"
+                            + ("" if _n_up == 1 else "s")
+                            + f" from {_n_cl} client"
+                            + ("" if _n_cl == 1 else "s") + ")")
+                    else:
+                        _set_undo_toast("LAN share: off")
                     SFX.click()
                 else:
                     if _LAN_SHARE.start():
