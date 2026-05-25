@@ -8866,8 +8866,10 @@ class App:
                      C["accent"], radius=16, thickness=2)
         text(img, "air-control - reference", (x0 + 28, y0 + 40), 0.75,
              C["accent"], 2)
-        text(img, "press ? or H to close",
-             (x0 + cw - 220, y0 + 40), 0.42, C["muted"])
+        # Iter 440: surface all keys that close the overlay (was
+        # "? or H" only; / and Esc also work but were undocumented).
+        text(img, "press ? / H / / / Esc to close",
+             (x0 + cw - 260, y0 + 40), 0.42, C["muted"])
         # Two columns
         col_w = (cw - 80) // 2
         cols = [[], []]
