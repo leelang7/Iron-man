@@ -7337,8 +7337,20 @@ const Orbit = {
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
     // Iter 370: surface V = peek (Iter 357 added inside-drill V key).
+    // Iter 433: append byte total to the "N selected" branch so user
+    // sees how much they're about to dispatch (parity w/ cv2 433).
+    let _selBsfx = "";
+    if (this.drillSelected.size > 0) {
+      let _sb = 0, _sbOK = true;
+      for (const _f of this.drillSelected) {
+        const _m = _META.get(c.name + "/" + _f);
+        if (_m && _m.size != null) _sb += _m.size;
+        else { _sbOK = false; break; }
+      }
+      if (_sbOK && _sb > 0) _selBsfx = ", " + formatSize(_sb);
+    }
     const hint = this.drillSelected.size
-      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
+      ? `${this.drillSelected.size} selected${_selBsfx}   ·   pinch to drag   ·   V = peek   ·   palm to close`
       : `point + dwell to select   ·   pinch to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     // Iter 385: empty-folder placeholder + user-cluster delete hint
@@ -8130,8 +8142,20 @@ const Topo = {
     ctx.fillStyle = "#888";
     ctx.font = "11px 'JetBrains Mono', monospace";
     // Iter 370: surface V = peek (Iter 357 added inside-drill V key).
+    // Iter 433: byte total for the selected branch (parity w/ Orbit
+    // drill above and cv2 433).
+    let _selBsfxT = "";
+    if (this.drillSelected.size > 0) {
+      let _sb = 0, _sbOK = true;
+      for (const _f of this.drillSelected) {
+        const _m = _META.get(c.name + "/" + _f);
+        if (_m && _m.size != null) _sb += _m.size;
+        else { _sbOK = false; break; }
+      }
+      if (_sbOK && _sb > 0) _selBsfxT = ", " + formatSize(_sb);
+    }
     const hint = this.drillSelected.size
-      ? `${this.drillSelected.size} selected   ·   pinch to drag   ·   V = peek   ·   palm to close`
+      ? `${this.drillSelected.size} selected${_selBsfxT}   ·   pinch to drag   ·   V = peek   ·   palm to close`
       : `point + dwell to select   ·   pinch a row to drag   ·   V = peek   ·   palm to close`;
     ctx.fillText(hint, m.x1 + 24, m.y1 + 78);
     // Iter 385: empty-folder placeholder + user-cluster delete hint

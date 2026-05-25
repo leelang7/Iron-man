@@ -8278,9 +8278,22 @@ class OrbitMode:
         # since the existing legend only listed the FILES-mode peek
         # shortcut). Compact "| V = peek" suffix on both empty and
         # selected hint variants.
-        hint = ("point + dwell on a row = select   |   pinch a row = drag   |   V = peek"
-                if sel_count == 0
-                else f"{sel_count} selected   drag onto TRASH to delete   |   V = peek")
+        # Iter 433: when rows are selected, append byte total of the
+        # selection so the user sees how much they're about to dispatch.
+        if sel_count == 0:
+            hint = ("point + dwell on a row = select   |   "
+                    "pinch a row = drag   |   V = peek")
+        else:
+            try:
+                _selb = sum(p.stat().st_size
+                            for p in self.drill_selected
+                            if p.exists())
+            except Exception:
+                _selb = 0
+            _selb_sfx = (f", {_format_bytes(_selb)}"
+                         if _selb > 0 else "")
+            hint = (f"{sel_count} selected{_selb_sfx}   "
+                    f"drag onto TRASH to delete   |   V = peek")
         text(img, hint, (px2 - 700, py1 + 56), 0.45,
              C["muted"] if sel_count == 0 else C["fg"])
 
