@@ -10028,9 +10028,22 @@ class App:
                     if dry_skipped:
                         parts.append(f"{dry_skipped} no affinity")
                     tail = " (" + ", ".join(parts) + ")" if parts else ""
+                    # Iter 417: include byte total of the planned moves
+                    # so users see the size of the imminent commit. Same
+                    # pattern as the post-commit toast (Iter 406) and
+                    # the rest of the byte-context arc.
+                    try:
+                        _dry_bytes = sum(
+                            p.stat().st_size
+                            for p in dry_plan
+                            if p.exists())
+                    except Exception:
+                        _dry_bytes = 0
+                    _dry_bsz = (f", {_format_bytes(_dry_bytes)}"
+                                if _dry_bytes > 0 else "")
                     _set_undo_toast(
                         f"auto-sort dry-run: {len(dry_plan)} would move"
-                        f"{tail}  (a to confirm, ESC to cancel)")
+                        f"{_dry_bsz}{tail}  (a to confirm, ESC to cancel)")
                     SFX.click()
                     continue
                 if isinstance(mode, FilesMode):

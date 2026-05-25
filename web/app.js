@@ -10015,9 +10015,22 @@ addEventListener("keydown", async (e) => {
       if (dryLocked) parts.push(dryLocked + " locked");
       if (drySkipped) parts.push(drySkipped + " no affinity");
       const tail = parts.length ? " (" + parts.join(", ") + ")" : "";
+      // Iter 417: byte total of the planned moves (same byte-context
+      // arc as post-commit Iter 406). Pre-summed from _META so size
+      // info is available even before the dispatch resolves on disk.
+      let _dryBytes = 0;
+      let _dryBytesOK = true;
+      for (const _f of dryPlan.keys()) {
+        const _m = _META.get("source/" + _f);
+        if (_m && _m.size != null) _dryBytes += _m.size;
+        else { _dryBytesOK = false; break; }
+      }
+      const _dryBsz = (_dryBytesOK && _dryBytes > 0)
+        ? ", " + formatSize(_dryBytes)
+        : "";
       Toasts.push(
-        "auto-sort dry-run: " + dryPlan.size + " would move" + tail +
-        "  (A to confirm, ESC to cancel)",
+        "auto-sort dry-run: " + dryPlan.size + " would move" + _dryBsz
+        + tail + "  (A to confirm, ESC to cancel)",
         "#7cd6ff", Math.min(4000, Files.DRY_RUN_LIFE_MS - 200));
       SFX.click();
       return;
