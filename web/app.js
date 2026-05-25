@@ -9591,7 +9591,16 @@ addEventListener("keydown", async (e) => {
         }
         Prefs.set("lan_endpoint", endpoint);
         setLanPairBadge(endpoint);
-        Toasts.push("paired with " + endpoint, "#a0ff7c", 1800);
+        // Iter 445: distinguish replacing an existing pair from
+        // setting a fresh one — surfaces "you just overwrote what
+        // you had paired" so the user can intentionally re-pair w/
+        // a new server vs accidentally clobbering the old one.
+        if (existing && existing !== endpoint) {
+          Toasts.push("switched pair: " + existing + " → " + endpoint,
+                      "#ffd07c", 2200);
+        } else {
+          Toasts.push("paired with " + endpoint, "#a0ff7c", 1800);
+        }
         SFX.armed && SFX.armed();
       } catch (err) {
         Toasts.push("pair: clipboard read failed (" +
