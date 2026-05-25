@@ -3693,6 +3693,17 @@ function updateTrash(hands) {
     const fromCluster = pendingTrash.target.from;
     const dst = pendingTrash.target.to;
     const files = pendingTrash.files.slice();
+    // Iter 410: pre-sum bytes BEFORE the meta-transfer loop rekeys
+    // entries from "<src>/X" to "trash/X". Surfaces bytes reclaimed
+    // in the confirmation toast — useful context for a destructive
+    // 2-hand-confirm action (same impulse as Iter 401/402).
+    let _trashBytes = 0;
+    let _trashBytesOK = true;
+    for (const _f of files) {
+      const _m = _META.get(fromCluster.name + "/" + _f);
+      if (_m && _m.size != null) _trashBytes += _m.size;
+      else { _trashBytesOK = false; break; }
+    }
     for (const f of files) {
       fromCluster.files = fromCluster.files.filter(x => x !== f);
       // Iter 334: meta transfer to trash so source/X doesn't linger
@@ -3704,7 +3715,11 @@ function updateTrash(hands) {
     Shockwave.push(W / 2, H / 2, dst.color, { r1: 140, life: 620, width: 3 });
     SFX.trash();
     flashCluster(dst);
-    Toasts.push("trashed " + files.length + " file" + (files.length > 1 ? "s" : ""),
+    const _trashSz = (_trashBytesOK && _trashBytes > 0)
+      ? " (" + formatSize(_trashBytes) + ")"
+      : "";
+    Toasts.push("trashed " + files.length + " file"
+                + (files.length > 1 ? "s" : "") + _trashSz,
                 dst.color);
     ActivityLog.push(fromCluster.name, dst.name, files, "trash");
     UndoStack.push(fromCluster, dst, files, "trash");

@@ -4318,6 +4318,17 @@ class FilesMode:
         # never sneaks a locked file into the recycle bin.
         batch = [src] + [b for b in (self.grabbed_bonus or [])
                          if b != src and b.exists() and b not in self.locked]
+        # Iter 410: capture batch bytes BEFORE send2trash drops the
+        # paths from the filesystem so the confirmation toast can
+        # report how much was reclaimed (parity w/ web 410 and the
+        # cluster force-delete byte report from Iter 402).
+        try:
+            _trash_bytes_pre = sum(
+                p.stat().st_size
+                for p in batch
+                if p.exists())
+        except Exception:
+            _trash_bytes_pre = 0
         trashed = []
         try:
             for s in batch:
@@ -4347,6 +4358,16 @@ class FilesMode:
             stats_bump("trash", len(trashed))
             SFX.trash()
             push_delta_badge(src.parent.name, -len(trashed))
+            # Iter 410: confirmation toast naming bytes reclaimed.
+            # Previously trash was visual-only at this level (toast
+            # only on cancel paths); a confirmed destructive action
+            # deserves the same audit trail as move dispatches.
+            _bsz = (f" ({_format_bytes(_trash_bytes_pre)})"
+                    if _trash_bytes_pre > 0 else "")
+            _n = len(trashed)
+            _set_undo_toast(
+                f"trashed {_n} file" + ("" if _n == 1 else "s")
+                + _bsz)
             self.refresh()
             if len(trashed) > 1:
                 self.tagged.clear()
