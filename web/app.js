@@ -2707,6 +2707,10 @@ function clusterLatestMtime(cluster) {
 }
 function clusterCountSubtitle(cluster) {
   const n = cluster.files.length;
+  // Iter 398: a 0-file cluster reads more cleanly as "(empty)" than
+  // "0 files" — bytes/mtime/dup/verified columns all collapse to
+  // nothing in this case anyway. Parity w/ cv2.
+  if (n === 0) return "(empty)";
   const base = n + " file" + (n === 1 ? "" : "s");
   const tot = clusterTotalBytes(cluster);
   const mt = clusterLatestMtime(cluster);

@@ -3060,6 +3060,11 @@ def cluster_count_subtitle(files):
     """Subtitle string for a cluster: "12.3 MB · 8 files · 3m" when bytes
     and mtime are available, falling back gracefully."""
     n = len(files or ())
+    # Iter 398: a 0-file cluster reads more cleanly as "(empty)" than
+    # the literal "0 files" — bytes/mtime/dup/verified columns all
+    # collapse to nothing in this case anyway.
+    if n == 0:
+        return "(empty)"
     base = f"{n} file" + ("" if n == 1 else "s")
     tot = cluster_total_bytes(files)
     mt  = cluster_latest_mtime(files)
