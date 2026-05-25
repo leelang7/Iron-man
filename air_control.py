@@ -4598,9 +4598,23 @@ class FilesMode:
                                           added, "move")
                         except Exception:
                             pass
+                        # Iter 427: byte total for the externally-
+                        # added files — extends byte-context arc to
+                        # cv2's disk-poll arrival path (web's drag-
+                        # import has had this since Iter 414).
+                        try:
+                            _added_bytes = sum(
+                                (FILES_SOURCE / _n).stat().st_size
+                                for _n in added
+                                if (FILES_SOURCE / _n).exists())
+                        except Exception:
+                            _added_bytes = 0
+                        _abs = (f", {_format_bytes(_added_bytes)}"
+                                if _added_bytes > 0 else "")
                         _set_undo_toast(
                             f"external: {len(added)} new file"
-                            + ("" if len(added) == 1 else "s"))
+                            + ("" if len(added) == 1 else "s")
+                            + _abs)
                     elif removed:
                         _set_undo_toast(
                             f"external: {len(removed)} file"
