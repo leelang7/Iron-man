@@ -9624,6 +9624,18 @@ class App:
                             if k == ord('_'):
                                 files = list(mode.target_files.get(
                                     victim["name"], []))
+                                # Iter 402: capture total bytes BEFORE
+                                # the trash loop so the confirmation
+                                # toast can report how much actually
+                                # went to recycle bin. Once send2trash
+                                # has run, the paths no longer stat.
+                                try:
+                                    _trashed_bytes_pre = sum(
+                                        fp.stat().st_size
+                                        for fp in files
+                                        if fp.exists())
+                                except Exception:
+                                    _trashed_bytes_pre = None
                                 trashed_n = 0
                                 for fp in files:
                                     try:
@@ -9657,9 +9669,13 @@ class App:
                                     victim["name"], None)
                                 _persist_user_clusters()
                                 mode.refresh()
+                                _bsz = (
+                                    f", {_format_bytes(_trashed_bytes_pre)}"
+                                    if _trashed_bytes_pre
+                                    else "")
                                 _set_undo_toast(
                                     f"force-removed {victim['name']} "
-                                    f"({trashed_n} -> recycle bin)")
+                                    f"({trashed_n}{_bsz} -> recycle bin)")
                                 SFX.trash()
                             else:
                                 # Iter 401: include total bytes so the

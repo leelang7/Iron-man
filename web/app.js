@@ -9596,6 +9596,19 @@ addEventListener("keydown", async (e) => {
       if (e.key === "_") {
         const trash = CLUSTER_DEFS.find(c => c.kind === "trash");
         const batch = victim.files.slice();
+        // Iter 402: capture batch bytes BEFORE the move loop so the
+        // confirmation toast can report how much actually hit trash
+        // (parity w/ cv2 402). Uses cached _META entries so this is
+        // O(N) over the batch with no disk hits.
+        let _batchBytes = 0;
+        let _batchHasSize = false;
+        for (const _bf of batch) {
+          const _bm = _META.get(victim.name + "/" + _bf);
+          if (_bm && _bm.size != null) {
+            _batchBytes += _bm.size;
+            _batchHasSize = true;
+          }
+        }
         for (const f of batch) {
           victim.files = victim.files.filter(x => x !== f);
           if (trash && !trash.files.includes(f)) trash.files.push(f);
@@ -9614,8 +9627,9 @@ addEventListener("keydown", async (e) => {
             });
           }
         }
+        const _bsz = _batchHasSize ? ", " + formatSize(_batchBytes) : "";
         Toasts.push("force-removed " + victim.name + " ("
-                    + batch.length + " -> trash, Z to undo)",
+                    + batch.length + _bsz + " -> trash, Z to undo)",
                     "#ff7c8a", 2400);
       } else {
         // Iter 401: include total bytes so user sees how much would
