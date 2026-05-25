@@ -10042,10 +10042,24 @@ class App:
                             _set_undo_toast(
                                 f"tags cleared from visible ({len(visible)})")
                         else:
+                            # Iter 422: track newly-tagged in the
+                            # Shift+T pass so the toast can report
+                            # bytes of files just added (parity w/
+                            # lasso commit Iter 421).
+                            newly = []
                             for p in visible:
+                                if p not in mode.tagged:
+                                    newly.append(p)
                                 mode.tagged.add(p)
+                            try:
+                                _tb = sum(p.stat().st_size
+                                          for p in newly if p.exists())
+                            except Exception:
+                                _tb = 0
+                            _tbs = (f", {_format_bytes(_tb)}"
+                                    if _tb > 0 else "")
                             _set_undo_toast(
-                                f"tagged {len(visible)} visible "
+                                f"tagged {len(visible)} visible{_tbs} "
                                 f"(total {len(mode.tagged)})")
                         SFX.click()
             elif k in (ord('a'), ord('A')):

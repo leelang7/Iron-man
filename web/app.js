@@ -10225,14 +10225,31 @@ addEventListener("keydown", async (e) => {
       const visible = Files.visibleSourceFiles(src);
       // If every visible file is already tagged, the second press clears.
       const allTagged = visible.length && visible.every(f => Files.tagged.has(f));
+      // Iter 422: track newly-tagged files in this Shift+T pass so the
+      // toast can report bytes (parity w/ lasso commit Iter 421 + cv2).
+      const newlyShiftT = [];
       if (allTagged) {
         for (const f of visible) Files.tagged.delete(f);
       } else {
-        for (const f of visible) Files.tagged.add(f);
+        for (const f of visible) {
+          if (!Files.tagged.has(f)) newlyShiftT.push(f);
+          Files.tagged.add(f);
+        }
       }
       const n = Files.tagged.size;
+      let _stBsfx = "";
+      if (!allTagged && newlyShiftT.length) {
+        let _b = 0, _ok = true;
+        for (const _f of newlyShiftT) {
+          const _m = _META.get(src.name + "/" + _f);
+          if (_m && _m.size != null) _b += _m.size;
+          else { _ok = false; break; }
+        }
+        if (_ok && _b > 0) _stBsfx = ", " + formatSize(_b);
+      }
       Toasts.push(allTagged ? "tags cleared from visible (" + visible.length + ")"
-                            : "tagged " + visible.length + " visible (total " + n + ")",
+                            : "tagged " + visible.length + " visible"
+                              + _stBsfx + " (total " + n + ")",
                   "#7cd6ff", 1200);
       SFX.click();
       return;
