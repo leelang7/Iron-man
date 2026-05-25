@@ -9662,9 +9662,24 @@ class App:
                                     f"({trashed_n} -> recycle bin)")
                                 SFX.trash()
                             else:
+                                # Iter 401: include total bytes so the
+                                # user sees how much would be sent to
+                                # recycle bin if they confirm with
+                                # Shift+- (force-delete is destructive
+                                # — the size context is worth knowing).
+                                try:
+                                    _vfiles = mode.target_files.get(
+                                        victim["name"], [])
+                                    _vbytes = cluster_total_bytes(_vfiles)
+                                    _sz = (f", {_format_bytes(_vbytes)}"
+                                           if _vbytes is not None
+                                           else "")
+                                except Exception:
+                                    _sz = ""
                                 _set_undo_toast(
                                     f"'{victim['name']}' has {n_files} "
-                                    "file(s) - Shift+- to force-delete")
+                                    f"file(s){_sz} - Shift+- to "
+                                    f"force-delete")
                                 SFX.click()
                         else:
                             # Iter 383: cluster-color burst at the

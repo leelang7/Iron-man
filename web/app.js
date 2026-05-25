@@ -9618,9 +9618,17 @@ addEventListener("keydown", async (e) => {
                     + batch.length + " -> trash, Z to undo)",
                     "#ff7c8a", 2400);
       } else {
+        // Iter 401: include total bytes so user sees how much would
+        // hit the trash if they confirm with Shift+- (parity w/ cv2).
+        let _szSuffix = "";
+        try {
+          const _vb = clusterTotalBytes(victim);
+          if (_vb != null) _szSuffix = ", " + formatSize(_vb);
+        } catch (_) {}
         Toasts.push("'" + victim.name + "' has "
                     + victim.files.length
-                    + " file(s) — Shift+- to force-delete (to trash)",
+                    + " file(s)" + _szSuffix
+                    + " — Shift+- to force-delete (to trash)",
                     "#ffd07c", 2600);
         SFX.click(); return;
       }
