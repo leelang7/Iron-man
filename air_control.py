@@ -9674,8 +9674,16 @@ class App:
                         mode.timeline_playhead = 0.0
                         _set_undo_toast("timeline: off")
                     else:
+                        # Iter 430: surface the actual cutoff age
+                        # alongside the percentage so the user knows
+                        # what date their nudge moved past (parity w/
+                        # Iter 429's playhead caption).
+                        _thr = mode._timeline_threshold()
+                        _ag = _format_age(_thr) if _thr else ""
+                        _ag_sfx = f"  ({_ag} cutoff)" if _ag else ""
                         _set_undo_toast(
-                            f"timeline: {int(mode.timeline_playhead * 100)}%")
+                            f"timeline: {int(mode.timeline_playhead * 100)}%"
+                            f"{_ag_sfx}")
                     SFX.click()
             elif k in (ord('.'), ord('>')):
                 # Iter 199: TIMELINE SCRUBBER nudge RIGHT (newer threshold,
@@ -9683,8 +9691,13 @@ class App:
                 if isinstance(mode, FilesMode):
                     mode.timeline_playhead = min(1.0,
                         mode.timeline_playhead + 0.05)
+                    # Iter 430: include cutoff age (see comma-handler).
+                    _thr = mode._timeline_threshold()
+                    _ag = _format_age(_thr) if _thr else ""
+                    _ag_sfx = f"  ({_ag} cutoff)" if _ag else ""
                     _set_undo_toast(
-                        f"timeline: {int(mode.timeline_playhead * 100)}%")
+                        f"timeline: {int(mode.timeline_playhead * 100)}%"
+                        f"{_ag_sfx}")
                     SFX.click()
             elif k == ord(';'):
                 # Iter 199: reset the scrubber to off without going via ESC
