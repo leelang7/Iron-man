@@ -207,15 +207,28 @@ addEventListener("drop", async (e) => {
     // they appear in the UI. Nothing hits disk.
     const src = CLUSTER_DEFS.find(c => c.name === "source");
     let added = 0;
+    let importBytes = 0;
     for (const f of files) {
-      if (!src.files.includes(f.name)) { src.files.push(f.name); added++; }
+      if (!src.files.includes(f.name)) {
+        src.files.push(f.name);
+        added++;
+        // Iter 414: size context on OS-drag imports too. Sum the File
+        // sizes directly since blob bytes are already in memory at
+        // this point. Skipped when no files actually new.
+        importBytes += (f.size || 0);
+      }
     }
     Files.applySort();
-    Toasts.push("imported " + added + " into demo source (no FSA)", "#ffd07c", 1800);
+    const _impBsz = importBytes > 0
+      ? " (" + formatSize(importBytes) + ")"
+      : "";
+    Toasts.push("imported " + added + " into demo source (no FSA)"
+                + _impBsz, "#ffd07c", 1800);
     SFX.armed();
     return;
   }
   let added = 0;
+  let importBytes = 0;
   // Iter 289: hash incoming drag-drop files and warn on byte-equal
   // matches against existing source rows (mirror of Iter 287 BEAM-in
   // dedup). Also persists the sha onto _META.sha so future arrivals
@@ -226,6 +239,8 @@ addEventListener("drop", async (e) => {
       const src = CLUSTER_DEFS.find(c => c.name === "source");
       if (!src.files.includes(name)) src.files.push(name);
       added++;
+      // Iter 414: byte total for the import-summary toast.
+      importBytes += (f.size || 0);
       // Hash + dedup check. Cheap relative to the disk write that
       // importBlobToSource just did; only runs when crypto.subtle is
       // available (it is in all modern browsers).
@@ -260,7 +275,11 @@ addEventListener("drop", async (e) => {
   Files.applySort();
   if (Orbit.initialized) Orbit.rebuildNodes();
   if (Topo.initialized)  Topo.rebuildNodes();
-  Toasts.push("imported " + added + " into source", "#a0ff7c", 1800);
+  const _impBsz2 = importBytes > 0
+    ? " (" + formatSize(importBytes) + ")"
+    : "";
+  Toasts.push("imported " + added + " into source" + _impBsz2,
+              "#a0ff7c", 1800);
   SFX.armed();
   // Force the visible source list to re-render — also makes sure the
   // empty-state placeholder disappears immediately on the first import.
