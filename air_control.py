@@ -4194,10 +4194,16 @@ class FilesMode:
         batch = [src] + [b for b in (self.grabbed_bonus or [])
                          if b != src and b.exists() and b not in self.locked]
         moved = []
+        # Iter 395: count same-parent skips so the no-op branch below
+        # can distinguish "entire batch already in dst" (toast a
+        # helpful hint) from "OS move failed" (silent, error_flash
+        # surfaces it).
+        same_parent_skipped = 0
         try:
             for s in batch:
                 try:
                     if s.parent.resolve() == dst_dir.resolve():
+                        same_parent_skipped += 1
                         continue
                     dst = self._unique_dest(s, dst_dir)
                     shutil.move(str(s), str(dst))
@@ -4205,6 +4211,9 @@ class FilesMode:
                 except OSError as e:
                     self.error_flash.append((f"move failed: {e}", time.time()))
             if not moved:
+                if same_parent_skipped > 0:
+                    _set_undo_toast(f"already in {dst_name}")
+                    SFX.click()
                 return
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
             self.parts.burst((cx, cy), col, n=40 + 6 * (len(moved) - 1),

@@ -4855,6 +4855,14 @@ const Files = {
           );
           if (flicked) dst = flicked;
         }
+        // Iter 395: when user releases on the same cluster the file
+        // came from, surface "(already in X)" so the no-op is
+        // legible. Previously the grab silently cleared, leaving the
+        // user unsure whether the drop registered. Parity w/ cv2 395.
+        if (dst && dst === this.grab.from) {
+          Toasts.push("already in " + dst.name, "#888", 1100);
+          SFX.click();
+        }
         if (dst && dst !== this.grab.from) {
           // Iter 175: batch dispatch — include tagged bonus files alongside
           // the directly-grabbed one. Single-file flow unchanged when
