@@ -2574,9 +2574,15 @@ def stats_bump(kind, n=1):
 def render_stats(img):
     # Sits just below the top tactical bracket, inside the inner frame.
     elapsed = int(time.time() - _STATS["start_t"])
-    mm = elapsed // 60
-    ss = elapsed % 60
-    uptime = f"{mm:02d}:{ss:02d}"
+    # Iter 434: roll over to 'Hh MMm' past the 1-hour mark instead of
+    # letting 'MMM:SS' bloat the pill (a 4-hour session previously
+    # read as '240:13' which doesn't parse at a glance).
+    if elapsed < 3600:
+        uptime = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+    else:
+        _hh = elapsed // 3600
+        _mm = (elapsed % 3600) // 60
+        uptime = f"{_hh}h{_mm:02d}m"
     # Iter 134: stitch the Z (pending undo depth) cell next to UN (undo
     # count) so the two undo-related cells read as a pair; UP stays last
     # so the right-edge of the pill is always uptime.

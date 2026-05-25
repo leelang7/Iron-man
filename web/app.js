@@ -1883,9 +1883,16 @@ const Stats = {
   },
   _uptime() {
     const s = Math.floor((performance.now() - this.startT) / 1000);
-    const mm = String(Math.floor(s / 60)).padStart(2, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return mm + ":" + ss;
+    // Iter 434: roll over to 'XhYYm' past the 1-hour mark instead of
+    // letting 'MMM:SS' bloat the pill (parity w/ cv2).
+    if (s < 3600) {
+      const mm = String(Math.floor(s / 60)).padStart(2, "0");
+      const ss = String(s % 60).padStart(2, "0");
+      return mm + ":" + ss;
+    }
+    const hh = Math.floor(s / 3600);
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    return hh + "h" + mm + "m";
   },
   render() {
     // Sit just below the top tactical bracket, inside it.
