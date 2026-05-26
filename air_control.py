@@ -9965,22 +9965,36 @@ class App:
                     SFX.click()
             elif k in (ord('i'), ord('I')):
                 # Iter 152: parity with web Iter 151 — toast + click on toggle.
+                # Iter 486: surface mutual exclusion in the toast — if
+                # turning iron-man on also disabled an active privacy
+                # overlay, name that swap rather than silently flipping.
+                _was_priv = self.privacy
                 self.iron_man = not self.iron_man
                 if self.iron_man:
                     self.privacy = False
                 _PREFS["iron_man"] = self.iron_man
                 _PREFS["privacy"] = self.privacy
                 prefs_save(_PREFS)
-                _set_undo_toast("iron-man: on" if self.iron_man else "iron-man: off")
+                _priv_off = _was_priv and not self.privacy
+                _suffix = "  (privacy off)" if _priv_off else ""
+                _set_undo_toast(
+                    ("iron-man: on" if self.iron_man else "iron-man: off")
+                    + _suffix)
                 SFX.click()
             elif k in (ord('p'), ord('P')):
+                # Iter 486: mirror of I-key — name the iron-man swap.
+                _was_iron = self.iron_man
                 self.privacy = not self.privacy
                 if self.privacy:
                     self.iron_man = False
                 _PREFS["iron_man"] = self.iron_man
                 _PREFS["privacy"] = self.privacy
                 prefs_save(_PREFS)
-                _set_undo_toast("privacy: on" if self.privacy else "privacy: off")
+                _iron_off = _was_iron and not self.iron_man
+                _suffix = "  (iron-man off)" if _iron_off else ""
+                _set_undo_toast(
+                    ("privacy: on" if self.privacy else "privacy: off")
+                    + _suffix)
                 SFX.click()
             elif k in (ord('s'), ord('S')):
                 self.style = not self.style

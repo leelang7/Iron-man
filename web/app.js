@@ -10939,19 +10939,31 @@ addEventListener("keydown", async (e) => {
   }
   else if (k === "p") {
     // Privacy overlay (canonical key). Was aliased on 'F' pre-Iter 170.
+    // Iter 486: when enabling privacy also disables a previously-on
+    // iron overlay (they're mutually exclusive), surface that in the
+    // toast so the swap isn't silent. Same fix mirrored to I below.
+    const _wasIron = Face.iron;
     Face.privacy = !Face.privacy;
     if (Face.privacy) { Face.iron = false; await ensureFaceLm(); }
     Prefs.set("face_privacy", Face.privacy);
     Prefs.set("face_iron", Face.iron);
-    Toasts.push("privacy: " + (Face.privacy ? "on" : "off"), "#7cd6ff", 900);
+    const _ironOff = _wasIron && !Face.iron;
+    Toasts.push("privacy: " + (Face.privacy ? "on" : "off")
+                + (_ironOff ? "  (iron-man off)" : ""),
+                "#7cd6ff", 900);
     SFX.click();
   }
   else if (k === "i") {
+    // Iter 486: same mutual-exclusion surfacing as P above.
+    const _wasPriv = Face.privacy;
     Face.iron = !Face.iron;
     if (Face.iron) { Face.privacy = false; await ensureFaceLm(); }
     Prefs.set("face_iron", Face.iron);
     Prefs.set("face_privacy", Face.privacy);
-    Toasts.push("iron-man: " + (Face.iron ? "on" : "off"), "#7cd6ff", 900);
+    const _privOff = _wasPriv && !Face.privacy;
+    Toasts.push("iron-man: " + (Face.iron ? "on" : "off")
+                + (_privOff ? "  (privacy off)" : ""),
+                "#7cd6ff", 900);
     SFX.click();
   }
   else if (k === "s" && e.shiftKey) {
