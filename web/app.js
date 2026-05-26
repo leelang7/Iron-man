@@ -3981,6 +3981,15 @@ function drawTrashModal() {
   ctx.fillRect(mx + 20, my + mh - 18, mw - 40, 4);
   ctx.fillStyle = "#ff7c8a";
   ctx.fillRect(mx + 20, my + mh - 18, (mw - 40) * frac, 4);
+  // Iter 472: surface remaining seconds numerically above the bar so
+  // user reads "0.8s" not just bar-position. Helps under cognitive
+  // load (fist gesture window is 3s; bar position alone is hard to
+  // gauge mid-decision).
+  const _remSec = (frac * (TRASH_CONFIRM_MS / 1000)).toFixed(1);
+  ctx.fillStyle = "#ff7c8a";
+  ctx.font = "10px 'JetBrains Mono', monospace";
+  ctx.textAlign = "right";
+  ctx.fillText(_remSec + "s", mx + mw - 20, my + mh - 22);
   ctx.textAlign = "left";
 }
 

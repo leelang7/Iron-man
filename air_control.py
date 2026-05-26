@@ -5811,6 +5811,14 @@ class FilesMode:
             cv2.rectangle(img, (bx1, by), (bx2, by + 6), (40, 40, 80), -1)
             cv2.rectangle(img, (bx1, by), (bx1 + int((bx2 - bx1) * frac), by + 6),
                           rim_col, -1)
+            # Iter 472: numeric seconds-remaining above the bar so user
+            # reads "0.8s" not just bar position (helpful mid-decision
+            # under the fist-confirm cognitive load). Parity w/ web.
+            _rem_label = f"{frac * TRASH_CONFIRM_SEC:.1f}s"
+            (_rw, _), _ = cv2.getTextSize(
+                _rem_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
+            text(img, _rem_label, (bx2 - _rw, by - 4),
+                 0.42, rim_col, 1)
             cyc = H // 2
             panel(img, (W // 2 - 290, cyc - 70), (W // 2 + 290, cyc + 70), alpha=0.88)
             text(img, f"{confirm_hand.upper()} FIST = CONFIRM TRASH",
@@ -8420,6 +8428,14 @@ class OrbitMode:
             cv2.rectangle(img, (bx1, cyc + 40), (bx2, cyc + 50), (40, 40, 80), -1)
             cv2.rectangle(img, (bx1, cyc + 40), (bx1 + int((bx2 - bx1) * frac), cyc + 50),
                           rim_col, -1)
+            # Iter 472: numeric seconds-remaining above the bar (parity
+            # w/ FilesMode + web). Helps user gauge confirm window
+            # without parsing bar position under fist-confirm pressure.
+            _rem_label = f"{frac * TRASH_CONFIRM_SEC:.1f}s"
+            (_rw, _), _ = cv2.getTextSize(
+                _rem_label, cv2.FONT_HERSHEY_DUPLEX, 0.46, 1)
+            text(img, _rem_label, (bx2 - _rw, cyc + 36),
+                 0.46, rim_col, 1)
 
         # Success / error toasts
         now = time.time()
