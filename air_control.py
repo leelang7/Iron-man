@@ -6205,6 +6205,14 @@ class FilesMode:
                                 remaining / max(0.01, self.DRY_RUN_LIFE_SEC)))
             dash_off = int((now * 32) % 16)
             dst_count = {}
+            # Iter 466: also accumulate per-destination byte totals so
+            # the "+N" badge can read "+5 (4.2 MB)" — extends the
+            # byte-context arc into the dry-run preview so user sees
+            # weight per receiving zone before committing the plan
+            # with 'a'. Quiet skip on stat failure (badge falls back
+            # to count-only). Parity w/ web.
+            dst_bytes = {}
+            dst_bytes_ok = {}
             visible_rows = self._card_rects()
             for src_path, rect in visible_rows:
                 plan = self._dry_run_plan.get(src_path)
@@ -6212,6 +6220,12 @@ class FilesMode:
                     continue
                 zname, zcol, cx, cy = plan
                 dst_count[zname] = dst_count.get(zname, 0) + 1
+                if dst_bytes_ok.get(zname, True):
+                    try:
+                        dst_bytes[zname] = (dst_bytes.get(zname, 0)
+                                            + src_path.stat().st_size)
+                    except Exception:
+                        dst_bytes_ok[zname] = False
                 fx, _y1, _x2, _y2 = rect[2], rect[1], rect[2], rect[3]
                 fy = (rect[1] + rect[3]) // 2
                 # Iter 337: would this planned move land on a cluster
@@ -6263,7 +6277,14 @@ class FilesMode:
                         continue
                     cx = (zx1 + zx2) // 2
                     cy = (zy1 + zy2) // 2
-                    label = f"+{n}"
+                    # Iter 466: append byte total when all stats
+                    # succeeded for this dest's planned routes.
+                    _bok = dst_bytes_ok.get(zname, True)
+                    _bn = dst_bytes.get(zname, 0)
+                    if _bok and _bn > 0:
+                        label = f"+{n}  ({_format_bytes(_bn)})"
+                    else:
+                        label = f"+{n}"
                     (lw, _), _ = cv2.getTextSize(
                         label, cv2.FONT_HERSHEY_DUPLEX, 0.55, 2)
                     text(img, label, (cx - lw // 2, cy - 16),

@@ -6527,9 +6527,25 @@ const Files = {
         const dashOff = -((performance.now() / 36) % 16);
         // Tally per-destination so we can render a small "+N" badge
         // beside each receiving zone.
+        // Iter 466: also tally per-destination bytes so the badge can
+        // read "+5 (4.2 MB)" — extends the byte-context arc into the
+        // dry-run preview so user sees weight per receiving zone
+        // before committing the plan with 'a'. Quiet skip when any
+        // _META missing (badge falls back to count-only for that dest).
+        // Parity w/ cv2.
         const dstCount = new Map();
-        for (const dst of this._dryRunPlan.values()) {
+        const dstBytes = new Map();
+        const dstBytesOK = new Map();
+        for (const [file, dst] of this._dryRunPlan.entries()) {
           dstCount.set(dst, (dstCount.get(dst) || 0) + 1);
+          if (dstBytesOK.get(dst) !== false) {
+            const _m = _META.get("source/" + file);
+            if (_m && _m.size != null) {
+              dstBytes.set(dst, (dstBytes.get(dst) || 0) + _m.size);
+            } else {
+              dstBytesOK.set(dst, false);
+            }
+          }
         }
         // Lines: one per visible row that's in the plan.
         for (let i = 0; i < w.maxRows; i++) {
@@ -6585,7 +6601,15 @@ const Files = {
           if (!center) continue;
           ctx.globalAlpha = 0.8 + 0.2 * fade;
           ctx.fillStyle = dst.color;
-          ctx.fillText("+" + n, center.x, center.y - 22);
+          // Iter 466: append bytes when every planned route's meta
+          // resolved cleanly. Quietly falls back to count-only badge
+          // otherwise so a missing _META entry doesn't blank the dest.
+          const _dbOK = dstBytesOK.get(dst) !== false;
+          const _db = dstBytes.get(dst) || 0;
+          const _dbLabel = (_dbOK && _db > 0)
+            ? "+" + n + "  (" + formatSize(_db) + ")"
+            : "+" + n;
+          ctx.fillText(_dbLabel, center.x, center.y - 22);
         }
         ctx.textAlign = "left";
         ctx.restore();
