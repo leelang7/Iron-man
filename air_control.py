@@ -5813,15 +5813,51 @@ class FilesMode:
                  (W // 2 - 270, cyc + 15), 0.55, C["muted"])
             # Iter 148: clamp the file-name line so a long path doesn't
             # overflow the 580px modal panel.
-            fname = path.name if len(path.name) <= 38 else path.name[:37] + "…"
-            # Iter 441: append size so the trash confirm modal tells
-            # the user what they're about to destroy — useful for
-            # "is this a 4 GB file?" decisions before the fist commit.
-            try:
-                fname = f"{fname}  ({file_size_str(path)})"
-            except Exception:
-                pass
-            text(img, fname, (W // 2 - 270, cyc + 50), 0.55, C["fg"])
+            # Iter 462: when a tag-batch is in flight (grabbed_bonus
+            # non-empty), surface the batch count + total bytes + a
+            # preview of the next 1-2 sibling names so the user sees
+            # they're about to trash N files, not just the anchor.
+            # Previously the modal only named path.name even though
+            # _execute_trash would drop every tagged file alongside it
+            # — a real foot-gun before the fist commit.
+            bonus = [b for b in (self.grabbed_bonus or [])
+                     if b != path and b.exists()
+                     and b not in self.locked]
+            if bonus:
+                n_total = 1 + len(bonus)
+                try:
+                    _bb = sum(p.stat().st_size
+                              for p in [path, *bonus] if p.exists())
+                    _bbsz = (f"  ({_format_bytes(_bb)})"
+                             if _bb > 0 else "")
+                except Exception:
+                    _bbsz = ""
+                fname = f"+{n_total} files{_bbsz}"
+                text(img, fname,
+                     (W // 2 - 270, cyc + 35), 0.55, C["fg"])
+                # Preview: anchor name + up to 2 siblings, then "+N more"
+                _names = [path.name, *(b.name for b in bonus)]
+                if len(_names) <= 3:
+                    _prev = "  ·  ".join(_names)
+                else:
+                    _prev = ("  ·  ".join(_names[:3])
+                             + f"  ·  + {len(_names) - 3} more")
+                if len(_prev) > 70:
+                    _prev = _prev[:68] + "…"
+                text(img, _prev,
+                     (W // 2 - 270, cyc + 56), 0.42, C["muted"])
+            else:
+                fname = (path.name if len(path.name) <= 38
+                         else path.name[:37] + "…")
+                # Iter 441: append size so the modal tells the user
+                # what they're about to destroy — useful for "is this
+                # a 4 GB file?" decisions before the fist commit.
+                try:
+                    fname = f"{fname}  ({file_size_str(path)})"
+                except Exception:
+                    pass
+                text(img, fname,
+                     (W // 2 - 270, cyc + 50), 0.55, C["fg"])
 
         # Error toast
         now = time.time()
@@ -8340,8 +8376,16 @@ class OrbitMode:
                 title = f"TRASH  {n} FILES{_tbsz}"
             text(img, title,
                  (W // 2 - 300, cyc - 38), 0.8, (90, 90, 250), 2)
+            # Iter 462: extend preview to 4+ file trashes via "+ N more"
+            # tail so a deep multi-trash still names which files lead
+            # the batch instead of going blind past the title. Parity
+            # w/ web (Iter 148 already capped at 3 + remainder).
             if 1 < n <= 3:
                 preview = "  ·  ".join(f.name for f in files)
+                text(img, preview, (W // 2 - 300, cyc - 12), 0.42, C["fg"])
+            elif n > 3:
+                preview = ("  ·  ".join(f.name for f in files[:3])
+                           + f"  ·  + {n - 3} more")
                 text(img, preview, (W // 2 - 300, cyc - 12), 0.42, C["fg"])
             text(img, f"{confirm_hand.upper()} FIST = confirm   |   PALM/WAIT = cancel",
                  (W // 2 - 300, cyc + 16), 0.5, C["muted"])
