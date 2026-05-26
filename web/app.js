@@ -4308,6 +4308,14 @@ const HoverTip = {
       ? _META.get(this.from.name + "/" + this.file) : null;
     const sizeTxt = meta && meta.size != null ? formatSize(meta.size) : "";
     const ageTxt  = meta && meta.mtime ? formatTimeAgo(meta.mtime) : "";
+    // Iter 457: surface "verified" provenance in the sub line when this
+    // source file arrived via BEAM with a matching X-Content-SHA256
+    // (same flag that paints the per-row ✓ in Iter 283). Source-only —
+    // target chips don't carry that provenance. Reads where the user is
+    // already looking so they don't have to scan for the row glyph.
+    const verifiedTxt = (meta && meta.verified
+                         && this.from && this.from.name === "source")
+                      ? "verified" : "";
     const dot = this.file.lastIndexOf(".");
     const ext = (dot > 0 ? this.file.slice(dot + 1) : "").toUpperCase();
     // Iter 191: stage-2 layout grows the tip downward to fit content.
@@ -4331,7 +4339,7 @@ const HoverTip = {
     ctx.font = "12px 'JetBrains Mono', monospace";
     const nameW = ctx.measureText(this.file).width;
     ctx.font = "10px 'JetBrains Mono', monospace";
-    const subStr = [ext || "?", sizeTxt, ageTxt].filter(Boolean).join("  ·  ");
+    const subStr = [ext || "?", sizeTxt, ageTxt, verifiedTxt].filter(Boolean).join("  ·  ");
     const subW = ctx.measureText(subStr).width;
     let lineW = 0;
     for (const ln of contentLines) {

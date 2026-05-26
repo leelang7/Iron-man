@@ -3514,6 +3514,19 @@ class _HoverTip:
             sub_bits.append(_format_bytes(size))
         if mtime:
             sub_bits.append(_format_age(mtime))
+        # Iter 457: append "verified" tag when this source file arrived
+        # via LAN /upload with a matching X-Content-SHA256 (the same
+        # set that paints the per-card "v" glyph in Iter 284). Source-
+        # only — target chips don't carry that provenance. Surfaces the
+        # provenance under the hover where the user is already looking
+        # without forcing them to scan for the card glyph. Parity w/ web.
+        try:
+            if (self.cluster_name == "source"
+                    and self.file_path.name
+                    in _LAN_SHARE.verified_names):
+                sub_bits.append("verified")
+        except Exception:
+            pass
         sub = "  *  ".join(sub_bits)
         name = self.file_path.name
         (nw, _), _ = cv2.getTextSize(name, cv2.FONT_HERSHEY_DUPLEX, 0.45, 1)
