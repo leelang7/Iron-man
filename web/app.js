@@ -9327,8 +9327,11 @@ const History = {
       // user sees how many history rows survived the filter without
       // scanning. Parity w/ source filter chip (Iter 456). Skipped on
       // empty buffer (N==M is noise).
+      // Iter 492: also skip when items.length == allItems.length
+      // (filter matches every row — same suppression as Iter 491
+      // for the source filter chip).
       let _hf = "";
-      if (this.filter) {
+      if (this.filter && items.length !== allItems.length) {
         _hf = " (" + items.length + "/" + allItems.length + ")";
       }
       const chip = "filter: " + this.filter + caret + _hf;
