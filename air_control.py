@@ -10323,6 +10323,12 @@ class App:
                 _has_paint_strokes = (
                     isinstance(mode, PaintMode)
                     and any(s and len(s) >= 2 for s in mode.strokes))
+                # Iter 490: track the fallthrough so the saved toast
+                # below can append "(no strokes - full canvas)" — tells
+                # user why they got a screenshot instead of paint_X.png.
+                _paint_fallthrough = (
+                    isinstance(mode, PaintMode)
+                    and not _has_paint_strokes)
                 if isinstance(mode, PaintMode) and _has_paint_strokes:
                     snap_path = FILES_SOURCE / f"paint_{ts}.png"
                     img_to_save = mode.canvas
@@ -10357,6 +10363,13 @@ class App:
                                 _msg = f"saved {snap_path.name} ({_sz})"
                         except Exception:
                             _msg = f"saved {snap_path.name}"
+                        # Iter 490: append the paint-fallthrough hint
+                        # to the saved toast so user understands why
+                        # they got screenshot_X.png instead of
+                        # paint_X.png. Parity w/ web (which pre-toasts
+                        # the same hint).
+                        if _paint_fallthrough:
+                            _msg += "  (no strokes - full canvas)"
                         _set_undo_toast(_msg)
                         # Iter 234: PAINT save also logs to ActivityLog
                         # so the L-history overlay shows the provenance.

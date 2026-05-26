@@ -10251,6 +10251,15 @@ addEventListener("keydown", async (e) => {
       SFX.click();
       return;
     }
+    // Iter 490: explicit hint when K fires in PAINT with no strokes
+    // so the fallthrough to full-viewport screenshot reads as
+    // intentional ('no strokes — saved full canvas instead' rather
+    // than user wondering why paint_X.png didn't appear). Pre-toast
+    // the hint; the actual saved toast still follows below.
+    if (isPaintMode && !hasStrokes) {
+      Toasts.push("K: no paint strokes — saving full canvas",
+                  "#888", 1500);
+    }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const name = "screenshot_" + stamp + ".png";
     canvas.toBlob(async (blob) => {
