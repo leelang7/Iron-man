@@ -3677,11 +3677,16 @@ class _HoverTip:
             # Progress bar across the bottom edge counting down the last
             # 200ms to stage 2. Lets the user see something more is on the
             # way and move on if they don't want it.
+            # Iter 485: tint by EXT color so the bar previews the
+            # content's family before stage-2 fetch lands — pairs with
+            # the left-edge stripe of the tip. Parity w/ web Iter 484.
             pct = min(1.0, (dwell - (self.STAGE2_SEC - 0.20)) / 0.20)
             bar_w = int((tip_w - 16) * pct)
+            _bar_col = EXT_COLORS.get(self.file_path.suffix.lower(),
+                                      C["accent"])
             cv2.rectangle(img, (x + 8, y + tip_h - 4),
                           (x + 8 + bar_w, y + tip_h - 2),
-                          C["accent"], -1)
+                          _bar_col, -1)
 
 
 _HOVER_TIP = _HoverTip()
