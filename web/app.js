@@ -5783,14 +5783,19 @@ const Files = {
       // panel. Skipped when buffer empty (input just opened) since N==M
       // would be noise. _zeroMatch amber already covers N=0; this
       // surfaces the positive case mid-type. Parity w/ cv2.
+      // Iter 491: also skip when N == M (a typed filter that happens
+      // to match every row — the count carries no narrowing info, so
+      // suppressing reduces visual clutter mid-type).
       if (this.filter) {
         const _ftot = src.files.length;
         const _fvis = this.visibleSourceFiles(src).length;
-        const _tw2 = ctx.measureText(this.filter).width;
-        ctx.font = "10px 'JetBrains Mono', monospace";
-        ctx.fillStyle = _zeroMatch ? _accent : "rgba(180,200,210,0.78)";
-        ctx.fillText("(" + _fvis + "/" + _ftot + ")",
-                     cx + 18 + _tw2 + 10, cy + 15);
+        if (_fvis !== _ftot) {
+          const _tw2 = ctx.measureText(this.filter).width;
+          ctx.font = "10px 'JetBrains Mono', monospace";
+          ctx.fillStyle = _zeroMatch ? _accent : "rgba(180,200,210,0.78)";
+          ctx.fillText("(" + _fvis + "/" + _ftot + ")",
+                       cx + 18 + _tw2 + 10, cy + 15);
+        }
       }
     }
     // Sort mode badge on the right of the header.

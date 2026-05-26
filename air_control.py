@@ -5098,11 +5098,17 @@ class FilesMode:
             # empty (input just opened) since N==M would be noise. The
             # _zero_match amber already covers N=0; this surfaces the
             # positive case mid-type so 12-of-47 reads at a glance.
+            # Iter 491: also skip when N == M (a typed filter that
+            # happens to match every row carries no narrowing info, so
+            # suppressing reduces visual clutter mid-type).
             if self.filter:
                 _ftot = len(self.source_files)
                 _fvis = len(self.visible_source_files())
-                chip_text = (f"filter: {self.filter}{caret} "
-                             f"({_fvis}/{_ftot})")
+                if _fvis != _ftot:
+                    chip_text = (f"filter: {self.filter}{caret} "
+                                 f"({_fvis}/{_ftot})")
+                else:
+                    chip_text = f"filter: {self.filter}{caret}"
             else:
                 chip_text = f"filter: {self.filter}{caret}"
             (cw_t, _), _ = cv2.getTextSize(chip_text, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
