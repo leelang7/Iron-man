@@ -9817,8 +9817,27 @@ class App:
                     _set_undo_toast("orbit view reset")
                     SFX.click()
                 else:
+                    # Iter 471: surface the new source file count post-
+                    # refresh so user knows what changed when external
+                    # adds/removes prompted the R press ('source
+                    # refreshed: 24 files' vs '... → 22 files' if they
+                    # also notice the delta in the cluster subtitle).
+                    _before = (len(mode.source_files)
+                               if isinstance(mode, FilesMode) else 0)
                     mode.refresh()
-                    _set_undo_toast("source refreshed")
+                    if isinstance(mode, FilesMode):
+                        _now = len(mode.source_files)
+                        if _now == _before:
+                            _set_undo_toast(
+                                f"source refreshed ({_now} files)")
+                        else:
+                            _delta = _now - _before
+                            _arrow = "+" if _delta > 0 else ""
+                            _set_undo_toast(
+                                f"source refreshed: {_now} files "
+                                f"({_arrow}{_delta})")
+                    else:
+                        _set_undo_toast("source refreshed")
                     SFX.click()
             elif k in (ord('i'), ord('I')):
                 # Iter 152: parity with web Iter 151 — toast + click on toggle.
