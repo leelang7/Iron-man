@@ -2832,7 +2832,11 @@ function applyAutoLock() {
     newAuto.push(f);
   }
   if (newAuto.length && typeof Toasts !== "undefined") {
-    const _shown = newAuto[0];
+    // Iter 493: clamp long filenames (~38 chars) so the toast doesn't
+    // run wide — matches the trash modal truncation pattern. Same
+    // truncation applied to cv2 below.
+    const _raw = newAuto[0];
+    const _shown = _raw.length > 38 ? _raw.slice(0, 37) + "…" : _raw;
     const _tail = newAuto.length > 1
       ? "  + " + (newAuto.length - 1) + " more"
       : "";

@@ -4127,7 +4127,12 @@ class FilesMode:
                         if p not in prev_locked
                         and p.name not in self.manually_locked]
             if new_auto:
-                _shown = new_auto[0].name
+                # Iter 493: clamp long filenames (~38 chars) so the
+                # toast doesn't run wide — same pattern as trash
+                # modal name clamp. Parity w/ web.
+                _raw = new_auto[0].name
+                _shown = (_raw[:37] + "…"
+                          if len(_raw) > 38 else _raw)
                 _tail = (f"  + {len(new_auto) - 1} more"
                          if len(new_auto) > 1 else "")
                 _set_undo_toast(
