@@ -4136,18 +4136,34 @@ const Lasso = {
         const { src, r, padTop, sw: w } = Files._sourceLayout();
         const visible = Files.visibleSourceFiles(src);
         let inside = 0;
+        // Iter 455: also sum bytes of enclosed rows so user sees
+        // impact ("12 in (4.2 MB)") growing before release — extends
+        // the byte-context arc (commit already shows bytes post-
+        // release; this closes the loop in real-time, parity w/ cv2).
+        let _lbytes = 0;
+        let _lbytesOK = true;
         for (let i = 0; i < w.maxRows; i++) {
           const idx = w.top + i;
           if (idx >= visible.length) break;
           const y1 = r.y1 + padTop + i * (w.rowH + w.gap);
           const cx = (r.x1 + r.x2) / 2;
           const cy = y1 + w.rowH / 2;
-          if (this.contains(cx, cy)) inside++;
+          if (this.contains(cx, cy)) {
+            inside++;
+            if (_lbytesOK) {
+              const _m = _META.get(src.name + "/" + visible[idx]);
+              if (_m && _m.size != null) _lbytes += _m.size;
+              else _lbytesOK = false;
+            }
+          }
         }
+        const _lbSfx = (_lbytesOK && _lbytes > 0)
+          ? " (" + formatSize(_lbytes) + ")"
+          : "";
         ctx.save();
         ctx.fillStyle = "rgba(8, 14, 22, 0.86)";
         const _txt = "LASSO drawing  ·  " + inside
-                   + " in  ·  release to commit";
+                   + " in" + _lbSfx + "  ·  release to commit";
         ctx.font = "11px 'JetBrains Mono', monospace";
         const _tw = ctx.measureText(_txt).width;
         const _lx = (W - _tw) / 2 - 14;

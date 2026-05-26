@@ -5941,13 +5941,27 @@ class FilesMode:
                 try:
                     _np = np.array(self.lasso_points, dtype=np.int32)
                     _inside = 0
+                    # Iter 455: also sum bytes of enclosed rows so user
+                    # sees the impact ("12 in (4.2 MB)") growing before
+                    # release — extends the byte-context arc (lasso
+                    # commit already showed bytes post-release; this
+                    # closes the loop in real-time, parity w/ web).
+                    _lbytes = 0
+                    _lbytes_ok = True
                     for _p, (_x1, _y1, _x2, _y2) in self._card_rects():
                         _cx = (_x1 + _x2) // 2
                         _cy = (_y1 + _y2) // 2
                         if cv2.pointPolygonTest(
                                 _np, (_cx, _cy), False) >= 0:
                             _inside += 1
-                    label = (f"LASSO drawing - {_inside} in - "
+                            if _lbytes_ok:
+                                try:
+                                    _lbytes += _p.stat().st_size
+                                except Exception:
+                                    _lbytes_ok = False
+                    _lb_sfx = (f" ({_format_bytes(_lbytes)})"
+                               if _lbytes_ok and _lbytes > 0 else "")
+                    label = (f"LASSO drawing - {_inside} in{_lb_sfx} - "
                              "release pinch to commit")
                 except Exception:
                     label = "LASSO drawing - release pinch to commit"
