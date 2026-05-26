@@ -6200,7 +6200,13 @@ class FilesMode:
                         # Small target ring + caption.
                         cv2.circle(img, (cx, cy), 10, col_faint, 1,
                                    cv2.LINE_AA)
-                        caption = f"A -> {zname}"
+                        # Iter 476: append destination's current count
+                        # so user sees how full the suggested zone is
+                        # ("A -> archive (12)") — helps decide between
+                        # zones with overlapping affinity at a glance.
+                        # Parity w/ web.
+                        _ssN = len(self.target_files.get(zname, []))
+                        caption = f"A -> {zname} ({_ssN})"
                         (lw, _), _ = cv2.getTextSize(
                             caption, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
                         text(img, caption, (cx - lw // 2, cy - 16),

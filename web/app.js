@@ -6507,7 +6507,13 @@ const Files = {
                 ctx.globalAlpha = 0.70;
                 ctx.font = "9px 'JetBrains Mono', monospace";
                 ctx.textAlign = "center";
-                ctx.fillText("A -> " + dst.name, toX, toY - 14);
+                // Iter 476: append destination's current count so user
+                // sees how full the suggested zone already is ("A ->
+                // archive (12)") — helps decide between two clusters
+                // with overlapping affinity at a glance. Parity w/ cv2.
+                const _ssN = (dst.files && dst.files.length) || 0;
+                ctx.fillText("A -> " + dst.name + " (" + _ssN + ")",
+                             toX, toY - 14);
                 ctx.textAlign = "left";
                 ctx.restore();
               }
