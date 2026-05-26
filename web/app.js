@@ -6514,10 +6514,29 @@ const Files = {
                 const toX = (zone.x1 + zone.x2) / 2;
                 const toY = (zone.y1 + zone.y2) / 2;
                 const t = performance.now();
+                // Iter 478: dup-detect the suggested route — would
+                // dropping this file here create a byte-equal sibling?
+                // Recolors the arrow amber + adds a "!" midpoint
+                // marker. Same mechanism the dry-run preview uses
+                // (Iter 336); this surfaces the same warning
+                // PASSIVELY so the user sees "A would create a dup"
+                // before they even press it. Parity w/ cv2.
+                let _suggDup = false;
+                const _srcMeta = _META.get("source/" + hovered.file);
+                const _srcSha = _srcMeta && _srcMeta.sha;
+                if (_srcSha) {
+                  for (const _f of dst.files) {
+                    const _dm = _META.get(dst.name + "/" + _f);
+                    if (_dm && _dm.sha === _srcSha) {
+                      _suggDup = true;
+                      break;
+                    }
+                  }
+                }
                 ctx.save();
-                ctx.strokeStyle = dst.color;
+                ctx.strokeStyle = _suggDup ? "#ffd07c" : dst.color;
                 ctx.globalAlpha = 0.40;
-                ctx.lineWidth = 1.2;
+                ctx.lineWidth = _suggDup ? 1.6 : 1.2;
                 ctx.setLineDash([5, 7]);
                 ctx.lineDashOffset = -((t / 32) % 12);
                 ctx.beginPath();
@@ -6525,13 +6544,24 @@ const Files = {
                 ctx.lineTo(toX, toY);
                 ctx.stroke();
                 ctx.setLineDash([]);
+                if (_suggDup) {
+                  const _mx = (fromX + toX) / 2;
+                  const _my = (fromY + toY) / 2;
+                  ctx.globalAlpha = 0.9;
+                  ctx.fillStyle = "#ffd07c";
+                  ctx.font = "600 11px 'JetBrains Mono', monospace";
+                  ctx.textAlign = "center";
+                  ctx.fillText("⚠", _mx, _my + 4);
+                  ctx.textAlign = "left";
+                }
                 // Small target ring + caption.
                 ctx.globalAlpha = 0.55;
                 ctx.lineWidth = 1.5;
+                ctx.strokeStyle = _suggDup ? "#ffd07c" : dst.color;
                 ctx.beginPath();
                 ctx.arc(toX, toY, 10, 0, Math.PI * 2);
                 ctx.stroke();
-                ctx.fillStyle = dst.color;
+                ctx.fillStyle = _suggDup ? "#ffd07c" : dst.color;
                 ctx.globalAlpha = 0.70;
                 ctx.font = "9px 'JetBrains Mono', monospace";
                 ctx.textAlign = "center";
@@ -6539,8 +6569,12 @@ const Files = {
                 // sees how full the suggested zone already is ("A ->
                 // archive (12)") — helps decide between two clusters
                 // with overlapping affinity at a glance. Parity w/ cv2.
+                // Iter 478: when suggDup, tag the caption "(dup)" so
+                // the warning has a verbal anchor not just the glyph.
                 const _ssN = (dst.files && dst.files.length) || 0;
-                ctx.fillText("A -> " + dst.name + " (" + _ssN + ")",
+                const _ssTag = _suggDup ? "  (dup)" : "";
+                ctx.fillText("A -> " + dst.name + " (" + _ssN + ")"
+                             + _ssTag,
                              toX, toY - 14);
                 ctx.textAlign = "left";
                 ctx.restore();

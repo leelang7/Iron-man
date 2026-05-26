@@ -6197,6 +6197,27 @@ class FilesMode:
                         fy = (row_rect[1] + row_rect[3]) // 2
                         cx = (zx1 + zx2) // 2
                         cy = (zy1 + zy2) // 2
+                        # Iter 478: dup-detect the suggested route via
+                        # _LAN_SHARE.file_shas — would dropping land on
+                        # a byte-equal sibling at the destination?
+                        # Recolors line amber + drops a "!" midpoint
+                        # marker. Same mechanism as Iter 337 dry-run;
+                        # this surfaces the warning PASSIVELY so user
+                        # sees "A would create a dup" before pressing
+                        # it. Parity w/ web.
+                        _sug_dup = False
+                        try:
+                            _src_sha = _LAN_SHARE.file_shas.get(
+                                hover_path.name)
+                            if _src_sha:
+                                for _dp in self.target_files.get(
+                                        zname, []):
+                                    if (_LAN_SHARE.file_shas.get(
+                                            _dp.name) == _src_sha):
+                                        _sug_dup = True
+                                        break
+                        except Exception:
+                            pass
                         # Dashed line via short segments (matches the
                         # marching-ant style used by Iter 265 dry-run,
                         # but at lower contrast for "ambient" feel).
@@ -6204,7 +6225,14 @@ class FilesMode:
                         dx = cx - fx; dy = cy - fy
                         length = max(1.0, math.hypot(dx, dy))
                         ux, uy = dx / length, dy / length
-                        col_faint = tuple(int(c * 0.55) for c in zcol)
+                        if _sug_dup:
+                            _amber_bgr = (124, 208, 255)
+                            col_faint = tuple(int(c * 0.65)
+                                              for c in _amber_bgr)
+                            _lw = 2
+                        else:
+                            col_faint = tuple(int(c * 0.55) for c in zcol)
+                            _lw = 1
                         pos = -dash_off
                         while pos < length:
                             a = max(0.0, pos)
@@ -6213,8 +6241,13 @@ class FilesMode:
                                 x1 = int(fx + ux * a); y1 = int(fy + uy * a)
                                 x2 = int(fx + ux * b); y2 = int(fy + uy * b)
                                 cv2.line(img, (x1, y1), (x2, y2),
-                                         col_faint, 1, cv2.LINE_AA)
+                                         col_faint, _lw, cv2.LINE_AA)
                             pos += 12
+                        if _sug_dup:
+                            mx = int((fx + cx) / 2)
+                            my = int((fy + cy) / 2)
+                            text(img, "!", (mx - 3, my + 5),
+                                 0.6, (124, 208, 255), 2)
                         # Small target ring + caption.
                         cv2.circle(img, (cx, cy), 10, col_faint, 1,
                                    cv2.LINE_AA)
@@ -6223,8 +6256,11 @@ class FilesMode:
                         # ("A -> archive (12)") — helps decide between
                         # zones with overlapping affinity at a glance.
                         # Parity w/ web.
+                        # Iter 478: append "(dup)" tag when dup-warned
+                        # so the amber line has a verbal anchor.
                         _ssN = len(self.target_files.get(zname, []))
-                        caption = f"A -> {zname} ({_ssN})"
+                        _ss_tag = "  (dup)" if _sug_dup else ""
+                        caption = f"A -> {zname} ({_ssN}){_ss_tag}"
                         (lw, _), _ = cv2.getTextSize(
                             caption, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
                         text(img, caption, (cx - lw // 2, cy - 16),
