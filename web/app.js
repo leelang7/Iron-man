@@ -9472,7 +9472,32 @@ addEventListener("keydown", async (e) => {
                   "#888", 1200);
       consumed = true;
     }
-    if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
+    if (Files.tagged.size) {
+      // Iter 454: name the count + bytes that were cleared so ESC
+      // tag-drop matches the verbosity of filter-clear/timeline-off
+      // recall toasts. Previously the web ESC chain dropped tags
+      // silently — cv2 has always toasted; this closes the gap.
+      const _ntc = Files.tagged.size;
+      const _srcTC = CLUSTER_DEFS.find(c => c.name === "source");
+      let _tcb2 = 0;
+      let _tcbOK = true;
+      if (_srcTC) {
+        for (const _f of Files.tagged) {
+          const _m = _META.get(_srcTC.name + "/" + _f);
+          if (_m && _m.size != null) _tcb2 += _m.size;
+          else { _tcbOK = false; break; }
+        }
+      } else {
+        _tcbOK = false;
+      }
+      const _tcbSfx = (_tcbOK && _tcb2 > 0)
+        ? ", " + formatSize(_tcb2)
+        : "";
+      Files.tagged.clear();
+      Toasts.push("tags cleared (" + _ntc + _tcbSfx + ")",
+                  "#888", 1200);
+      consumed = true;
+    }
     // Iter 264: cancel an active auto-sort dry-run BEFORE the trash
     // confirm block — ESC during a dry-run should pop the preview
     // without unrelated side effects (no toast, just cleared).

@@ -9504,8 +9504,17 @@ class App:
                 # is bigger than tag count).
                 if isinstance(mode, FilesMode) and mode.tagged:
                     n = len(mode.tagged)
+                    # Iter 454: include byte total of the cleared tag
+                    # set (parity w/ recent Iter 421/422 lasso/Shift+T
+                    # toasts that report bytes on the add path).
+                    try:
+                        _tcb = sum(p.stat().st_size for p in mode.tagged
+                                   if p.exists())
+                    except Exception:
+                        _tcb = 0
+                    _tcb_sfx = f", {_format_bytes(_tcb)}" if _tcb > 0 else ""
                     mode.tagged.clear()
-                    _set_undo_toast(f"tags cleared ({n})")
+                    _set_undo_toast(f"tags cleared ({n}{_tcb_sfx})")
                     consumed = True
                 # Iter 265: cancel an active AUTO-SORT dry-run plan. Sits
                 # high in the cancel chain because the preview lines are
