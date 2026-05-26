@@ -3959,6 +3959,15 @@ const Lasso = {
       Toasts.push("lasso: switch to FILES mode first", "#888", 1100);
       SFX.click(); return;
     }
+    // Iter 446: guard against arming when source is empty — would
+    // let user draw a polygon over emptiness and commit zero rows
+    // (parity w/ cv2; the 'no rows captured' toast covers post-draw
+    // but this skips the wasted draw cycle).
+    const _src = CLUSTER_DEFS.find(c => c.name === "source");
+    if (!_src || Files.visibleSourceFiles(_src).length === 0) {
+      Toasts.push("lasso: no source rows to capture", "#888", 1100);
+      SFX.click(); return;
+    }
     this.active = true;
     this.drawing = false;
     this.points = [];

@@ -10151,10 +10151,20 @@ class App:
                 # Iter 188: arm LASSO multi-tag. Pinch-down starts the
                 # polygon, fingertip writes points, pinch-up commits.
                 if isinstance(mode, FilesMode):
-                    mode.arm_lasso()
-                    _set_undo_toast(
-                        "lasso: pinch to draw, release to commit")
-                    SFX.click()
+                    # Iter 446: guard against arming lasso when source
+                    # has no visible rows — would let user draw a
+                    # polygon over emptiness and commit zero captures
+                    # (Iter 420's "no rows captured" toast covers the
+                    # post-draw case but this skips the wasted draw).
+                    if not mode.visible_source_files():
+                        _set_undo_toast(
+                            "lasso: no source rows to capture")
+                        SFX.click()
+                    else:
+                        mode.arm_lasso()
+                        _set_undo_toast(
+                            "lasso: pinch to draw, release to commit")
+                        SFX.click()
                 else:
                     _set_undo_toast("lasso: switch to FILES mode first")
                     SFX.click()
