@@ -8367,7 +8367,32 @@ class OrbitMode:
             else:
                 title = f"{len(self.drag_files)} files"
             text(img, title, (x - 122, y - 8), 0.55, C["fg"], 2)
-            text(img, f"from {self.drag_file_from}  ->  drop on folder",
+            # Iter 473: append payload size to the OrbitMode carry sub-
+            # line so user sees in-flight weight just like the FilesMode
+            # carry chip (Iter 366/371) and web (6379+). Quietly drops
+            # when any stat fails; single-file path uses the existing
+            # file_size_str helper.
+            _carry_sz = ""
+            try:
+                if len(self.drag_files) == 1:
+                    _carry_sz = (
+                        f"  *  {file_size_str(self.drag_files[0])}")
+                else:
+                    _bytes = 0
+                    _bok = True
+                    for _p in self.drag_files:
+                        try:
+                            _bytes += _p.stat().st_size
+                        except Exception:
+                            _bok = False
+                            break
+                    if _bok and _bytes > 0:
+                        _carry_sz = f"  *  {_format_bytes(_bytes)}"
+            except Exception:
+                _carry_sz = ""
+            text(img,
+                 f"from {self.drag_file_from}  ->  drop on folder"
+                 f"{_carry_sz}",
                  (x - 122, y + 16), 0.42, C["muted"])
 
         # Pending trash confirmation modal (after drop on TRASH folder)
