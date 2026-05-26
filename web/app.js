@@ -9753,9 +9753,25 @@ addEventListener("keydown", async (e) => {
     // Releases the file without dispatching — useful when the user
     // accidentally pinched the wrong thing and doesn't want a flick to
     // resolve the cancel.
+    // Iter 479: name the file in the cancel toast so user has a
+    // concrete confirmation of WHAT just got released (parity w/ ESC
+    // filter/timeline/tags recall toasts that name the dropped state).
+    // Cv2 has the same Iter 479 enhancement. Only emit once even if
+    // multiple modes had stale grab refs (shouldn't happen but defensive).
+    let _gcMsg = null;
     for (const m of [Files, Orbit, Topo]) {
-      if (m && m.grab) { m.grab = null; consumed = true; }
+      if (m && m.grab) {
+        if (_gcMsg == null) {
+          const _gn = m.grab.file || "?";
+          const _gb = (m.grab.bonusFiles && m.grab.bonusFiles.length) || 0;
+          _gcMsg = "grab cancelled ('" + _gn + "'"
+                 + (_gb ? "  + " + _gb : "") + ")";
+        }
+        m.grab = null;
+        consumed = true;
+      }
     }
+    if (_gcMsg) Toasts.push(_gcMsg, "#888", 1200);
     // Iter 129: also close the active paint stroke (parity w/ cv2 Iter 128).
     // The just-drawn segment stays on the canvas; the next index-down
     // gesture starts a fresh stroke instead of extending the previous one.

@@ -9831,13 +9831,24 @@ class App:
                     consumed = True
                 # Iter 112: panic-cancel any in-flight grab so the user can
                 # bail out of a misfire without flicking into a wrong target.
+                # Iter 479: name the file in the cancel toast so the
+                # user has a concrete confirmation of WHAT just got
+                # released (parity w/ ESC filter/timeline/tags recalls
+                # which all name the dropped state). Captures name
+                # before resetting since grabbed_path goes None below.
                 if getattr(mode, "grabbed_path", None) is not None:
+                    _gname = mode.grabbed_path.name
+                    _gbonus = len(getattr(mode, "grabbed_bonus", []) or [])
                     mode.grabbed_path = None
                     mode.grabbed_from = None
                     mode.grabbed_by = None
                     mode.drag_pos = None
                     mode.drag_vel = None
-                    _set_undo_toast("grab cancelled")
+                    if hasattr(mode, "grabbed_bonus"):
+                        mode.grabbed_bonus = []
+                    _gtail = f"  + {_gbonus}" if _gbonus else ""
+                    _set_undo_toast(
+                        f"grab cancelled ('{_gname}'{_gtail})")
                     consumed = True
                 if getattr(mode, "dragging", None) is not None:
                     mode.dragging = None
