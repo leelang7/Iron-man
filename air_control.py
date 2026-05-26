@@ -3379,6 +3379,13 @@ class _HoverTip:
         self.content_text = None      # list[str], up to 4 lines
         self.content_img = None       # np.ndarray BGR or None
         self.content_for = None       # (path, mtime) cache key
+        # Iter 460: cached per-tick state so render() can show
+        # contextual action hints (Y -> "unlock" when locked,
+        # T -> "untag" when tagged, * -> "unpin" when pinned)
+        # without needing a mode reference in its signature.
+        self._is_tagged = False
+        self._is_locked = False
+        self._is_pinned = False
 
     def _suppressed(self, app, mode):
         if not isinstance(mode, FilesMode):
@@ -3488,6 +3495,17 @@ class _HoverTip:
             self.start_t = time.time()
             self._clear_content()
         self.pos = hit_pos
+        # Iter 460: refresh toggle-state cache so render() can pick the
+        # contextual verb (lock vs unlock, etc.). Source-only — the
+        # tag/lock/pin sets are FilesMode-specific.
+        if isinstance(mode, FilesMode) and hit_origin == "source":
+            self._is_tagged = hit_path in mode.tagged
+            self._is_locked = hit_path in mode.locked
+            self._is_pinned = hit_path.name in mode.pinned
+        else:
+            self._is_tagged = False
+            self._is_locked = False
+            self._is_pinned = False
         # Iter 192: fetch content once dwell crosses the stage-2 threshold.
         # Synchronous, but only runs the first time per (path, mtime).
         if (time.time() - self.start_t >= self.STAGE2_SEC
@@ -3633,8 +3651,18 @@ class _HoverTip:
                      (body_x, body_y0 + 18), 0.38, (140, 140, 140), 1)
             # Iter 203: action hint footer. Contextual — V peek works on
             # any row; T tag + Y lock are source-only.
+            # Iter 460: verb swaps to the inverse when file is already
+            # in that state (tagged -> "untag", locked -> "unlock",
+            # pinned -> "unpin"), so the displayed key matches what
+            # pressing it would do RIGHT NOW. Also surfaces * pin
+            # which was previously absent from the hint despite being
+            # a source-only action.
             if self.cluster_name == "source":
-                hint = "V peek  -  T tag  -  Y lock"
+                _tV = "untag" if self._is_tagged else "tag"
+                _yV = "unlock" if self._is_locked else "lock"
+                _pV = "unpin" if self._is_pinned else "pin"
+                hint = (f"V peek  -  T {_tV}  -  Y {_yV}"
+                        f"  -  * {_pV}")
             else:
                 hint = "V peek"
             text(img, hint, (body_x, y + tip_h - 6),

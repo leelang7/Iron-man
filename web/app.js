@@ -4431,11 +4431,23 @@ const HoverTip = {
       // Iter 203: action hint footer at the bottom of stage 2. Lists
       // the keys that operate on this file under any pointer. Source
       // rows get the full set; target chips get just V (peek).
+      // Iter 460: verb swaps to the inverse when file is already in
+      // that state (tagged -> "untag", locked -> "unlock", pinned ->
+      // "unpin"), so the displayed key matches what pressing it would
+      // do RIGHT NOW. Also surfaces * pin which was previously absent
+      // from the hint despite being a source-only action. Parity w/ cv2.
       ctx.fillStyle = "rgba(160, 180, 210, 0.65)";
       ctx.font = "9px 'JetBrains Mono', monospace";
-      const hint = (this.from && this.from.name === "source")
-        ? "V peek  ·  C copy  ·  N dl  ·  T tag  ·  Y lock"
-        : "V peek  ·  C copy";
+      let hint;
+      if (this.from && this.from.name === "source") {
+        const _tV = Files.tagged.has(this.file) ? "untag" : "tag";
+        const _yV = Files.locked.has(this.file) ? "unlock" : "lock";
+        const _pV = Files.pinned.has(this.file) ? "unpin" : "pin";
+        hint = "V peek  ·  C copy  ·  N dl  ·  T " + _tV
+             + "  ·  Y " + _yV + "  ·  * " + _pV;
+      } else {
+        hint = "V peek  ·  C copy";
+      }
       ctx.fillText(hint, cx, y + tipH - 5);
     } else if (dwell >= this.STAGE2_MS - 200) {
       // Hint that more is coming: a thin progress bar across the bottom
