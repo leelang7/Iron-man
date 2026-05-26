@@ -10243,15 +10243,25 @@ class App:
                 # Iter 199: TIMELINE SCRUBBER nudge RIGHT (newer threshold,
                 # more dimming). Period key, paired with comma.
                 if isinstance(mode, FilesMode):
+                    # Iter 495: tag "(max)" + skip percent-rewrite when
+                    # the clamp held — repeated '.' at 100% was firing
+                    # the same "100% (Yd cutoff)" toast every press
+                    # with no signal that nothing changed. Parity w/
+                    # cam-brightness clamp tag (Iter 156/443) and web
+                    # cam Iter 487.
+                    _prev_ph = mode.timeline_playhead
                     mode.timeline_playhead = min(1.0,
                         mode.timeline_playhead + 0.05)
                     # Iter 430: include cutoff age (see comma-handler).
                     _thr = mode._timeline_threshold()
                     _ag = _format_age(_thr) if _thr else ""
                     _ag_sfx = f"  ({_ag} cutoff)" if _ag else ""
+                    _clamped = (mode.timeline_playhead == _prev_ph
+                                and mode.timeline_playhead >= 0.999)
+                    _max_tag = "  (max)" if _clamped else ""
                     _set_undo_toast(
                         f"timeline: {int(mode.timeline_playhead * 100)}%"
-                        f"{_ag_sfx}")
+                        f"{_ag_sfx}{_max_tag}")
                     SFX.click()
             elif k == ord(';'):
                 # Iter 199: reset the scrubber to off without going via ESC
