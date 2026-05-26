@@ -9108,6 +9108,12 @@ class App:
                             pass
                     if getattr(_leaving, "_handoff_state", None) is not None:
                         _leaving._handoff_state = None
+                    # Iter 451: end any in-flight PaintMode stroke on
+                    # mode exit so returning doesn't extend the same
+                    # stroke across a deliberate tab-switch interrupt.
+                    if (isinstance(_leaving, PaintMode)
+                            and _leaving.current is not None):
+                        _leaving.current = None
                 entering = self.modes[self.mode_i]
                 # Any mode with a refresh() should re-read disk on entry, so
                 # moves done in the OTHER mode (or outside the app) show up
