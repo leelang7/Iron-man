@@ -2557,6 +2557,14 @@ async function pickWorkspace() {
   // clusters restored from Prefs so refreshClustersFromDisk picks up
   // their contents on this attach.
   await _ensureCustomClusterSubs();
+  // Iter 480: reset the auto-lock seeded flag so this fresh workspace
+  // attach treats its first applyAutoLock pass as the BOOT scan (no
+  // toasts for files that were already locked last session). Without
+  // this, every sensitive-ext file in the opened workspace would
+  // toast as "newly auto-locked" via Iter 477 even though they were
+  // already protected pre-session. Same suppression applied to
+  // ejectWorkspace + tryRestoreWorkspace.
+  Files._autoLockSeeded = false;
   // If source is empty, seed a few demo files so the user sees something.
   let count = 0;
   for await (const _e of WS.subs.source.values()) { count++; break; }
@@ -2615,6 +2623,10 @@ async function ejectWorkspace() {
   }
   // Clear caches that referenced the disposed handle's files.
   _META.clear();
+  // Iter 480: reset auto-lock seeded flag so the demo-files reset
+  // doesn't toast for whatever happened to be sensitive-ext in the
+  // demo set (matches pickWorkspace + tryRestoreWorkspace).
+  Files._autoLockSeeded = false;
   Files.applySort();
   if (Orbit.initialized) Orbit.rebuildNodes();
   if (Topo.initialized)  Topo.rebuildNodes();
@@ -2679,6 +2691,9 @@ async function tryRestoreWorkspace() {
     // Iter 299: same custom-cluster subdir materialization on the
     // tryRestoreWorkspace path.
     await _ensureCustomClusterSubs();
+    // Iter 480: silent restore is also a "boot scan" event — files
+    // already locked last session shouldn't toast as new.
+    Files._autoLockSeeded = false;
     await refreshClustersFromDisk();
     statusEl.textContent = "ws: " + (WS.handle.name || "/");
     setWorkspaceBadge(WS.handle.name || "/");
