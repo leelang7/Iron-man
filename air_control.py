@@ -5045,7 +5045,14 @@ class FilesMode:
         _bs = _cluster_bounce_scale("source", len(self.source_files))
         text(img, sub, (32, 128), 0.40 * _bs, C["muted"], 1)
         # Sort mode badge on the right of the source header.
-        sort_label = f"sort {self.sort_mode}"
+        # Iter 461: append a direction arrow so the badge is self-
+        # explanatory ('sort size v' = descending = largest first,
+        # 'sort name ^' = ascending A-Z). cv2 limited to ASCII glyphs
+        # in putText so "^" / "v" are the readable stand-ins for the
+        # web's true ↑ / ↓. The X-key toast already announces the
+        # direction (Iter 390); this surfaces it at-rest too.
+        _sort_arrow = "^" if self.sort_mode == "name" else "v"
+        sort_label = f"sort {self.sort_mode} {_sort_arrow}"
         (sw, _), _ = cv2.getTextSize(sort_label, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
         text(img, sort_label,
              (self.SOURCE_RECT[2] - 14 - sw, 108),

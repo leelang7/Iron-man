@@ -5711,10 +5711,17 @@ const Files = {
       }
     }
     // Sort mode badge on the right of the header.
+    // Iter 461: append a direction arrow so the badge is self-
+    // explanatory ('sort size ↓' = descending = largest first,
+    // 'sort name ↑' = ascending A-Z). The X-key toast already
+    // announces the direction (Iter 390); this surfaces it at-rest
+    // too. Parity w/ cv2 (which falls back to "^" / "v" ASCII).
     ctx.fillStyle = "#ffd07c";
     ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.textAlign = "right";
-    ctx.fillText("sort " + this.sortMode, r.x2 - 14, r.y1 + 26);
+    const _sortArrow = this.sortMode === "name" ? " ↑" : " ↓";
+    ctx.fillText("sort " + this.sortMode + _sortArrow,
+                 r.x2 - 14, r.y1 + 26);
     // Iter 176: tag-count badge above the sort label, only when any
     // source files are tagged. Lets the user see batch size without
     // having to scan all rows for the cyan ring.
