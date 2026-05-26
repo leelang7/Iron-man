@@ -4521,8 +4521,22 @@ const HoverTip = {
     } else if (dwell >= this.STAGE2_MS - 200) {
       // Hint that more is coming: a thin progress bar across the bottom
       // edge of the tip showing the dwell crawling toward stage 2.
+      // Iter 484: tint by EXT color so the bar previews the content's
+      // family before the stage-2 fetch resolves — small ambient cue
+      // that pairs with the left-edge stripe of the tip.
       const pct = Math.min(1, (dwell - (this.STAGE2_MS - 200)) / 200);
-      ctx.fillStyle = "rgba(124, 214, 255, 0.55)";
+      const _bc = EXT_COLOR(ext) || "#7cd6ff";
+      // Hex -> rgba(55%) so the bar stays subtle.
+      let _br = "rgba(124, 214, 255, 0.55)";
+      if (_bc.length === 7 && _bc[0] === "#") {
+        const _r = parseInt(_bc.slice(1, 3), 16);
+        const _g = parseInt(_bc.slice(3, 5), 16);
+        const _b = parseInt(_bc.slice(5, 7), 16);
+        if (!Number.isNaN(_r)) {
+          _br = `rgba(${_r}, ${_g}, ${_b}, 0.55)`;
+        }
+      }
+      ctx.fillStyle = _br;
       ctx.fillRect(x + 8, y + tipH - 3, (tipW - 16) * pct, 2);
     }
     ctx.restore();
