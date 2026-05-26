@@ -9460,8 +9460,19 @@ class App:
                 # scrub before falling through to text input state.
                 if (isinstance(mode, FilesMode)
                         and mode.timeline_playhead > 0):
+                    # Iter 452: capture the cutoff age BEFORE clearing
+                    # so the toast tells user what threshold they just
+                    # turned off ("timeline: off (was 3d)").
+                    try:
+                        _thr_esc = mode._timeline_threshold()
+                        _age_esc = (_format_age(_thr_esc)
+                                    if _thr_esc else "")
+                    except Exception:
+                        _age_esc = ""
                     mode.timeline_playhead = 0.0
-                    _set_undo_toast("timeline: off")
+                    _set_undo_toast(
+                        f"timeline: off (was {_age_esc})"
+                        if _age_esc else "timeline: off")
                     consumed = True
                 # Iter 180: a committed-but-still-active F filter (the user
                 # pressed Enter to release the input but the buffer is still
@@ -9836,8 +9847,19 @@ class App:
                 # (which would also clear filter/tags as part of the
                 # layered cancel chain).
                 if isinstance(mode, FilesMode) and mode.timeline_playhead > 0:
+                    # Iter 452: name the cutoff age being cleared so
+                    # the toast confirms what the ';' just turned off
+                    # (parity w/ ESC path above).
+                    try:
+                        _thr_sc = mode._timeline_threshold()
+                        _age_sc = (_format_age(_thr_sc)
+                                   if _thr_sc else "")
+                    except Exception:
+                        _age_sc = ""
                     mode.timeline_playhead = 0.0
-                    _set_undo_toast("timeline: off")
+                    _set_undo_toast(
+                        f"timeline: off (was {_age_sc})"
+                        if _age_sc else "timeline: off")
                     SFX.click()
             elif k in (ord('e'), ord('E')):
                 # Iter 236: toggle EYE GAZE crosshair. Pulls face mesh
