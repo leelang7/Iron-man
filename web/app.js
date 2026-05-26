@@ -10829,7 +10829,13 @@ addEventListener("keydown", async (e) => {
       if (navigator.canShare && navigator.canShare(data)) {
         try {
           await navigator.share(data);
-          Toasts.push("shared: " + hit.file, "#a0ff7c", 1500);
+          // Iter 470: include payload size so user sees what just
+          // went out via the OS share sheet — matches download / beam
+          // / copy byte-context (Iter 423/415/424).
+          const _shsz = (f && f.size != null)
+            ? "  ·  " + formatSize(f.size) : "";
+          Toasts.push("shared: " + hit.file + _shsz,
+                      "#a0ff7c", 1500);
         } catch (err) {
           // User cancelled the share sheet is also an AbortError; treat
           // that quietly. Other errors get surfaced.
@@ -10873,13 +10879,26 @@ addEventListener("keydown", async (e) => {
     // everything. The _DEMO_FILES snapshot is the same one used by
     // Shift+O eject in Iter 67.
     if (!WS.handle) {
+      // Iter 470: count files restored and surface them in the toast
+      // ('demo files restored: 5 across 4 clusters') so user sees the
+      // restore did something. Previously a silent count made the
+      // toast feel like a confirmation without payload.
+      let _resN = 0;
+      let _resC = 0;
       for (const c of CLUSTER_DEFS) {
-        c.files = (_DEMO_FILES[c.name] || []).slice();
+        const _src = (_DEMO_FILES[c.name] || []);
+        c.files = _src.slice();
+        if (_src.length) { _resN += _src.length; _resC++; }
       }
       Files.applySort();
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
-      Toasts.push("demo files restored", "#ffd07c", 1200);
+      const _resSfx = _resN
+        ? ": " + _resN + " across " + _resC + " cluster"
+          + (_resC === 1 ? "" : "s")
+        : "";
+      Toasts.push("demo files restored" + _resSfx,
+                  "#ffd07c", 1300);
     } else {
       // Iter 144: feedback for the no-demo path so R isn't silent in a
       // real workspace. Camera reset + layout re-scatter still happened.
