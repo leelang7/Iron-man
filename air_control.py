@@ -5363,10 +5363,25 @@ class FilesMode:
         # — "* 3 pinned". Skipped when no rows are pinned to keep
         # the header uncluttered.
         if self.pinned:
-            pin_n = sum(1 for p in self.source_files
-                        if p.name in self.pinned)
+            pin_n = 0
+            # Iter 459: also sum bytes of live pinned rows so the chip
+            # reads '* 3 pinned * 4.2 MB' — extends Iter 458 byte-
+            # context arc to the pinned badge. Quiet skip on any stat
+            # failure (standard guard). Parity w/ web.
+            _pb = 0
+            _pb_ok = True
+            for _pp in self.source_files:
+                if _pp.name in self.pinned:
+                    pin_n += 1
+                    if _pb_ok:
+                        try:
+                            _pb += _pp.stat().st_size
+                        except Exception:
+                            _pb_ok = False
             if pin_n:
-                pin_label = f"* {pin_n} pinned"
+                _pb_sfx = (f" * {_format_bytes(_pb)}"
+                           if _pb_ok and _pb > 0 else "")
+                pin_label = f"* {pin_n} pinned{_pb_sfx}"
                 (pw, _), _ = cv2.getTextSize(
                     pin_label, cv2.FONT_HERSHEY_DUPLEX, 0.40, 1)
                 pn_x1 = chip_x

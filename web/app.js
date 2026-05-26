@@ -5744,11 +5744,28 @@ const Files = {
     // Parity w/ cv2 352.
     if (this.pinned && this.pinned.size > 0) {
       let pinN = 0;
-      for (const f of src.files) if (this.pinned.has(f)) pinN++;
+      // Iter 459: also sum bytes of live pinned rows so the chip reads
+      // '★ 3 pinned · 4.2 MB' — extends Iter 458's byte-context arc to
+      // the pinned badge. Quiet skip when any _META missing (standard
+      // guard). Parity w/ cv2.
+      let _pb = 0;
+      let _pbOK = true;
+      for (const f of src.files) {
+        if (this.pinned.has(f)) {
+          pinN++;
+          if (_pbOK) {
+            const _pm = _META.get("source/" + f);
+            if (_pm && _pm.size != null) _pb += _pm.size;
+            else _pbOK = false;
+          }
+        }
+      }
       if (pinN > 0) {
         ctx.fillStyle = "#7cd6ff";
         ctx.font = "600 10px 'JetBrains Mono', monospace";
-        const pnLabel = "★ " + pinN + " pinned";
+        const _pbSfx = (_pbOK && _pb > 0)
+          ? "  ·  " + formatSize(_pb) : "";
+        const pnLabel = "★ " + pinN + " pinned" + _pbSfx;
         let pnY = r.y1 + 42;
         if (this.tagged.size > 0) pnY += 14;
         if (this.locked.size > 0) pnY += 14;
