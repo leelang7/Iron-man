@@ -10598,12 +10598,22 @@ addEventListener("keydown", async (e) => {
       Toasts.push("tag: source files only", "#888", 1100);
       SFX.click(); return;
     }
-    if (Files.tagged.has(hit.file)) Files.tagged.delete(hit.file);
+    // Iter 465: name the file + include size + show running total —
+    // mirrors the pin/lock toast shape (Iter 463/464) so all three
+    // single-row toggles read consistently. Previously "1 file tagged"
+    // was vague — couldn't tell WHICH file flipped on a multi-hover
+    // session and didn't carry weight context.
+    const _wasTagged = Files.tagged.has(hit.file);
+    if (_wasTagged) Files.tagged.delete(hit.file);
     else Files.tagged.add(hit.file);
+    const _tgMeta = _META.get("source/" + hit.file);
+    const _tgSz = (_tgMeta && _tgMeta.size != null)
+      ? "  (" + formatSize(_tgMeta.size) + ")" : "";
+    const _verb = _wasTagged ? "untagged" : "tagged";
     const n = Files.tagged.size;
-    Toasts.push(n ? n + " file" + (n === 1 ? "" : "s") + " tagged"
-                  : "tags cleared",
-                "#7cd6ff", 900);
+    Toasts.push(_verb + " '" + hit.file + "'" + _tgSz
+                + " (total " + n + ")",
+                "#7cd6ff", 1100);
     SFX.click();
   }
   else if (k === "n") {

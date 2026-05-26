@@ -10462,6 +10462,14 @@ class App:
                             "tag: source is empty (Shift+T = all)")
                         SFX.click()
                     else:
+                        # Iter 465: also append file size to the
+                        # single-toggle tag toast so the trio of
+                        # tag/lock/pin reads consistently (pin 463,
+                        # lock 464). Quiet skip on stat failure.
+                        try:
+                            _tgsz = f"  ({file_size_str(hit_path)})"
+                        except Exception:
+                            _tgsz = ""
                         if hit_path in mode.tagged:
                             mode.tagged.discard(hit_path)
                             verb = "untagged"
@@ -10469,7 +10477,8 @@ class App:
                             mode.tagged.add(hit_path)
                             verb = "tagged"
                         _set_undo_toast(
-                            f"{verb} '{hit_path.name}' (total {len(mode.tagged)})")
+                            f"{verb} '{hit_path.name}'{_tgsz} "
+                            f"(total {len(mode.tagged)})")
                         SFX.click()
                 else:
                     # Iter 439: helpful guard in non-FILES (matches
