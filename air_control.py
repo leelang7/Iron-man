@@ -10295,7 +10295,16 @@ class App:
                 # 'paint_' prefix to distinguish them from full-viewport
                 # screenshots.
                 ts = time.strftime("%Y%m%d_%H%M%S")
-                if isinstance(mode, PaintMode):
+                # Iter 488: PAINT branch falls through to full-viewport
+                # screenshot when there are no committed strokes — the
+                # bare canvas would be empty (zeros) and saving it as
+                # paint_TS.png would produce a misleading empty PNG.
+                # Parity w/ web (web's PAINT branch only fires on
+                # strokes.some(s => s.length >= 2)).
+                _has_paint_strokes = (
+                    isinstance(mode, PaintMode)
+                    and any(s and len(s) >= 2 for s in mode.strokes))
+                if isinstance(mode, PaintMode) and _has_paint_strokes:
                     snap_path = FILES_SOURCE / f"paint_{ts}.png"
                     img_to_save = mode.canvas
                     kind_label = "paint"
