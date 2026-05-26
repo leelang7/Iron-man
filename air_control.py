@@ -7056,12 +7056,18 @@ class PaintMode:
                     # Best-effort: any failure (disk full, FILES_SOURCE
                     # missing, imwrite fails) just gets swallowed so
                     # the clear itself always succeeds.
+                    # Iter 489: capture stroke count before wipe so the
+                    # auto-save toast can append it (parity w/ K save
+                    # Iter 474). _pending_autosave used to be just the
+                    # snap_path; now also carries the count.
                     try:
                         ts = time.strftime("%Y%m%d_%H%M%S")
                         FILES_SOURCE.mkdir(parents=True, exist_ok=True)
                         snap_path = FILES_SOURCE / f"paint_{ts}.png"
+                        _sn = sum(1 for s in self.strokes
+                                  if s and len(s) >= 2)
                         if cv2.imwrite(str(snap_path), self.canvas):
-                            self._pending_autosave = snap_path
+                            self._pending_autosave = (snap_path, _sn)
                             try:
                                 push_activity("paint", "source",
                                               [snap_path.name], "move")
@@ -9598,7 +9604,13 @@ class App:
             # without needing to switch modes.
             if isinstance(mode, PaintMode) and getattr(
                     mode, "_pending_autosave", None) is not None:
-                saved = mode._pending_autosave
+                # Iter 489: tuple form (snap_path, stroke_count); fall
+                # back to plain Path for any legacy callers.
+                _ps = mode._pending_autosave
+                if isinstance(_ps, tuple):
+                    saved, _ps_n = _ps
+                else:
+                    saved, _ps_n = _ps, 0
                 mode._pending_autosave = None
                 for m in self.modes:
                     if hasattr(m, "refresh"):
@@ -9613,10 +9625,17 @@ class App:
                 # palm-clear destructive gesture confirms how much
                 # canvas state was preserved before wipe. Parity w/
                 # Iter 394's manual K-save toast.
+                # Iter 489: also append stroke count captured before
+                # the wipe (parity w/ K save toast Iter 474).
                 try:
                     _ssz = file_size_str(saved)
+                    _stsfx = (
+                        f", {_ps_n} stroke"
+                        + ("" if _ps_n == 1 else "s")
+                        if _ps_n else "")
                     _set_undo_toast(
-                        f"paint auto-saved {saved.name} ({_ssz})")
+                        f"paint auto-saved {saved.name} "
+                        f"({_ssz}{_stsfx})")
                 except Exception:
                     _set_undo_toast(f"paint auto-saved {saved.name}")
             mode.draw(img, hands, pinch_pos)
