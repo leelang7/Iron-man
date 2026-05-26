@@ -2118,8 +2118,13 @@ async function undoLast() {
     const _trSuffix = (_trBytesOK && _trBytes > 0)
       ? " (" + formatSize(_trBytes) + ")"
       : "";
+    // Iter 468: append "+N queued" when stack still has ops after
+    // this pop so user can plan a bulk Shift+Z bail-out without
+    // scanning Stats Z cell. Silent on the last undo (no clutter).
+    const _qd = UndoStack.items.length > 0
+      ? "  · +" + UndoStack.items.length + " queued" : "";
     Toasts.push("undo: restored " + op.files.length + " from trash"
-                + _trSuffix,
+                + _trSuffix + _qd,
                 op.from.color);
     ActivityLog.push("trash", op.from.name, op.files, "move");
     if (WS.handle) enqueueOp("undo-trash", async () => {
@@ -2155,8 +2160,12 @@ async function undoLast() {
     const _rbSuffix = (_restoreBytesOK && _restoreBytes > 0)
       ? " (" + formatSize(_restoreBytes) + ")"
       : "";
+    // Iter 468: same "+N queued" tail as the trash-undo branch above.
+    const _qd = UndoStack.items.length > 0
+      ? "  · +" + UndoStack.items.length + " queued" : "";
     Toasts.push("undo: " + (op.files.length > 1 ? op.files.length + " files" : op.files[0]) +
-                "  ->  " + op.from.name + _rbSuffix, op.from.color);
+                "  ->  " + op.from.name + _rbSuffix + _qd,
+                op.from.color);
     ActivityLog.push(op.to.name, op.from.name, op.files, "move");
     if (WS.handle) enqueueOp("undo-move", async () => {
       for (const f of op.files) {

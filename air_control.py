@@ -2832,10 +2832,16 @@ def undo_last_move():
         # restored 3 (archive -> source)" instead of just count.
         # Tells the user WHICH move was reversed at a glance.
         # Iter 411: also report bytes restored when known.
+        # Iter 468: append "+N queued" when the undo stack still has
+        # operations after this pop so the user can plan a bulk
+        # Shift+Z bail-out without scanning the Stats Z cell. Stays
+        # silent when this was the last undo (no clutter).
         _bsz = (f", {_format_bytes(restored_bytes)}"
                 if restored_bytes > 0 else "")
+        _qd = (f"  · +{len(_UNDO_STACK)} queued"
+               if _UNDO_STACK else "")
         return (f"undo: restored {restored}{_bsz} "
-                f"({_fname} -> {_tname})")
+                f"({_fname} -> {_tname}){_qd}")
     return f"undo failed: {last_err or 'no files left'}"
 
 
