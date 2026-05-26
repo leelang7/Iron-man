@@ -10222,11 +10222,18 @@ class App:
                 # less dimming). Comma key feels naturally directional and
                 # is unused elsewhere. Shift+, = '<' on most layouts.
                 if isinstance(mode, FilesMode):
+                    # Iter 496: tag "(min)" when ',' fires after the
+                    # scrubber is already off — matches the '.' (max)
+                    # tag from Iter 495 so both clamps signal "press
+                    # registered but value didn't move."
+                    _prev_ph = mode.timeline_playhead
                     mode.timeline_playhead = max(0.0,
                         mode.timeline_playhead - 0.05)
                     if mode.timeline_playhead < 0.04:
                         mode.timeline_playhead = 0.0
-                        _set_undo_toast("timeline: off")
+                        _min_tag = ("  (min)"
+                                    if _prev_ph == 0.0 else "")
+                        _set_undo_toast(f"timeline: off{_min_tag}")
                     else:
                         # Iter 430: surface the actual cutoff age
                         # alongside the percentage so the user knows
