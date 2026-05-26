@@ -11197,8 +11197,15 @@ addEventListener("keydown", async (e) => {
     const step = (k === "[") ? -0.10 : +0.10;
     const cur = parseFloat(video.style.opacity || "0.20");
     const next = Math.max(0.05, Math.min(0.95, cur + step));
-    video.style.opacity = next.toFixed(2);
-    Prefs.set("camOpacity", next.toFixed(2));
+    // Iter 487: skip the persisted-write when the clamp held — a key
+    // repeat at min/max was thrashing localStorage with identical
+    // writes every frame. Toast + click still fire so the user sees
+    // the '(min)'/'(max)' tag and knows the press registered. Parity
+    // w/ cv2 Iter 443 brightness clamp skip.
+    if (next !== cur) {
+      video.style.opacity = next.toFixed(2);
+      Prefs.set("camOpacity", next.toFixed(2));
+    }
     // Iter 156: tag '(min)' / '(max)' when the clamp held so the user
     // knows further presses won't move the value.
     let tag = "";
