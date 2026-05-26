@@ -2788,7 +2788,35 @@ function applyAutoLock() {
       next.add(f);
     }
   }
+  // Iter 477: surface NEWLY auto-locked files when the set grows from
+  // its previous state — heuristic-driven locking on import / undo /
+  // beam-in was silent, so a freshly-arrived .env or .key could be
+  // auto-protected without the user noticing. The first call (boot
+  // scan) stays silent via _autoLockSeeded — files already in source
+  // at launch were locked in the previous session too, no event to
+  // announce. Manually-locked additions are skipped so an explicit Y
+  // press isn't double-reported.
+  const prev = Files.locked || new Set();
   Files.locked = next;
+  if (!Files._autoLockSeeded) {
+    Files._autoLockSeeded = true;
+    return;
+  }
+  const newAuto = [];
+  for (const f of next) {
+    if (prev.has(f)) continue;
+    if (Files.manuallyLocked.has(f)) continue;
+    newAuto.push(f);
+  }
+  if (newAuto.length && typeof Toasts !== "undefined") {
+    const _shown = newAuto[0];
+    const _tail = newAuto.length > 1
+      ? "  + " + (newAuto.length - 1) + " more"
+      : "";
+    Toasts.push("auto-locked '" + _shown + "'" + _tail
+                + " (Y to unlock)",
+                "#ffd07c", 1800);
+  }
 }
 
 function _ageBrightness(mtime) {

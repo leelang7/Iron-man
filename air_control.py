@@ -4100,6 +4100,12 @@ class FilesMode:
         # Replacing self.locked entirely (instead of mutating) means
         # files that have left source automatically drop out, no
         # separate cleanup pass needed.
+        # Iter 477: track delta against previous lock set so the user
+        # gets a toast on NEWLY auto-locked files (import / undo /
+        # beam-in arrivals). Boot scan stays silent via the
+        # _autolock_seeded sentinel — files already in source on
+        # launch were locked last session too, no event to announce.
+        prev_locked = self.locked or set()
         new_locked = set()
         for p in self.source_files:
             n = p.name
@@ -4109,6 +4115,18 @@ class FilesMode:
             elif n in self.manually_locked:
                 new_locked.add(p)
         self.locked = new_locked
+        if not getattr(self, "_autolock_seeded", False):
+            self._autolock_seeded = True
+        else:
+            new_auto = [p for p in new_locked
+                        if p not in prev_locked
+                        and p.name not in self.manually_locked]
+            if new_auto:
+                _shown = new_auto[0].name
+                _tail = (f"  + {len(new_auto) - 1} more"
+                         if len(new_auto) > 1 else "")
+                _set_undo_toast(
+                    f"auto-locked '{_shown}'{_tail} (Y to unlock)")
 
     def flash_recv(self, name):
         """Iter 249: register an inbound LAN/BEAM arrival so the source
