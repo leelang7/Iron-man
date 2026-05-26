@@ -9163,8 +9163,11 @@ const History = {
     ctx.fillText("activity history", x + 28, y + 38);
     ctx.fillStyle = "#666";
     ctx.font = "11px 'JetBrains Mono', monospace";
-    ctx.fillText("press L or ? to close   ·   '/' to filter",
-                 x + cardW - 300, y + 38);
+    // Iter 467: list all three close keys (was just "L or ?") — ESC
+    // closes too but was undocumented. Parity w/ the Help-overlay
+    // close-hint refresh above.
+    ctx.fillText("press L / ? / ESC to close   ·   '/' to filter",
+                 x + cardW - 330, y + 38);
     // Iter 282: filter chip — visible whenever a filter is active OR
     // armed (so the caret has somewhere to live during typing).
     if (this.filter || this.filterActive) {
@@ -9349,7 +9352,12 @@ const Help = {
     ctx.fillText("air-control — reference", x + 28, y + 38);
     ctx.fillStyle = "#666";
     ctx.font = "11px 'JetBrains Mono', monospace";
-    ctx.fillText("press ? or H to close", x + cardW - 200, y + 38);
+    // Iter 467: list all three close keys (was just "? or H") — ESC
+    // also closes but was undocumented in the hint, sending users
+    // hunting for the modal-dismiss key. Parity w/ cv2 (which already
+    // surfaces 4: '? / H / / / Esc'; web's '/' is mute-only, so 3).
+    ctx.fillText("press ? / H / ESC to close",
+                 x + cardW - 230, y + 38);
 
     // Two-column layout
     const colW = (cardW - 80) / 2;
