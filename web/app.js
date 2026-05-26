@@ -9365,8 +9365,16 @@ addEventListener("keydown", async (e) => {
   // Triggered by 'F' in FILES mode; Esc clears+closes; Backspace removes.
   if (Files.filterActive) {
     if (e.key === "Escape") {
+      // Iter 453: surface the filter text that was just cleared so
+      // ESC confirms what state got dropped. Silent if filter was
+      // empty (user just opened F and bailed). Parity w/ cv2 453.
+      const _wasIn = Files.filter;
       Files.filterActive = false;
       Files.filter = "";
+      if (_wasIn) {
+        Toasts.push("filter cleared (was '" + _wasIn + "')",
+                    "#888", 1200);
+      }
       SFX.click();
       e.preventDefault();
       return;
@@ -9455,7 +9463,15 @@ addEventListener("keydown", async (e) => {
     // it's currently filtering. Sits between lasso and filter so a
     // single ESC clears the scrub before falling through to text.
     if (Timeline.playhead > 0) { Timeline.reset(); consumed = true; }
-    if (Files.filter)    { Files.filter = ""; consumed = true; }
+    if (Files.filter)    {
+      // Iter 453: surface the filter text that was cleared (parity
+      // w/ filter-input ESC above + cv2).
+      const _wfOuter = Files.filter;
+      Files.filter = "";
+      Toasts.push("filter cleared (was '" + _wfOuter + "')",
+                  "#888", 1200);
+      consumed = true;
+    }
     if (Files.tagged.size) { Files.tagged.clear(); consumed = true; }
     // Iter 264: cancel an active auto-sort dry-run BEFORE the trash
     // confirm block — ESC during a dry-run should pop the preview

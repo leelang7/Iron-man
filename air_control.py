@@ -9414,8 +9414,16 @@ class App:
                     and isinstance(mode, FilesMode)
                     and mode.filter_active):
                 if k == 27:                       # Esc: clear + close
+                    # Iter 453: also surface the filter text here for
+                    # consistency w/ outer ESC chain. Silent if filter
+                    # was empty (user just opened F and bailed —
+                    # nothing to confirm clearing).
+                    _was_in = mode.filter
                     mode.filter = ""
                     mode.filter_active = False
+                    if _was_in:
+                        _set_undo_toast(
+                            f"filter cleared (was '{_was_in}')")
                     SFX.click()
                     continue
                 if k in (13, 10):                 # Enter: keep filter, exit input
@@ -9480,9 +9488,14 @@ class App:
                 # Drop it BEFORE the grab-cancel branch so a stray ESC clears
                 # the filter first instead of jumping straight to grab.
                 if isinstance(mode, FilesMode) and mode.filter:
+                    # Iter 453: surface the filter text that was just
+                    # cleared so the ESC confirms what state got
+                    # dropped (parity w/ Iter 452 timeline-off recall).
+                    _was_filter = mode.filter
                     mode.filter = ""
                     mode.filter_active = False
-                    _set_undo_toast("filter cleared")
+                    _set_undo_toast(
+                        f"filter cleared (was '{_was_filter}')")
                     consumed = True
                 # Iter 185: ESC also drops any tagged batch. Sits between
                 # filter and grab in the layered cancel — a user with both
