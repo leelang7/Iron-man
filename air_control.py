@@ -9082,6 +9082,18 @@ class App:
                             _leaving.grabbed_bonus = []
                     if getattr(_leaving, "dragging", None) is not None:
                         _leaving.dragging = None
+                # Iter 449: also tear down cluster-draw state on mode
+                # exit. An armed/in-flight draw belonging to FILES has
+                # no meaning in ORBIT/etc, and returning to FILES with
+                # a half-drawn rect would render a ghost rectangle
+                # over whatever the user just navigated to.
+                if (_CLUSTER_DRAW["armed"]
+                        or _CLUSTER_DRAW["drawing"]):
+                    _CLUSTER_DRAW["armed"] = False
+                    _CLUSTER_DRAW["drawing"] = False
+                    _CLUSTER_DRAW["start"] = None
+                    _CLUSTER_DRAW["end"] = None
+                    _CLUSTER_DRAW["drawing_hand"] = None
                 entering = self.modes[self.mode_i]
                 # Any mode with a refresh() should re-read disk on entry, so
                 # moves done in the OTHER mode (or outside the app) show up

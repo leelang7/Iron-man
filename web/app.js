@@ -2436,6 +2436,19 @@ function setModeIdx(i) {
     if (typeof Orbit !== "undefined" && Orbit.grab) Orbit.grab = null;
     if (typeof Topo  !== "undefined" && Topo.grab)  Topo.grab  = null;
   } catch (_) {}
+  // Iter 449: also tear down cluster-draw state on mode exit. An
+  // armed/in-flight draw belongs to FILES; returning would render a
+  // ghost rect over wherever the user navigated to. Parity w/ cv2.
+  try {
+    if (typeof ClusterDraw !== "undefined"
+        && (ClusterDraw.armed || ClusterDraw.drawing)) {
+      ClusterDraw.armed = false;
+      ClusterDraw.drawing = false;
+      ClusterDraw.start = null;
+      ClusterDraw.end = null;
+      ClusterDraw.drawingHand = null;
+    }
+  } catch (_) {}
   TabSlide.fromIdx = modeIdx;
   TabSlide.toIdx = i;
   TabSlide.t0 = performance.now();
