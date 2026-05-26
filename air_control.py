@@ -10326,6 +10326,16 @@ class App:
                         SFX.click()
                     else:
                         n = hit_path.name
+                        # Iter 463: also append the file's size to the
+                        # pin/unpin toast so user sees what they just
+                        # pinned with weight context — helps recall
+                        # ("oh that 4 MB log") and extends the byte-
+                        # context arc to the pin toast layer. Quiet
+                        # skip on stat failure. Parity w/ web.
+                        try:
+                            _psz = f"  ({file_size_str(hit_path)})"
+                        except Exception:
+                            _psz = ""
                         if n in mode.pinned:
                             mode.pinned.discard(n)
                             # Iter 391: include the new total in the
@@ -10334,13 +10344,15 @@ class App:
                             # source header pin chip.
                             _tot = len(mode.pinned)
                             _set_undo_toast(
-                                f"unpinned '{n}' ({_tot} total)"
-                                if _tot else f"unpinned '{n}'")
+                                f"unpinned '{n}'{_psz} ({_tot} total)"
+                                if _tot
+                                else f"unpinned '{n}'{_psz}")
                         else:
                             mode.pinned.add(n)
                             _tot = len(mode.pinned)
                             _set_undo_toast(
-                                f"pinned '{n}' to top ({_tot} total)")
+                                f"pinned '{n}'{_psz} "
+                                f"to top ({_tot} total)")
                         _PREFS["pinned"] = sorted(mode.pinned)
                         prefs_save(_PREFS)
                         # Re-sort so the pin takes visible effect now.

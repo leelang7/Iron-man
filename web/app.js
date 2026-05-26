@@ -10272,6 +10272,13 @@ addEventListener("keydown", async (e) => {
       Toasts.push("pin: source is empty", "#888", 1100);
       SFX.click(); return;
     }
+    // Iter 463: also append the file's size to the pin/unpin toast so
+    // the user sees "what I just pinned" with weight context. Helps
+    // recall ("oh that 4 MB log") and parity-extends the byte-context
+    // arc to the pin toast layer. Quiet skip when _META missing.
+    const _pinMeta = _META.get("source/" + hit.file);
+    const _pinSz = (_pinMeta && _pinMeta.size != null)
+      ? "  (" + formatSize(_pinMeta.size) + ")" : "";
     if (Files.pinned.has(hit.file)) {
       Files.pinned.delete(hit.file);
       // Iter 391: include total-pinned count so a user batch-pinning
@@ -10279,12 +10286,12 @@ addEventListener("keydown", async (e) => {
       // header pin chip. Parity w/ cv2 391.
       const _t = Files.pinned.size;
       Toasts.push(_t
-        ? "unpinned '" + hit.file + "' (" + _t + " total)"
-        : "unpinned '" + hit.file + "'",
+        ? "unpinned '" + hit.file + "'" + _pinSz + " (" + _t + " total)"
+        : "unpinned '" + hit.file + "'" + _pinSz,
         "#888", 1200);
     } else {
       Files.pinned.add(hit.file);
-      Toasts.push("pinned '" + hit.file + "' to top ("
+      Toasts.push("pinned '" + hit.file + "'" + _pinSz + " to top ("
                   + Files.pinned.size + " total)",
                   "#ffd07c", 1200);
     }
