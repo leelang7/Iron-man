@@ -9186,13 +9186,35 @@ const History = {
     // close-hint refresh above.
     ctx.fillText("press L / ? / ESC to close   ·   '/' to filter",
                  x + cardW - 330, y + 38);
+    // Iter 282: apply filter — substring match (case-insensitive) on
+    // any filename in the row, or on from/to cluster names. Empty
+    // filter shows everything. Hoisted ABOVE the chip render so the
+    // chip can append a live (N/M) count (Iter 475, parity w/ source
+    // filter chip Iter 456).
+    const f = this.filter;
+    const allItems = ActivityLog.items;
+    const items = f
+      ? allItems.filter(it =>
+          (it.fromName || "").toLowerCase().includes(f) ||
+          (it.toName || "").toLowerCase().includes(f) ||
+          (it.files || []).some(fn => (fn || "").toLowerCase().includes(f)))
+      : allItems;
+
     // Iter 282: filter chip — visible whenever a filter is active OR
     // armed (so the caret has somewhere to live during typing).
     if (this.filter || this.filterActive) {
       const caret = (this.filterActive
                      && (Math.floor(performance.now() / 500) % 2 === 0))
                   ? "_" : "";
-      const chip = "filter: " + this.filter + caret;
+      // Iter 475: append live "(N/M)" narrowing count after caret so
+      // user sees how many history rows survived the filter without
+      // scanning. Parity w/ source filter chip (Iter 456). Skipped on
+      // empty buffer (N==M is noise).
+      let _hf = "";
+      if (this.filter) {
+        _hf = " (" + items.length + "/" + allItems.length + ")";
+      }
+      const chip = "filter: " + this.filter + caret + _hf;
       ctx.font = "11px 'JetBrains Mono', monospace";
       const cw = ctx.measureText(chip).width;
       ctx.fillStyle = "rgba(124, 214, 255, 0.12)";
@@ -9203,18 +9225,6 @@ const History = {
       ctx.fillStyle = "#7cd6ff";
       ctx.fillText(chip, x + 36, y + 64);
     }
-
-    // Iter 282: apply filter — substring match (case-insensitive) on
-    // any filename in the row, or on from/to cluster names. Empty
-    // filter shows everything.
-    const f = this.filter;
-    const allItems = ActivityLog.items;
-    const items = f
-      ? allItems.filter(it =>
-          (it.fromName || "").toLowerCase().includes(f) ||
-          (it.toName || "").toLowerCase().includes(f) ||
-          (it.files || []).some(fn => (fn || "").toLowerCase().includes(f)))
-      : allItems;
     if (!items.length) {
       ctx.fillStyle = "#888";
       ctx.font = "12px 'JetBrains Mono', monospace";
