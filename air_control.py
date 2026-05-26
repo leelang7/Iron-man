@@ -8849,7 +8849,14 @@ class App:
             if isinstance(mode, GraphMode):
                 return len(mode.nodes)
             if isinstance(mode, PaintMode):
-                return len(mode.strokes)
+                # Iter 482: count only committed strokes (>=2 samples)
+                # so a freshly-started stroke that's still 1 sample
+                # long doesn't inflate the badge, AND so the badge
+                # value matches what a K save would actually persist
+                # (both K save Iter 474 + paint_save Iter 117 filter
+                # the same way). Parity w/ web Iter 481.
+                return sum(1 for _s in mode.strokes
+                           if _s and len(_s) >= 2)
         except (AttributeError, TypeError):
             return None
         return None
