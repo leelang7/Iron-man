@@ -2427,6 +2427,15 @@ function setModeIdx(i) {
   // (dwell-on-current-tab and rapid auto-jumps were re-entering this
   // and thrashing localStorage with identical writes). Parity w/ cv2.
   if (i === modeIdx) return;
+  // Iter 448: clear grab state on the LEAVING mode so a mid-pinch
+  // tab switch doesn't leave a dangling carry that re-engages on
+  // return at a stale drag position. Covers Files (2D) and Orbit /
+  // Topo (3D) grab states.
+  try {
+    if (typeof Files !== "undefined" && Files.grab) Files.grab = null;
+    if (typeof Orbit !== "undefined" && Orbit.grab) Orbit.grab = null;
+    if (typeof Topo  !== "undefined" && Topo.grab)  Topo.grab  = null;
+  } catch (_) {}
   TabSlide.fromIdx = modeIdx;
   TabSlide.toIdx = i;
   TabSlide.t0 = performance.now();

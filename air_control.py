@@ -9065,6 +9065,23 @@ class App:
             tab_bar = self._update_tabs(hands)
 
             if self.mode_i != self._prev_mode_i:
+                # Iter 448: clear grab state on the LEAVING mode so a
+                # mid-pinch tab/1-9 switch doesn't leave a dangling
+                # carry that re-engages on return (potentially dropping
+                # the carried file at a stale drag_pos when hands have
+                # moved). Also clears OrbitMode 3D node drag state.
+                if self._prev_mode_i >= 0:
+                    _leaving = self.modes[self._prev_mode_i]
+                    if getattr(_leaving, "grabbed_path", None) is not None:
+                        _leaving.grabbed_path = None
+                        _leaving.grabbed_from = None
+                        _leaving.grabbed_by = None
+                        _leaving.drag_pos = None
+                        _leaving.drag_vel = None
+                        if hasattr(_leaving, "grabbed_bonus"):
+                            _leaving.grabbed_bonus = []
+                    if getattr(_leaving, "dragging", None) is not None:
+                        _leaving.dragging = None
                 entering = self.modes[self.mode_i]
                 # Any mode with a refresh() should re-read disk on entry, so
                 # moves done in the OTHER mode (or outside the app) show up
