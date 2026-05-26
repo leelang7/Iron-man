@@ -10044,12 +10044,25 @@ class App:
                 # the rectangle pen; release commits to _USER_CLUSTERS
                 # + persists in _PREFS. ESC cancels arm/draw.
                 if isinstance(mode, FilesMode):
-                    _CLUSTER_DRAW["armed"] = not _CLUSTER_DRAW["armed"]
-                    if _CLUSTER_DRAW["armed"]:
-                        _set_undo_toast(
-                            "cluster-draw armed - pinch + drag in empty space")
+                    # Iter 447: a mid-draw + press should CANCEL the
+                    # in-flight rect, not silently toggle armed off
+                    # while letting the release still commit the
+                    # already-drawn rectangle. Three-state machine:
+                    # drawing → cancel, armed → disarm, idle → arm.
+                    if _CLUSTER_DRAW["drawing"]:
+                        _CLUSTER_DRAW["drawing"] = False
+                        _CLUSTER_DRAW["armed"] = False
+                        _CLUSTER_DRAW["start"] = None
+                        _CLUSTER_DRAW["end"] = None
+                        _CLUSTER_DRAW["drawing_hand"] = None
+                        _set_undo_toast("cluster-draw cancelled")
                     else:
-                        _set_undo_toast("cluster-draw off")
+                        _CLUSTER_DRAW["armed"] = not _CLUSTER_DRAW["armed"]
+                        if _CLUSTER_DRAW["armed"]:
+                            _set_undo_toast(
+                                "cluster-draw armed - pinch + drag in empty space")
+                        else:
+                            _set_undo_toast("cluster-draw off")
                     SFX.click()
                 else:
                     _set_undo_toast(

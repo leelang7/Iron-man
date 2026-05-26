@@ -10073,12 +10073,25 @@ addEventListener("keydown", async (e) => {
                   "#888", 1100);
       SFX.click(); return;
     }
-    ClusterDraw.armed = !ClusterDraw.armed;
-    if (ClusterDraw.armed) {
-      Toasts.push("cluster-draw armed - drag a rect (ESC cancels)",
-                  "#ff7cd6", 2200);
+    // Iter 447: mid-draw + press should CANCEL the in-flight rect,
+    // not silently flip armed off while leaving the release to still
+    // commit the already-drawn rectangle. Three-state machine:
+    // drawing → cancel, armed → disarm, idle → arm. Parity w/ cv2.
+    if (ClusterDraw.drawing) {
+      ClusterDraw.drawing = false;
+      ClusterDraw.armed = false;
+      ClusterDraw.start = null;
+      ClusterDraw.end = null;
+      ClusterDraw.drawingHand = null;
+      Toasts.push("cluster-draw cancelled", "#888", 900);
     } else {
-      Toasts.push("cluster-draw off", "#888", 900);
+      ClusterDraw.armed = !ClusterDraw.armed;
+      if (ClusterDraw.armed) {
+        Toasts.push("cluster-draw armed - drag a rect (ESC cancels)",
+                    "#ff7cd6", 2200);
+      } else {
+        Toasts.push("cluster-draw off", "#888", 900);
+      }
     }
     SFX.click();
     return;
