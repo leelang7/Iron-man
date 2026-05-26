@@ -10383,6 +10383,14 @@ class App:
                         ext = hit_path.suffix.lower()
                         is_sensitive = ext in SENSITIVE_EXTENSIONS
                         was_locked = hit_path in mode.locked
+                        # Iter 464: append file size to the lock/unlock
+                        # toast so user sees what they just protected
+                        # with weight context (parallel to Iter 463 pin
+                        # toast). Quiet skip on stat failure. Parity w/ web.
+                        try:
+                            _lksz = f"  ({file_size_str(hit_path)})"
+                        except Exception:
+                            _lksz = ""
                         if was_locked:
                             # Goal: unlock. Drop from manually_locked; if
                             # the heuristic would re-lock, add to
@@ -10396,8 +10404,9 @@ class App:
                             # count (parity w/ Iter 391 pin pattern).
                             _tot = len(mode.locked)
                             _set_undo_toast(
-                                f"unlocked '{name}' ({_tot} total)"
-                                if _tot else f"unlocked '{name}'")
+                                f"unlocked '{name}'{_lksz} ({_tot} total)"
+                                if _tot
+                                else f"unlocked '{name}'{_lksz}")
                         else:
                             # Goal: lock. Drop from manually_unlocked; if
                             # the heuristic wouldn't auto-lock, add to
@@ -10408,7 +10417,7 @@ class App:
                             mode.locked.add(hit_path)
                             _tot = len(mode.locked)
                             _set_undo_toast(
-                                f"locked '{name}' ({_tot} total)")
+                                f"locked '{name}'{_lksz} ({_tot} total)")
                         # Persist the override sets so the next launch
                         # honours this Y press.
                         _PREFS["manually_locked"] = sorted(

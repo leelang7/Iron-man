@@ -10328,6 +10328,12 @@ addEventListener("keydown", async (e) => {
     const ext = dot >= 0 ? name.slice(dot).toLowerCase() : "";
     const sens = SENSITIVE_EXTENSIONS.has(ext);
     const wasLocked = Files.locked.has(name);
+    // Iter 464: append file size to the lock/unlock toast so the user
+    // sees what they just protected with weight context (parallel to
+    // Iter 463 pin toast). Quiet skip on missing _META.
+    const _lkMeta = _META.get("source/" + name);
+    const _lkSz = (_lkMeta && _lkMeta.size != null)
+      ? "  (" + formatSize(_lkMeta.size) + ")" : "";
     if (wasLocked) {
       Files.manuallyLocked.delete(name);
       if (sens) Files.manuallyUnlocked.add(name);
@@ -10336,14 +10342,14 @@ addEventListener("keydown", async (e) => {
       // surfaces the running count (parity w/ Iter 391 pin pattern).
       const _t = Files.locked.size;
       Toasts.push(_t
-        ? "unlocked '" + name + "' (" + _t + " total)"
-        : "unlocked '" + name + "'",
+        ? "unlocked '" + name + "'" + _lkSz + " (" + _t + " total)"
+        : "unlocked '" + name + "'" + _lkSz,
         "#7cd6ff", 1200);
     } else {
       Files.manuallyUnlocked.delete(name);
       if (!sens) Files.manuallyLocked.add(name);
       Files.locked.add(name);
-      Toasts.push("locked '" + name + "' ("
+      Toasts.push("locked '" + name + "'" + _lkSz + " ("
                   + Files.locked.size + " total)",
                   "#ffd07c", 1200);
     }
