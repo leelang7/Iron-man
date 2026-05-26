@@ -8827,7 +8827,14 @@ function _modeCount(idx) {
       }
       return n;
     }
-    if (idx === 3) return Paint.strokes.length;
+    // Iter 481: only count actual committed strokes (>=2 samples), not
+    // the trailing empty in-progress buffer that Paint.strokes always
+    // carries. Was over-counting by 1 — a fresh PAINT mode entry with
+    // zero strokes still read "1" in the tab badge.
+    if (idx === 3) {
+      return Paint.strokes.reduce(
+        (a, s) => a + (s && s.length >= 2 ? 1 : 0), 0);
+    }
   } catch (e) {
     return null;
   }
