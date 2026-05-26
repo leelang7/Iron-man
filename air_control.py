@@ -5299,7 +5299,26 @@ class FilesMode:
         # in for a freshly-arrived .env / .key.
         chip_x = self.SOURCE_RECT[0] + 24
         if self.tagged:
-            tag_label = f"+{len(self.tagged)} tagged"
+            # Iter 458: append byte total to the tagged chip so user
+            # sees batch-dispatch impact ("+5 tagged · 4.2 MB") without
+            # scanning rows — extends byte-context arc to the badge
+            # layer (commit/dispatch toasts already carry it; this
+            # surfaces it pre-action). Quiet skip when any meta missing
+            # (matches the standard guard elsewhere). Parity w/ web.
+            try:
+                _tb = 0
+                _tb_ok = True
+                for _tp in self.tagged:
+                    try:
+                        _tb += _tp.stat().st_size
+                    except Exception:
+                        _tb_ok = False
+                        break
+                _tb_sfx = (f" * {_format_bytes(_tb)}"
+                           if _tb_ok and _tb > 0 else "")
+            except Exception:
+                _tb_sfx = ""
+            tag_label = f"+{len(self.tagged)} tagged{_tb_sfx}"
             (tw, _), _ = cv2.getTextSize(tag_label, cv2.FONT_HERSHEY_DUPLEX,
                                          0.40, 1)
             tag_x1 = chip_x

@@ -5709,7 +5709,22 @@ const Files = {
     if (this.tagged.size > 0) {
       ctx.fillStyle = "#7cd6ff";
       ctx.font = "600 10px 'JetBrains Mono', monospace";
-      ctx.fillText("◆ " + this.tagged.size + " tagged", r.x2 - 14, r.y1 + 42);
+      // Iter 458: append byte total to the tagged chip so user sees
+      // batch-dispatch impact ("◆ 5 tagged · 4.2 MB") without scanning
+      // rows — extends byte-context arc to the badge layer. Quiet
+      // skip when any _META missing (standard guard). Parity w/ cv2.
+      let _tb = 0;
+      let _tbOK = true;
+      for (const _tn of this.tagged) {
+        const _tm = _META.get("source/" + _tn);
+        if (_tm && _tm.size != null) _tb += _tm.size;
+        else { _tbOK = false; break; }
+      }
+      const _tbSfx = (_tbOK && _tb > 0)
+        ? "  ·  " + formatSize(_tb)
+        : "";
+      ctx.fillText("◆ " + this.tagged.size + " tagged" + _tbSfx,
+                   r.x2 - 14, r.y1 + 42);
     }
     // Iter 219: LOCK count chip on the right header row. Same amber as
     // the DUPLICATE warning halo so the protection palette stays
