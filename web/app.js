@@ -1198,7 +1198,11 @@ const Preview = {
     // Header
     ctx.fillStyle = "#7cd6ff";
     ctx.font = "600 13px 'JetBrains Mono', monospace";
-    const nameTxt = (this.file || "").slice(0, 50);
+    // Iter 497: ellipsis on long-name truncation (was hard 50-char
+    // slice). Matches the activity log row (Iter 379) + auto-lock
+    // toast clamp (Iter 493) + C copy fallback (Iter 494).
+    const _pn = this.file || "";
+    const nameTxt = _pn.length > 50 ? _pn.slice(0, 49) + "…" : _pn;
     ctx.fillText(nameTxt, x + 22, y + 28);
     ctx.fillStyle = "#888";
     ctx.font = "10px 'JetBrains Mono', monospace";
@@ -1214,8 +1218,13 @@ const Preview = {
     // user can identify which row a ≡ marker on this file refers to.
     // Iter 328: append "(+N more)" when the equivalence class has >1
     // other member so the user knows the dup is part of a larger set.
+    // Iter 497: ellipsis on dup-of name truncation (matches header
+    // name fix above).
+    const _pdup = this.dupOf || "";
+    const _pdupShort = _pdup.length > 28
+      ? _pdup.slice(0, 27) + "…" : _pdup;
     const dupSeg = this.dupOf
-      ? "  ·  dup of " + this.dupOf.slice(0, 28)
+      ? "  ·  dup of " + _pdupShort
         + (this.dupCount > 1
             ? "  (+" + (this.dupCount - 1) + " more)" : "")
       : "";
