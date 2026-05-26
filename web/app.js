@@ -10918,7 +10918,13 @@ addEventListener("keydown", async (e) => {
     const { from: cluster, file } = hit;
     if (!WS.handle || !WS.subs[cluster.name]) {
       try { await navigator.clipboard.writeText(file); } catch {}
-      Toasts.push("copied filename (no workspace): " + file.slice(0, 28),
+      // Iter 494: ellipsis on truncation (parity w/ Iter 493 auto-
+      // lock toast pattern; previously the hard 28-char slice left
+      // long names like "veryLongFileNameWithoutAnExtens" looking
+      // arbitrarily chopped). Same fix on the binary branch below.
+      const _shN = file.length > 38
+        ? file.slice(0, 37) + "…" : file;
+      Toasts.push("copied filename (no workspace): " + _shN,
                   "#ffd07c", 1500);
       SFX.click();
       return;
@@ -10950,7 +10956,10 @@ addEventListener("keydown", async (e) => {
                     "#a0ff7c", 1500);
       } else {
         await navigator.clipboard.writeText(file);
-        Toasts.push("copied filename (binary): " + file.slice(0, 28),
+        // Iter 494: ellipsis on truncation (see no-workspace branch above).
+        const _shB = file.length > 38
+          ? file.slice(0, 37) + "…" : file;
+        Toasts.push("copied filename (binary): " + _shB,
                     "#ffd07c", 1500);
       }
     } catch (err) {
