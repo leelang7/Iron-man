@@ -5015,7 +5015,19 @@ class FilesMode:
         # user can see they're in a narrowed view even after Enter-commit.
         if self.filter or self.filter_active:
             caret = "_" if (self.filter_active and (int(time.time() * 2) % 2 == 0)) else ""
-            chip_text = f"filter: {self.filter}{caret}"
+            # Iter 456: append live "(N/M)" narrowing count after caret
+            # when filter has text, so user sees how many rows survived
+            # the filter without scanning the panel. Skipped when buffer
+            # empty (input just opened) since N==M would be noise. The
+            # _zero_match amber already covers N=0; this surfaces the
+            # positive case mid-type so 12-of-47 reads at a glance.
+            if self.filter:
+                _ftot = len(self.source_files)
+                _fvis = len(self.visible_source_files())
+                chip_text = (f"filter: {self.filter}{caret} "
+                             f"({_fvis}/{_ftot})")
+            else:
+                chip_text = f"filter: {self.filter}{caret}"
             (cw_t, _), _ = cv2.getTextSize(chip_text, cv2.FONT_HERSHEY_DUPLEX, 0.42, 1)
             chip_pad = 10
             chip_x1 = self.SOURCE_RECT[2] - 14 - cw_t - chip_pad * 2

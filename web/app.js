@@ -5675,6 +5675,20 @@ const Files = {
         ctx.fillStyle = _accent;
         ctx.fillRect(cx + 18 + tw + 1, cy + 4, 1, 14);
       }
+      // Iter 456: live "(N/M)" narrowing count after the caret so user
+      // sees how many rows survived the filter without scanning the
+      // panel. Skipped when buffer empty (input just opened) since N==M
+      // would be noise. _zeroMatch amber already covers N=0; this
+      // surfaces the positive case mid-type. Parity w/ cv2.
+      if (this.filter) {
+        const _ftot = src.files.length;
+        const _fvis = this.visibleSourceFiles(src).length;
+        const _tw2 = ctx.measureText(this.filter).width;
+        ctx.font = "10px 'JetBrains Mono', monospace";
+        ctx.fillStyle = _zeroMatch ? _accent : "rgba(180,200,210,0.78)";
+        ctx.fillText("(" + _fvis + "/" + _ftot + ")",
+                     cx + 18 + _tw2 + 10, cy + 15);
+      }
     }
     // Sort mode badge on the right of the header.
     ctx.fillStyle = "#ffd07c";
