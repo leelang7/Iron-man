@@ -9094,6 +9094,20 @@ class App:
                     _CLUSTER_DRAW["start"] = None
                     _CLUSTER_DRAW["end"] = None
                     _CLUSTER_DRAW["drawing_hand"] = None
+                # Iter 450: cancel lasso + clear hand-off state on
+                # mode exit too. Re-entering FILES with a lingering
+                # armed lasso would let the very next pinch trigger
+                # a polygon draw the user has already mentally moved
+                # on from; same logic for the hand-off baton.
+                if self._prev_mode_i >= 0:
+                    _leaving = self.modes[self._prev_mode_i]
+                    if hasattr(_leaving, "_cancel_lasso"):
+                        try:
+                            _leaving._cancel_lasso()
+                        except Exception:
+                            pass
+                    if getattr(_leaving, "_handoff_state", None) is not None:
+                        _leaving._handoff_state = None
                 entering = self.modes[self.mode_i]
                 # Any mode with a refresh() should re-read disk on entry, so
                 # moves done in the OTHER mode (or outside the app) show up

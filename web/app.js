@@ -2449,6 +2449,14 @@ function setModeIdx(i) {
       ClusterDraw.drawingHand = null;
     }
   } catch (_) {}
+  // Iter 450: cancel lasso + clear hand-off state on mode exit.
+  // Re-entering FILES with a lingering armed lasso would let the
+  // very next mouse-down trigger a polygon draw the user moved on
+  // from; same for the hand-off baton. Parity w/ cv2.
+  try {
+    if (typeof Lasso !== "undefined") Lasso.cancel();
+    if (typeof Files !== "undefined") Files._handoffState = null;
+  } catch (_) {}
   TabSlide.fromIdx = modeIdx;
   TabSlide.toIdx = i;
   TabSlide.t0 = performance.now();
