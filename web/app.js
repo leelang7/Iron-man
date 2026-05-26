@@ -163,6 +163,7 @@ addEventListener("drop", async (e) => {
   if (e.shiftKey && _BEAM_CH) {
     const lanEndpoint = Prefs.get("lan_endpoint", "");
     let beamed = 0;
+    let beamedBytes = 0;
     let lanOk = 0, lanFail = 0;
     for (const f of files) {
       const buf = await f.arrayBuffer().catch(() => null);
@@ -178,6 +179,11 @@ addEventListener("drop", async (e) => {
           data: buf, from: _BEAM_PEER_ID,
         });
         beamed++;
+        // Iter 483: track outbound bytes so the summary toast carries
+        // the same byte-context arc as the B-key beam (Iter 415),
+        // import (Iter 414), and dispatch (Iter 405). Bytes sourced
+        // from the File object directly — no _META lookup needed.
+        beamedBytes += (f.size || 0);
         try {
           ActivityLog.push("source", "(beam-out)", [f.name], "move");
         } catch (_) {}
@@ -193,8 +199,10 @@ addEventListener("drop", async (e) => {
       }
     }
     const parts = [];
+    const _bbz = beamedBytes > 0
+      ? "  ·  " + formatSize(beamedBytes) : "";
     parts.push("drop-beam: " + beamed + " file"
-               + (beamed === 1 ? "" : "s"));
+               + (beamed === 1 ? "" : "s") + _bbz);
     if (lanOk) parts.push(lanOk + " to LAN");
     if (lanFail) parts.push(lanFail + " LAN-fail");
     Toasts.push(parts.join(" · "),
