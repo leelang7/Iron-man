@@ -9901,9 +9901,32 @@ class App:
                         # web Shift+Z empty path which fires SFX.click).
                         SFX.click()
                     else:
+                        # Iter 469: pre-sum the bytes that will be
+                        # restored across the whole stack so the bulk-
+                        # summary toast reports volume too ('undid 5
+                        # ops, 24.6 MB'). Matches the per-undo byte
+                        # context (Iter 411) at the bulk-drain layer.
+                        # Quietly skipped on any stat failure.
+                        _ub = 0
+                        _ubok = True
+                        for _pairs in _UNDO_STACK:
+                            for _newp, _origp in _pairs:
+                                try:
+                                    if _newp.exists():
+                                        _ub += _newp.stat().st_size
+                                except Exception:
+                                    _ubok = False
+                                    break
+                            if not _ubok:
+                                break
                         while _UNDO_STACK:
                             undo_last_move()
-                        _set_undo_toast(f"undid {depth} op" + ("" if depth == 1 else "s"))
+                        _ubsz = (f", {_format_bytes(_ub)}"
+                                 if _ubok and _ub > 0 else "")
+                        _set_undo_toast(
+                            f"undid {depth} op"
+                            + ("" if depth == 1 else "s")
+                            + _ubsz)
                     if hasattr(mode, "refresh"):
                         try: mode.refresh()
                         except Exception: pass

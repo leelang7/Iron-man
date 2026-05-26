@@ -10929,8 +10929,31 @@ addEventListener("keydown", async (e) => {
         Toasts.push("nothing to undo", "#888", 1200);
         SFX.click();
       } else {
+        // Iter 469: pre-sum bytes that will be restored across the
+        // whole stack so the bulk-summary toast reports volume too
+        // ('undid 5 ops, 24.6 MB'). Each op carries files keyed by
+        // op.to.name (or trashCluster for trash kind) — match the
+        // single-undo paths above. Quiet skip on missing meta.
+        let _bub = 0;
+        let _bubOK = true;
+        const _trashCluster = CLUSTER_DEFS.find(c => c.kind === "trash");
+        for (const _op of UndoStack.items) {
+          const _hostName = _op.kind === "trash"
+            ? (_trashCluster && _trashCluster.name)
+            : _op.to.name;
+          if (!_hostName) { _bubOK = false; break; }
+          for (const _f of _op.files) {
+            const _m = _META.get(_hostName + "/" + _f);
+            if (_m && _m.size != null) _bub += _m.size;
+            else { _bubOK = false; break; }
+          }
+          if (!_bubOK) break;
+        }
         while (UndoStack.size()) await undoLast();
-        Toasts.push("undid " + n + " op" + (n === 1 ? "" : "s"),
+        const _bubSfx = (_bubOK && _bub > 0)
+          ? ", " + formatSize(_bub) : "";
+        Toasts.push("undid " + n + " op" + (n === 1 ? "" : "s")
+                    + _bubSfx,
                     "#a0ff7c", 1500);
       }
     } else {
