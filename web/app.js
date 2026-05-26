@@ -9452,6 +9452,15 @@ function _savePaintLayerToSource(reason) {
   octx.restore();
 
   const prefix = reason ? (reason + " ") : "saved ";
+  // Iter 474: count strokes baked into the PNG so the toast can read
+  // "saved paint_X.png (8.2 KB, 12 strokes)" — surfaces how much
+  // ink-work just got captured. Empty trailing buffer is excluded
+  // (length < 2).
+  const _strokeN = Paint.strokes.reduce(
+    (a, s) => a + (s && s.length >= 2 ? 1 : 0), 0);
+  const _strokeSfx = _strokeN
+    ? ", " + _strokeN + " stroke" + (_strokeN === 1 ? "" : "s")
+    : "";
   off.toBlob(async (blob) => {
     if (!blob) {
       Toasts.push("paint save failed (toBlob null)", "#ff7c8a", 1500);
@@ -9468,7 +9477,7 @@ function _savePaintLayerToSource(reason) {
       // Iter 394: include the written byte size so the confirmation
       // tells the user how big the capture turned out. Parity w/ cv2.
       Toasts.push(prefix + "(demo) " + name
-                  + " (" + formatSize(blob.size) + ")",
+                  + " (" + formatSize(blob.size) + _strokeSfx + ")",
                   "#a0ff7c", 1500);
       // Iter 262: same green-row flash + autoscroll as BEAM-in
       // (Iter 248) so the user sees WHERE the saved file landed in
@@ -9486,7 +9495,7 @@ function _savePaintLayerToSource(reason) {
       if (Orbit.initialized) Orbit.rebuildNodes();
       if (Topo.initialized)  Topo.rebuildNodes();
       Toasts.push(prefix + final
-                  + " (" + formatSize(blob.size) + ")",
+                  + " (" + formatSize(blob.size) + _strokeSfx + ")",
                   "#a0ff7c", 1500);
       try { _flashRecvRow(final); } catch (_) {}
       try { _autoScrollSourceTo(final); } catch (_) {}

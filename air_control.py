@@ -10213,9 +10213,23 @@ class App:
                         # confirmation tells the user how big the
                         # capture turned out (PAINT canvases trend
                         # tiny vs full-viewport screenshots).
+                        # Iter 474: in PAINT mode also append stroke
+                        # count so user sees how much ink-work just
+                        # got captured ('saved paint_X.png (8.2 KB,
+                        # 12 strokes)'). Parity w/ web.
                         try:
                             _sz = file_size_str(snap_path)
-                            _msg = f"saved {snap_path.name} ({_sz})"
+                            if isinstance(mode, PaintMode):
+                                _sn = sum(1 for _s in mode.strokes
+                                          if _s and len(_s) >= 2)
+                                _stsfx = (
+                                    f", {_sn} stroke"
+                                    + ("" if _sn == 1 else "s")
+                                    if _sn else "")
+                                _msg = (f"saved {snap_path.name} "
+                                        f"({_sz}{_stsfx})")
+                            else:
+                                _msg = f"saved {snap_path.name} ({_sz})"
                         except Exception:
                             _msg = f"saved {snap_path.name}"
                         _set_undo_toast(_msg)
