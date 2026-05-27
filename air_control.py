@@ -3290,7 +3290,12 @@ class _Preview:
         rounded_rect(img, (x0, y0), (x0 + cw, y0 + ch),
                      C["accent"], radius=14, thickness=2)
         # Header.
-        name = (self.file_path.name if self.file_path else "?")[:60]
+        # Iter 498: ellipsis on long-name truncation (was hard 60-char
+        # slice) so a deep path reads as truncated rather than
+        # arbitrarily chopped. Parity w/ web Iter 497.
+        _raw_name = self.file_path.name if self.file_path else "?"
+        name = (_raw_name[:59] + "…" if len(_raw_name) > 60
+                else _raw_name)
         text(img, name, (x0 + 22, y0 + 30), 0.6, C["accent"], 2)
         from_label = self.cluster_name or "?"
         sub_bits = [from_label]
@@ -3307,7 +3312,11 @@ class _Preview:
         # > 1 sibling so the user knows the cluster is larger than
         # just the named one. Parity w/ web Iter 328.
         if self.dup_of:
-            seg = f"dup of {self.dup_of[:28]}"
+            # Iter 498: ellipsis on dup-of name truncation (matches
+            # header name fix + web Iter 497).
+            _dup_short = (self.dup_of[:27] + "…"
+                          if len(self.dup_of) > 28 else self.dup_of)
+            seg = f"dup of {_dup_short}"
             if self.dup_count and self.dup_count > 1:
                 seg += f"  (+{self.dup_count - 1} more)"
             sub_bits.append(seg)
