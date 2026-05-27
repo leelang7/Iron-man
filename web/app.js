@@ -1603,7 +1603,11 @@ const Flights = {
       ctx.fillStyle = f.color;
       ctx.font = "9px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
-      ctx.fillText((f.file || "·").slice(0, 12), f.x, f.y + 3);
+      // Iter 513: ellipsis on flight ghost label name truncation
+      // (was hard 12-char slice).
+      const _fl = f.file || "·";
+      const _fls = _fl.length > 12 ? _fl.slice(0, 11) + "…" : _fl;
+      ctx.fillText(_fls, f.x, f.y + 3);
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
     }
@@ -3556,16 +3560,20 @@ function _registerBeamInflight(name, expected) {
     if (!e) return;
     _BEAM_INFLIGHT.delete(key);
     const got = e.acked.size;
+    // Iter 513: ellipsis on beam-ack toast name truncation (was hard
+    // 24-char slice) — closes another web ellipsis-sweep spot.
+    const _bn = e.name || "";
+    const _bns = _bn.length > 24 ? _bn.slice(0, 23) + "…" : _bn;
     if (got >= e.expected) {
       Toasts.push("beam ack: " + got + "/" + e.expected + "  " +
-                  e.name.slice(0, 24),
+                  _bns,
                   "#a0ff7c", 1400);
     } else if (got > 0) {
       Toasts.push("beam ack: " + got + "/" + e.expected + " (partial)  " +
-                  e.name.slice(0, 24),
+                  _bns,
                   "#ffd07c", 1700);
     } else {
-      Toasts.push("beam: no acks for " + e.name.slice(0, 24),
+      Toasts.push("beam: no acks for " + _bns,
                   "#ff7c8a", 1700);
       // Iter 311 / 323: pulse the peer-count chip red so the failure
       // is visible at the HUD level (shared helper with disconnect).
@@ -3869,10 +3877,15 @@ if (_BEAM_CH) {
         toXi = src._x; toYi = src._y;
       }
       const _sender = m.from ? _peerShort(m.from) : "?";
+      // Iter 513: ellipsis on BeamFX label name truncation (was hard
+      // 18-char slice).
+      const _fnL = finalName || "";
+      const _fnLs = _fnL.length > 18
+        ? _fnL.slice(0, 17) + "…" : _fnL;
       BeamFX.emit({
         fromX: W - 40, fromY: 40,
         toX: toXi, toY: toYi,
-        label: _sender + " " + finalName.slice(0, 18),
+        label: _sender + " " + _fnLs,
         dir:   "in",
       });
     } catch (err) {
