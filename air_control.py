@@ -3674,7 +3674,10 @@ class _HoverTip:
                     text(img, ln, (body_x, body_y0 + 12 + i * line_h),
                          0.38, (190, 190, 195), 1)
             elif self.content_kind == "image" and not img_ready:
-                text(img, "decoding image...",
+                # Iter 516: "..." -> "…" for parity with web (which
+                # uses single Unicode ellipsis). cv2's text() helper
+                # uses PIL so Unicode renders cleanly.
+                text(img, "decoding image…",
                      (body_x, body_y0 + 18), 0.38, (140, 140, 140), 1)
             # Iter 203: action hint footer. Contextual — V peek works on
             # any row; T tag + Y lock are source-only.
