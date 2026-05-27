@@ -2923,8 +2923,11 @@ def render_activity(img):
         # Left: file label (truncated)
         flabel = (f"{len(a['files'])} files" if len(a['files']) > 1
                   else a['files'][0])
+        # Iter 503: ellipsis on truncation (matches web Iter 379 + the
+        # Preview header sweep Iter 498). Previously a hard ".." which
+        # was inconsistent with the rest of the truncation polish.
         if len(flabel) > 22:
-            flabel = flabel[:19] + "..."
+            flabel = flabel[:21] + "…"
         fg = (170, 150, 255) if is_trash else (220, 220, 220)
         fg = tuple(int(c * alpha) for c in fg)
         text(img, flabel, (x2 - width + 10, y + 16), 0.40, fg, 1, shadow=False)
