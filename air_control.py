@@ -3368,7 +3368,10 @@ class _Preview:
                 text(img, ln, (bx, by + 14 + i * line_h), 0.42, (220, 220, 220), 1)
             if len(lines) > max_lines:
                 more = len(lines) - max_lines
-                text(img, f"+ {more} more lines",
+                # Iter 504: grammatical singular/plural — "+1 more
+                # line" vs "+N more lines" instead of "+1 more lines".
+                _mw = "line" if more == 1 else "lines"
+                text(img, f"+ {more} more {_mw}",
                      (bx, by + bh - 6), 0.40, (120, 120, 120))
 
 

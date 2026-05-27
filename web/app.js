@@ -1283,7 +1283,11 @@ const Preview = {
       }
       if (lines.length > maxLines) {
         ctx.fillStyle = "#666";
-        ctx.fillText("+ " + (lines.length - maxLines) + " more lines", bx, by + bh - 4);
+        // Iter 504: grammatical singular/plural — "+1 more line" vs
+        // "+N more lines" instead of "+1 more lines".
+        const _ml = lines.length - maxLines;
+        const _mw = _ml === 1 ? "line" : "lines";
+        ctx.fillText("+ " + _ml + " more " + _mw, bx, by + bh - 4);
       }
     } else if (this.kind === "binary") {
       ctx.fillStyle = "#888";
@@ -9398,7 +9402,11 @@ const History = {
     }
     if (items.length > maxRows) {
       ctx.fillStyle = "#666";
-      ctx.fillText("+ " + (items.length - maxRows) + " older entries",
+      // Iter 504: grammatical singular/plural — "+1 older entry" vs
+      // "+N older entries".
+      const _oe = items.length - maxRows;
+      const _ow = _oe === 1 ? "entry" : "entries";
+      ctx.fillText("+ " + _oe + " older " + _ow,
                    x + 28, y + cardH - 22);
     }
   },
