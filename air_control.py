@@ -3635,7 +3635,13 @@ class _HoverTip:
                 break
             display_name = display_name[:-2]
         if display_name != name:
-            display_name = display_name[:-1] + ".."
+            # Iter 508: ellipsis on truncation — cv2's text() uses PIL
+            # so it CAN render Unicode "…" (the cv2.putText Hershey
+            # limitation only affects the text-body content filter
+            # at line 3441, which strips non-ASCII bytes). Matches
+            # trash modal (Iter 147) + Preview header (Iter 498) +
+            # activity log (Iter 503) ellipsis convention.
+            display_name = display_name[:-1] + "…"
         text(img, display_name, (x + 16, y + 22), 0.45, C["fg"], 1)
         text(img, sub, (x + 16, y + 38), 0.38, C["muted"], 1)
         # Iter 192: stage-2 content body. Sits below a divider line under
