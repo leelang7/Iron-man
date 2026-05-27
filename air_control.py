@@ -5675,7 +5675,12 @@ class FilesMode:
                     # fade so a recent arrival stands out among them.
                     chip_ab = self._age_brightness(p)
                     chip_col = tuple(int(c * chip_ab) for c in C["fg"])
-                    text(img, p.name[:24], (cx1 + 38, cy1 + 18), 0.45, chip_col)
+                    # Iter 511: ellipsis on chip name truncation (was
+                    # hard 24-char slice). Closes another mixed-
+                    # convention spot in the cv2 ellipsis sweep.
+                    _cn = p.name
+                    _cn_s = (_cn[:23] + "…" if len(_cn) > 24 else _cn)
+                    text(img, _cn_s, (cx1 + 38, cy1 + 18), 0.45, chip_col)
                     # Iter 315: dup-sibling glyph on target chips
                     # parity w/ source cards (Iter 293) and web cross-
                     # cluster glyph (Iter 314). Same '=' marker, same
@@ -5728,7 +5733,12 @@ class FilesMode:
                                      ge_col, radius=4, thickness=-1)
                         cv2.addWeighted(stripe, 0.55, img, 0.45, 0, img)
                         ghost_col = tuple(int(c * 0.7) for c in col)
-                        label = "-> " + carry.name[:20]
+                        # Iter 511: ellipsis on ghost preview name
+                        # truncation (was hard 20-char slice).
+                        _gcn = carry.name
+                        _gcn_s = (_gcn[:19] + "…"
+                                  if len(_gcn) > 20 else _gcn)
+                        label = "-> " + _gcn_s
                         text(img, label, (cx1g + 38, gy1 + 18),
                              0.42, ghost_col, 1)
                 if len(self.target_files.get(name, [])) > 3:
