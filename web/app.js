@@ -6508,9 +6508,18 @@ const Files = {
       ctx.fillStyle = "#fff";
       ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.textAlign = "left";
+      // Iter 510: ellipsis on carry chip title (was raw render which
+      // overflowed for long names). 20-char cap for single, 14-char
+      // for batch so the "+ N more" suffix has room. Matches the
+      // cv2 carry chip ellipsis (Iter 510 cv2-side).
+      const _gnRaw = this.grab.file || "";
+      const _gnSingle = _gnRaw.length > 20
+        ? _gnRaw.slice(0, 19) + "…" : _gnRaw;
+      const _gnBatch = _gnRaw.length > 14
+        ? _gnRaw.slice(0, 13) + "…" : _gnRaw;
       const titleTxt = batchN === 1
-        ? this.grab.file
-        : (this.grab.file + "  + " + (batchN - 1) + " more");
+        ? _gnSingle
+        : (_gnBatch + "  + " + (batchN - 1) + " more");
       ctx.fillText(titleTxt, x - bw / 2 + 6 + badgeW + 8, y + 4);
       // Iter 367: size readout under the title for single-file carries
       // (batch carries already surface the "+ N more" suffix). Pulled

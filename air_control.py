@@ -5985,10 +5985,17 @@ class FilesMode:
             # intact in the same chip the web shows it (parity w/
             # batchN in app.js carry chip).
             _bonus = len(self.grabbed_bonus or [])
+            # Iter 510: ellipsis on carry chip title truncation (was
+            # hard slice). Matches the Preview / dup-of / activity log
+            # ellipsis convention; 1-char "…" is narrower than 2 chars
+            # so the chip layout doesn't get pushed wider.
+            _gn = self.grabbed_path.name
             if _bonus:
-                _title = f"{self.grabbed_path.name[:14]}  + {_bonus}"
+                _gns = _gn[:13] + "…" if len(_gn) > 14 else _gn
+                _title = f"{_gns}  + {_bonus}"
             else:
-                _title = self.grabbed_path.name[:18]
+                _gns = _gn[:17] + "…" if len(_gn) > 18 else _gn
+                _title = _gns
             text(img, _title, (x - 95, y - 4), 0.5, C["fg"])
             # Iter 366: append file size to the "by hand" line so the
             # carry bubble surfaces how much data is in flight. Useful
@@ -8514,7 +8521,11 @@ class OrbitMode:
             rounded_rect(img, (x - 130, y - 34), (x + 130, y + 34),
                          C["accent"], radius=14, thickness=2)
             if len(self.drag_files) == 1:
-                title = self.drag_files[0].name[:24]
+                # Iter 510: ellipsis on OrbitMode carry title (was hard
+                # 24-char slice). Parity w/ FilesMode carry chip
+                # Iter 510 + Preview / activity log ellipsis sweep.
+                _on = self.drag_files[0].name
+                title = (_on[:23] + "…" if len(_on) > 24 else _on)
             else:
                 title = f"{len(self.drag_files)} files"
             text(img, title, (x - 122, y - 8), 0.55, C["fg"], 2)
