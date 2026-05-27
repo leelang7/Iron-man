@@ -8703,9 +8703,15 @@ class OrbitMode:
         # selected hint variants.
         # Iter 433: when rows are selected, append byte total of the
         # selection so the user sees how much they're about to dispatch.
+        # Iter 514: surface "palm = close" in the drill hint — was
+        # documented in the code (line 7401/7938/8013) and the gesture
+        # was already wired, but the legend didn't tell the user how
+        # to dismiss the modal. Parity w/ web (which lists "palm to
+        # close" in both empty + selected hint variants).
         if sel_count == 0:
             hint = ("point + dwell on a row = select   |   "
-                    "pinch a row = drag   |   V = peek")
+                    "pinch a row = drag   |   V = peek   |   "
+                    "palm = close")
         else:
             try:
                 _selb = sum(p.stat().st_size
@@ -8716,7 +8722,8 @@ class OrbitMode:
             _selb_sfx = (f", {_format_bytes(_selb)}"
                          if _selb > 0 else "")
             hint = (f"{sel_count} selected{_selb_sfx}   "
-                    f"drag onto TRASH to delete   |   V = peek")
+                    f"drag onto TRASH to delete   |   V = peek   |   "
+                    f"palm = close")
         text(img, hint, (px2 - 700, py1 + 56), 0.45,
              C["muted"] if sel_count == 0 else C["fg"])
 
