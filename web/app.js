@@ -4713,9 +4713,11 @@ const Timeline = {
     }
     ctx.fillStyle = "rgba(255, 255, 255, 0.30)";
     ctx.textAlign = "center";
+    // Iter 502: grammatical singular/plural — "1 file" vs "N files".
+    const _tlw = pts.length === 1 ? "file" : "files";
     const cap = dimmedN
       ? "TIMELINE  ·  " + (pts.length - dimmedN) + " visible  ·  " + dimmedN + " dimmed"
-      : "TIMELINE  ·  " + pts.length + " files";
+      : "TIMELINE  ·  " + pts.length + " " + _tlw;
     ctx.fillText(cap, (x1 + x2) / 2, y2 + 9);
     ctx.textAlign = "left";
     ctx.restore();

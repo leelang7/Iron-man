@@ -6110,7 +6110,10 @@ class FilesMode:
                 caption = (f"TIMELINE  *  {len(pts) - dimmed_n} visible"
                            f"  *  {dimmed_n} dimmed")
             else:
-                caption = f"TIMELINE  *  {len(pts)} files"
+                # Iter 502: grammatical singular/plural — "1 file" vs
+                # "N files" instead of "1 files".
+                _tlw = "file" if len(pts) == 1 else "files"
+                caption = f"TIMELINE  *  {len(pts)} {_tlw}"
             (cw_, _), _ = cv2.getTextSize(caption,
                                           cv2.FONT_HERSHEY_DUPLEX, 0.36, 1)
             text(img, caption, ((sx1 + sx2) // 2 - cw_ // 2, sy2 + 12),
