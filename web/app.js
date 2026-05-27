@@ -11527,7 +11527,10 @@ function drawWorkspaceBanner() {
     strokeRound(px + 0.5, py + 0.5, pw - 1, ph - 1, 6);
     ctx.fillStyle = "#a0ff7c";
     const sizeBit = anyBytes ? ` · ${formatSize(totalBytes)}` : "";
-    ctx.fillText(`workspace: ${WS.handle.name} · ${total} files${sizeBit} · moves hit disk`,
+    // Iter 501: grammatical singular/plural — "1 file" vs "N files"
+    // instead of "1 files" in the workspace HUD chip.
+    const _wsW = total === 1 ? "file" : "files";
+    ctx.fillText(`workspace: ${WS.handle.name} · ${total} ${_wsW}${sizeBit} · moves hit disk`,
                  W / 2, py + 16);
     // Refresh-in-flight pip on the right edge. A small breathing dot during
     // the (cheap) auto-poll, brighter cyan during an explicit refresh.

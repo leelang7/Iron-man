@@ -10001,14 +10001,17 @@ class App:
                     mode.refresh()
                     if isinstance(mode, FilesMode):
                         _now = len(mode.source_files)
+                        # Iter 501: grammatical singular/plural —
+                        # "1 file" vs "N files" instead of "1 files".
+                        _word = "file" if _now == 1 else "files"
                         if _now == _before:
                             _set_undo_toast(
-                                f"source refreshed ({_now} files)")
+                                f"source refreshed ({_now} {_word})")
                         else:
                             _delta = _now - _before
                             _arrow = "+" if _delta > 0 else ""
                             _set_undo_toast(
-                                f"source refreshed: {_now} files "
+                                f"source refreshed: {_now} {_word} "
                                 f"({_arrow}{_delta})")
                     else:
                         _set_undo_toast("source refreshed")
