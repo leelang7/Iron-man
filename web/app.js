@@ -5310,6 +5310,16 @@ const Files = {
             armTrash(batch, { from: this.grab.from, to: dst },
                      best.lab === "L" ? "R" : "L");
             this.tagged.clear();
+            // Iter 507: also surface locked-skipped on the trash
+            // dispatch path (the modal title + countdown can't easily
+            // grow another field, so toast it alongside the modal arm
+            // confirmation). Parity w/ Iter 505 move path + cv2 507.
+            if (_lockedSkipped > 0) {
+              const _wT = _lockedSkipped === 1 ? "row" : "rows";
+              Toasts.push("trash: " + _lockedSkipped
+                          + " locked " + _wT + " skipped (Y to unlock)",
+                          "#ffd07c", 1800);
+            }
           } else {
             const from = this.grab.from;
             for (const fname of batch) {

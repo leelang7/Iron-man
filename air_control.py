@@ -4480,6 +4480,12 @@ class FilesMode:
         # Iter 185: bonus files trashed alongside the main one.
         # Iter 202: same lock filter as _execute_move so a tag-batch trash
         # never sneaks a locked file into the recycle bin.
+        # Iter 507: count locked-skipped same way as the move path
+        # (Iter 506) so a late-lock mid-drag surfaces in the trash
+        # confirmation toast too.
+        _trash_locked_skipped = sum(
+            1 for b in (self.grabbed_bonus or [])
+            if b != src and b in self.locked)
         batch = [src] + [b for b in (self.grabbed_bonus or [])
                          if b != src and b.exists() and b not in self.locked]
         # Iter 410: capture batch bytes BEFORE send2trash drops the
@@ -4529,9 +4535,18 @@ class FilesMode:
             _bsz = (f" ({_format_bytes(_trash_bytes_pre)})"
                     if _trash_bytes_pre > 0 else "")
             _n = len(trashed)
+            # Iter 507: append "(N locked skipped)" when the late-lock
+            # filter dropped rows mid-drag (parity w/ move Iter 506).
+            _lk_sfx = ""
+            if _trash_locked_skipped > 0:
+                _was = ("row" if _trash_locked_skipped == 1
+                        else "rows")
+                _lk_sfx = (
+                    f"  ({_trash_locked_skipped} locked {_was} "
+                    f"skipped)")
             _set_undo_toast(
                 f"trashed {_n} file" + ("" if _n == 1 else "s")
-                + _bsz)
+                + _bsz + _lk_sfx)
             self.refresh()
             if len(trashed) > 1:
                 self.tagged.clear()
