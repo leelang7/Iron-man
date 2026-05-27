@@ -6174,8 +6174,13 @@ const Files = {
             const inHover = this._lastPointers.some(
               p => p.x >= z.x1 && p.x <= z.x2 && p.y >= z.y1 && p.y <= z.y2);
             if (inHover) {
+              // Iter 512: ellipsis on undo-trash hint name (was hard
+              // 22-char slice) — same pattern as the other hover hints.
+              const _utn = top.files[0] || "";
+              const _utns = _utn.length > 22
+                ? _utn.slice(0, 21) + "…" : _utn;
               const label = (top.files.length === 1
-                ? top.files[0].slice(0, 22)
+                ? _utns
                 : top.files.length + " files");
               const hint = "Z to restore " + label;
               ctx.font = "10px 'JetBrains Mono', monospace";
@@ -6251,7 +6256,12 @@ const Files = {
               // Arrow + filename
               ctx.fillStyle = c.color;
               ctx.font = "11px 'JetBrains Mono', monospace";
-              ctx.fillText("-> " + this.grab.file.slice(0, 26),
+              // Iter 512: ellipsis on ghost-preview name truncation
+              // (was hard 26-char slice). Parity w/ cv2 Iter 511.
+              const _gpn = this.grab.file || "";
+              const _gpns = _gpn.length > 26
+                ? _gpn.slice(0, 25) + "…" : _gpn;
+              ctx.fillText("-> " + _gpns,
                            x1g + 50, y1g + zw_.rowH / 2 + 4);
               ctx.restore();
             }
