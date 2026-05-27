@@ -5285,9 +5285,23 @@ const Files = {
           // the batch so a Y press between grab and release still
           // protects the file. The main this.grab.file is gate-checked
           // at grab time so it shouldn't be locked here.
-          const batch = [this.grab.file, ...(this.grab.bonusFiles || [])]
+          // Iter 505: count how many locked rows got silently dropped
+          // so the dispatch toast can mention them. Without this,
+          // user expecting "5 tagged → archive" sees "3 → archive"
+          // and wonders where the 2 went.
+          const _origBatch = [this.grab.file,
+                              ...(this.grab.bonusFiles || [])];
+          const batch = _origBatch
             .filter(f => !(this.grab.from.name === "source" && this.locked.has(f)));
+          const _lockedSkipped = _origBatch.length - batch.length;
           if (!batch.length) {
+            if (_lockedSkipped > 0) {
+              Toasts.push("dispatch: all "
+                          + _lockedSkipped + " "
+                          + (_lockedSkipped === 1 ? "row was" : "rows were")
+                          + " locked (Y to unlock)",
+                          "#ffd07c", 1800);
+            }
             this.tagged.clear();
             this.grab = null;
             return;
@@ -5390,10 +5404,19 @@ const Files = {
               const _vm = _META.get(from.name + "/" + batch[0]);
               if (_vm && _vm.verified) _verTag = "  ✓";
             }
+            // Iter 505: append "(N locked skipped)" to the toast when
+            // the original batch had locked rows filtered out by the
+            // batch.filter above — without this, user expecting "5
+            // files → archive" sees "3 files → archive" and wonders
+            // where the 2 went.
+            const _lkSfx = _lockedSkipped > 0
+              ? "  (" + _lockedSkipped + " locked skipped)"
+              : "";
             const label = batch.length === 1
-              ? (batch[0] + "  ->  " + dst.name + dupNote + _verTag)
-              : (batch.length + " files  ->  " + dst.name + _szSuffix);
-            Toasts.push(label, dupNote ? "#ffd07c" : dst.color);
+              ? (batch[0] + "  ->  " + dst.name + dupNote + _verTag + _lkSfx)
+              : (batch.length + " files  ->  " + dst.name + _szSuffix + _lkSfx);
+            Toasts.push(label,
+                        (dupNote || _lockedSkipped) ? "#ffd07c" : dst.color);
             if (WS.handle) {
               enqueueOp("move", async () => {
                 for (const f of batch) await realMove(from.name, dst.name, f);
