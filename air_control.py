@@ -8558,8 +8558,14 @@ class OrbitMode:
         self.success_flash = [(n, t) for (n, t) in self.success_flash if now - t < 1.0]
         self.error_flash = [(m, t) for (m, t) in self.error_flash if now - t < 3.0]
         if self.success_flash:
+            # Iter 499: OrbitMode success_flash entries already carry
+            # the full sentence ('moved 3 -> archive' / 'trashed 3
+            # files' — set at line 7810 / 7843). Previously this
+            # render added a redundant 'moved -> ' prefix, producing
+            # 'moved -> moved 3 -> archive' or worse 'moved -> trashed
+            # 3 files' (the trash branch literally read like a move).
             tn, _ = self.success_flash[-1]
-            text(img, f"moved -> {tn}", (W // 2 - 80, H - 70), 0.55, C["good"], 2)
+            text(img, tn, (W // 2 - 80, H - 70), 0.55, C["good"], 2)
         if self.error_flash:
             msg, _ = self.error_flash[-1]
             text(img, "! " + msg[:90], (W // 2 - 200, H - 70), 0.5, (110, 110, 240), 2)
