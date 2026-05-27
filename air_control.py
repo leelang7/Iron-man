@@ -7840,7 +7840,12 @@ class OrbitMode:
                 push_flight((W // 2, H // 2), (cx, cy), (90, 90, 240), label)
                 push_shockwave((cx, cy), (90, 90, 240),
                                r1=80, life=0.5, width=2)
-            self.success_flash.append((f"trashed {trashed} files", time.time()))
+            # Iter 500: grammatical singular/plural — "trashed 1 file"
+            # vs "trashed 3 files" instead of always-plural "trashed
+            # 1 files".
+            _trash_word = "file" if trashed == 1 else "files"
+            self.success_flash.append(
+                (f"trashed {trashed} {_trash_word}", time.time()))
             from_name = srcs[0].parent.name if srcs else "?"
             push_activity(from_name, "trash",
                           [s.name for s in srcs[:trashed]], "trash")
