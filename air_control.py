@@ -4335,8 +4335,17 @@ class FilesMode:
         # already filters out locked files, drop any that snuck in (e.g. a
         # late-lock between grab and drop). Locked main src refuses earlier
         # in the grab path so it shouldn't reach here.
+        # Iter 506: count locked rows the filter dropped so a late-
+        # lock between grab and release surfaces in the toast instead
+        # of silently disappearing from the carry. Counted specifically
+        # (not just "kept vs original" delta) so the metric isn't
+        # polluted by externally-deleted files. Parity w/ web Iter 505.
+        _locked_skipped = sum(
+            1 for b in (self.grabbed_bonus or [])
+            if b != src and b in self.locked)
         batch = [src] + [b for b in (self.grabbed_bonus or [])
-                         if b != src and b.exists() and b not in self.locked]
+                         if b != src and b.exists()
+                         and b not in self.locked]
         moved = []
         # Iter 395: count same-parent skips so the no-op branch below
         # can distinguish "entire batch already in dst" (toast a
@@ -4385,6 +4394,16 @@ class FilesMode:
             push_delta_badge(src.parent.name, -len(moved))
             push_delta_badge(dst_name, +len(moved))
             self.refresh()
+            # Iter 506: toast when the late-lock defense-in-depth
+            # filter (lines above) dropped rows from the batch — a
+            # mid-drag Y press would otherwise silently lose rows
+            # from the carry. Parity w/ web Iter 505.
+            if _locked_skipped > 0:
+                _was = ("row was" if _locked_skipped == 1
+                        else "rows were")
+                _set_undo_toast(
+                    f"dispatch: {_locked_skipped} {_was} "
+                    f"locked (Y to unlock)")
             # Iter 333: warn on single-file dup-on-arrival. Look up
             # the moved file's sha in _LAN_SHARE.file_shas (basename
             # keyed) and check if another file in dst has the same
