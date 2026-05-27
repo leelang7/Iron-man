@@ -5384,7 +5384,12 @@ const Files = {
                   if (f === batch[0]) continue;
                   const m = _META.get(dst.name + "/" + f);
                   if (m && m.sha === carrySha) {
-                    dupNote = "  (dup of " + f.slice(0, 22) + ")";
+                    // Iter 509: ellipsis on dup-of name truncation
+                    // (was hard 22-char slice) — matches the Preview
+                    // header sweep (Iter 497) + cv2 Iter 509.
+                    const _dn = f.length > 22
+                      ? f.slice(0, 21) + "…" : f;
+                    dupNote = "  (dup of " + _dn + ")";
                     break;
                   }
                 }

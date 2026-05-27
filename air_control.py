@@ -4426,9 +4426,15 @@ class FilesMode:
                                 continue
                             if (_LAN_SHARE.file_shas.get(p.name)
                                     == carry_sha):
+                                # Iter 509: ellipsis on dup-of name
+                                # truncation (was hard 22-char slice)
+                                # matching Iter 498/508 pattern.
+                                _dn = p.name
+                                _dn_s = (_dn[:21] + "…"
+                                         if len(_dn) > 22 else _dn)
                                 _set_undo_toast(
                                     f"{_orig.name} -> {dst_name}  "
-                                    f"(dup of {p.name[:22]})")
+                                    f"(dup of {_dn_s})")
                                 break
                 except Exception:
                     pass
